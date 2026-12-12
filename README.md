@@ -15,14 +15,20 @@ falling back to simulated prices per symbol if a fetch fails. Set
 - **Predictions page** — forecast table for every stock (filter by market and
   1/7/30/90-day horizon) with signal, confidence, and backtest accuracy.
 - **Stock page** — interactive chart (1D / 1W / 1M / 6M / 1Y / 5Y) with line or
-  candlestick mode, SMA-50/200 overlays, a dashed forecast extension, day stats,
-  a prediction panel (per-horizon prices, 80%
-  ranges, RSI/SMA/volatility indicators), and a buy form.
+  candlestick mode, SMA-50/200 overlays, RSI/MACD subplots, volume bars, a
+  dashed forecast extension + Monte Carlo fan, day stats, a prediction panel
+  (per-horizon prices, 80% ranges, RSI/SMA/volatility-regime/trend-strength/
+  52-week-range/beta indicators, earnings countdown + expected move,
+  sector-relative signal), fundamentals/analyst/news panels, and a buy form.
 - **Portfolio** — holdings with quantity, weighted-average buy price, live
   value, P&L, and allocation weight. Persisted in SQLite (`stock.db`).
 - **Screener** — filter all stocks by market (US/India), forecast signal,
-  confidence, trend, RSI range, predicted-change range, and fundamentals
-  (market cap / P/E in listing currency) for any horizon, with sorting.
+  confidence, trend, RSI range, predicted-change range, fundamentals
+  (market cap / P/E / dividend yield / analyst upside in listing currency),
+  earnings/ex-dividend windows, and news sentiment for any horizon, with
+  sorting by any of those fields plus saved presets.
+- **Earnings calendar** — upcoming results dates across the universe with
+  EPS estimates, refreshed on demand and scheduled in the background.
 - **Fundamentals** — market cap, P/E and dividend yield from Yahoo Finance,
   cached in SQLite; shown on stock pages with a manual refresh button.
 - **Accounts** — register/login required; watchlist, portfolio, alerts and
