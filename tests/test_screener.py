@@ -77,6 +77,17 @@ class TestScreenerApi(unittest.TestCase):
                self.get("relative_signal=outperform").get_json()["results"]}
         self.assertEqual(expected, got)
         self.assertEqual(self.get("relative_signal=hot").status_code, 400)
+        # Predictions API carries the relative fields too.
+        rows = self.client.get("/api/predictions?horizon=30").get_json()["predictions"]
+        aapl = next(r for r in rows if r["symbol"] == "AAPL")
+        self.assertIsNotNone(aapl["sector_relative_change_pct"])
+        self.assertIn("sector_relative_change_pct", aapl)
+        # Screener sort by vs-sector %: known values desc, unknowns last.
+        sorted_rows = self.get("sort=sector_relative_change_pct&order=desc").get_json()["results"]
+        vals = [r["sector_relative_change_pct"] for r in sorted_rows]
+        known = [v for v in vals if v is not None]
+        self.assertEqual(known, sorted(known, reverse=True))
+        self.assertEqual(vals[len(known):], [None] * (len(vals) - len(known)))
 
     def test_screener_page_loads(self):
         self.assertEqual(self.client.get("/screener").status_code, 200)

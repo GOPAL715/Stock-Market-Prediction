@@ -17,16 +17,23 @@ Statistical estimate — not financial advice.</p>
     <button data-horizon="{{ h }}" class="{{ 'active' if h == 30 }}">{{ h }}d</button>
     {% endfor %}
   </span>
+  <label>Sort
+    <select id="sortSelect">
+      <option value="change_pct">Predicted %</option>
+      <option value="sector_relative_change_pct">Vs sector %</option>
+      <option value="price">Price</option>
+    </select>
+  </label>
   <span id="updated" class="muted"></span>
   <a id="csvLink" href="/api/reports/predictions.csv?horizon=30">Download forecasts CSV</a>
 </div>
 <table class="stocks">
   <thead><tr>
     <th>Symbol</th><th>Company</th><th>Market</th><th>Now</th>
-    <th>Predicted</th><th>Change %</th><th>80% range</th>
+    <th>Predicted</th><th>Change %</th><th>Vs sector %</th><th>80% range</th>
     <th>Signal</th><th>Confidence</th><th>Backtest dir. acc.</th><th>Source</th>
   </tr></thead>
-  <tbody id="rows"><tr><td colspan="11">Computing forecasts…</td></tr></tbody>
+  <tbody id="rows"><tr><td colspan="12">Computing forecasts…</td></tr></tbody>
 </table>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='js/predictions.js') }}"></script>{% endblock %}

@@ -463,6 +463,12 @@ def create_app(db_path="stock.db", market=None, start_live=True,
                 **entry,
                 "signal": p["signals"][str(horizon)],
                 "confidence": p["confidence"],
+                "sector_relative_change_pct": (
+                    ((p.get("sector_relative") or {}).get("by_horizon") or {})
+                    .get(str(horizon), {}).get("relative_change_pct")),
+                "sector_relative_signal": (
+                    ((p.get("sector_relative") or {}).get("by_horizon") or {})
+                    .get(str(horizon), {}).get("signal")),
                 "directional_accuracy_pct":
                     p["backtest"]["ensemble"]["directional_accuracy_pct"],
             })
@@ -813,9 +819,10 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             return jsonify(error="relative_signal must be any, Outperform, "
                                  "Underperform or Neutral"), 400
         if sort not in {"change_pct", "price", "rsi_14", "day_change_pct",
-                        "market_cap", "pe_ratio"}:
+                        "market_cap", "pe_ratio", "sector_relative_change_pct"}:
             return jsonify(error="sort must be change_pct, price, rsi_14, "
-                                 "day_change_pct, market_cap or pe_ratio"), 400
+                                 "day_change_pct, market_cap, pe_ratio or "
+                                 "sector_relative_change_pct"), 400
         if min_rsi is not None and not 0 <= min_rsi <= 100:
             return jsonify(error="min_rsi must be between 0 and 100"), 400
         if max_rsi is not None and not 0 <= max_rsi <= 100:
@@ -890,7 +897,7 @@ def create_app(db_path="stock.db", market=None, start_live=True,
                 "sector_relative_signal": rel["signal"] if rel else None,
                 "data_source": quote["data_source"], "real": quote["real"],
             })
-        if sort in {"market_cap", "pe_ratio"}:  # unknowns last, either direction
+        if sort in {"market_cap", "pe_ratio", "sector_relative_change_pct"}:  # unknowns last
             known = [r for r in rows if r[sort] is not None]
             known.sort(key=lambda r: r[sort], reverse=(order != "asc"))
             rows = known + [r for r in rows if r[sort] is None]
@@ -1058,7 +1065,8 @@ def create_app(db_path="stock.db", market=None, start_live=True,
                             ["symbol", "name", "country", "currency", "price",
                              "predicted_price", "change_pct", "low", "high",
                              "signal", "confidence", "directional_accuracy_pct",
-                             "data_source"], rows)
+                             "sector_relative_change_pct",
+                             "sector_relative_signal", "data_source"], rows)
 
     @app.get("/api/reports/alerts.csv")
     def report_alerts():
