@@ -71,6 +71,18 @@ CREATE TABLE IF NOT EXISTS api_keys (
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     last_used_at TEXT
 );
+CREATE TABLE IF NOT EXISTS watchlist_groups (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL DEFAULT 0,
+    name TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (user_id, name)
+);
+CREATE TABLE IF NOT EXISTS watchlist_group_members (
+    group_id INTEGER NOT NULL,
+    symbol TEXT NOT NULL,
+    PRIMARY KEY (group_id, symbol)
+);
 CREATE TABLE IF NOT EXISTS screener_presets (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL DEFAULT 0,
@@ -503,6 +515,63 @@ class Store:
             conn.execute(
                 "UPDATE api_keys SET last_used_at = CURRENT_TIMESTAMP WHERE id = ?",
                 (kid,))
+
+    # -- watchlist groups ---------------------------------------------------------
+    def create_group(self, user_id, name):
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO watchlist_groups (user_id, name) VALUES (?, ?)",
+                (user_id, name))
+            gid = cur.lastrowid
+        return self.group(gid, user_id)
+
+    def group(self, group_id, user_id):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT id, name, created_at FROM watchlist_groups "
+                "WHERE id = ? AND user_id = ?", (group_id, user_id)).fetchone()
+            if row is None:
+                return None
+            symbols = [r[0] for r in conn.execute(
+                "SELECT symbol FROM watchlist_group_members WHERE group_id = ? "
+                "ORDER BY symbol", (group_id,))]
+        return {**dict(row), "symbols": symbols}
+
+    def groups(self, user_id):
+        with self._connect() as conn:
+            ids = [r[0] for r in conn.execute(
+                "SELECT id FROM watchlist_groups WHERE user_id = ? ORDER BY name",
+                (user_id,))]
+        return [self.group(gid, user_id) for gid in ids]
+
+    def group_add_member(self, group_id, user_id, symbol):
+        with self._connect() as conn:
+            exists = conn.execute(
+                "SELECT 1 FROM watchlist_groups WHERE id = ? AND user_id = ?",
+                (group_id, user_id)).fetchone()
+            if not exists:
+                return False
+            conn.execute(
+                "INSERT OR IGNORE INTO watchlist_group_members (group_id, symbol) "
+                "VALUES (?, ?)", (group_id, symbol))
+        return True
+
+    def group_remove_member(self, group_id, user_id, symbol):
+        with self._connect() as conn:
+            conn.execute(
+                "DELETE FROM watchlist_group_members WHERE group_id = ? AND symbol = ? "
+                "AND group_id IN (SELECT id FROM watchlist_groups WHERE user_id = ?)",
+                (group_id, symbol, user_id))
+
+    def delete_group(self, group_id, user_id):
+        with self._connect() as conn:
+            conn.execute(
+                "DELETE FROM watchlist_group_members WHERE group_id = ? AND "
+                "group_id IN (SELECT id FROM watchlist_groups WHERE user_id = ?)",
+                (group_id, user_id))
+            conn.execute(
+                "DELETE FROM watchlist_groups WHERE id = ? AND user_id = ?",
+                (group_id, user_id))
 
     def alert_reactivate(self, alert_id):
         with self._connect() as conn:

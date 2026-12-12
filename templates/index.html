@@ -24,6 +24,16 @@
   <tbody id="rows"><tr><td colspan="8">Loading…</td></tr></tbody>
 </table>
 
+<h2>Watchlist groups</h2>
+<div class="toolbar">
+  <input id="groupName" placeholder="New group name">
+  <button type="button" id="groupCreate">Create group</button>
+  <select id="groupSelect"><option value="">All stocks</option></select>
+  <input id="groupSymbol" placeholder="Symbol to add" style="width:9rem">
+  <button type="button" id="groupAdd">Add to group</button>
+  <span id="groupMsg" class="muted"></span>
+</div>
+
 <h2>Watchlist digest</h2>
 <div class="cards" id="digest"><p class="muted">Star stocks above to pin a digest card here.</p></div>
 {% endblock %}

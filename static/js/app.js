@@ -19,6 +19,7 @@ function sparkline(canvas, data, up) {
 }
 
 let watchedOnly = false;
+let groupFilter = null; // Set of symbols when a group is selected
 
 async function load() {
   const [q, sort, mkt] = [$("#search").value, $("#sort").value, $("#marketFilter").value];
@@ -26,6 +27,7 @@ async function load() {
     : `/api/stocks?q=${encodeURIComponent(q)}&sort=${sort}&market=${mkt}`;
   let rows = await (await fetch(url)).json();
   if (watchedOnly && mkt !== "ALL") rows = rows.filter((r) => r.country === mkt);
+  if (groupFilter) rows = rows.filter((r) => groupFilter.has(r.symbol));
   $("#rows").innerHTML = rows.length ? "" : "<tr><td colspan='8'>No stocks found.</td></tr>";
   for (const r of rows) {
     const tr = document.createElement("tr");
@@ -101,8 +103,52 @@ $("#marketFilter").addEventListener("change", () => { load(); loadBreadth(); });
 $("#watchedOnly").addEventListener("change", (e) => { watchedOnly = e.target.checked; load(); });
 const _q = new URLSearchParams(location.search).get("q");
 if (_q) $("#search").value = _q;
+async function loadGroups() {
+  try {
+    const groups = await (await fetch("/api/watchlist/groups")).json();
+    if (!Array.isArray(groups)) return;
+    const sel = $("#groupSelect");
+    const current = sel.value;
+    sel.innerHTML = `<option value="">All stocks</option>` +
+      groups.map((g) => `<option value="${g.id}">${g.name} (${g.symbols.length})</option>`).join("");
+    if (current) sel.value = current;
+    if (sel.value) {
+      const g = groups.find((x) => String(x.id) === sel.value);
+      groupFilter = g ? new Set(g.symbols) : null;
+    }
+  } catch { /* groups are best-effort */ }
+}
+$("#groupCreate").addEventListener("click", async () => {
+  const name = $("#groupName").value.trim();
+  const msg = $("#groupMsg");
+  if (!name) { msg.textContent = "Enter a group name first."; return; }
+  const res = await fetch("/api/watchlist/groups", { method: "POST",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
+  msg.textContent = res.ok ? `Group “${name}” created — select it, then add symbols below.` : (await res.json()).error;
+  $("#groupName").value = "";
+  loadGroups();
+});
+$("#groupAdd").addEventListener("click", async () => {
+  const gid = $("#groupSelect").value;
+  const sym = $("#groupSymbol").value.trim().toUpperCase();
+  const msg = $("#groupMsg");
+  if (!gid) { msg.textContent = "Select a group first."; return; }
+  if (!sym) { msg.textContent = "Enter a symbol first."; return; }
+  const res = await fetch(`/api/watchlist/groups/${gid}/members`, { method: "POST",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify({ symbol: sym }) });
+  msg.textContent = res.ok ? `Added ${sym} to group.` : (await res.json()).error;
+  await loadGroups();
+  load();
+});
+$("#groupSelect").addEventListener("change", async (e) => {
+  if (!e.target.value) { groupFilter = null; load(); return; }
+  await loadGroups();
+  load();
+});
+
 load();
 loadDigest();
+loadGroups();
 loadBreadth();
 loadIndices();
 setInterval(load, 5000);

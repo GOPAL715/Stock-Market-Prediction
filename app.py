@@ -840,6 +840,46 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             rows.append(row)
         return rows
 
+    @app.get("/api/watchlist/groups")
+    def api_groups():
+        return jsonify(store.groups(current_user_id()))
+
+    @app.post("/api/watchlist/groups")
+    def api_group_create():
+        data = request.get_json(silent=True) or {}
+        name = str(data.get("name", "")).strip()
+        if not name or len(name) > 60:
+            return jsonify(error="name is required (max 60 chars)"), 400
+        uid = current_user_id()
+        if any(g["name"] == name for g in store.groups(uid)):
+            return jsonify(error="A group with that name exists"), 400
+        return jsonify(store.create_group(uid, name)), 201
+
+    @app.delete("/api/watchlist/groups/<int:group_id>")
+    def api_group_delete(group_id):
+        if store.group(group_id, current_user_id()) is None:
+            return jsonify(error="Unknown group"), 404
+        store.delete_group(group_id, current_user_id())
+        return jsonify(id=group_id, removed=True)
+
+    @app.post("/api/watchlist/groups/<int:group_id>/members")
+    def api_group_add_member(group_id):
+        data = request.get_json(silent=True) or {}
+        sym = str(data.get("symbol", "")).upper()
+        if store.group(group_id, current_user_id()) is None:
+            return jsonify(error="Unknown group"), 404
+        if not market.has(sym):
+            return jsonify(error="Unknown symbol"), 400
+        store.group_add_member(group_id, current_user_id(), sym)
+        return jsonify(store.group(group_id, current_user_id())), 201
+
+    @app.delete("/api/watchlist/groups/<int:group_id>/members/<symbol>")
+    def api_group_remove_member(group_id, symbol):
+        if store.group(group_id, current_user_id()) is None:
+            return jsonify(error="Unknown group"), 404
+        store.group_remove_member(group_id, current_user_id(), symbol.upper())
+        return jsonify(store.group(group_id, current_user_id()))
+
     @app.get("/api/watchlist/digest")
     def api_watchlist_digest():
         return jsonify(watchlist_digest_rows())
