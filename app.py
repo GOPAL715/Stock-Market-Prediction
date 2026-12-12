@@ -1844,6 +1844,10 @@ def create_app(db_path=None, market=None, start_live=True,
     def dividends_page():
         return render_template("dividends.html")
 
+    @app.get("/earnings-calendar")
+    def earnings_calendar_page():
+        return render_template("earnings_calendar.html")
+
     # -- API: screener ---------------------------------------------------------
     @app.get("/api/screener")
     def api_screener():

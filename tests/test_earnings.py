@@ -170,5 +170,11 @@ class TestEarnings(unittest.TestCase):
         self.assertGreater(p["earnings_move"]["expected_move"], 0)
 
 
+    def test_earnings_calendar_page(self):
+        body = self.client.get("/earnings-calendar").get_data(as_text=True)
+        self.assertIn("Earnings Calendar", body)
+        self.assertIn('id="daysInput"', body)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Earnings Calendar — Stock Tracker{% endblock %}
+{% block content %}
+<h1>Earnings Calendar</h1>
+<p class="muted">Upcoming results dates from cached Yahoo data, soonest first.</p>
+<div class="toolbar">
+  <label>Within <input id="daysInput" type="number" min="0" value="90"> days</label>
+  <button type="button" id="refreshBtn">Refresh all</button>
+  <span id="status" class="muted"></span>
+</div>
+<table class="stocks">
+  <thead><tr><th>Symbol</th><th>Company</th><th>Market</th><th>Earnings date</th><th>In</th><th>EPS est</th></tr></thead>
+  <tbody id="rows"><tr><td colspan="6">Loading…</td></tr></tbody>
+</table>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/earnings_calendar.js') }}"></script>{% endblock %}
