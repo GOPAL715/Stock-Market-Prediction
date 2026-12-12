@@ -336,5 +336,31 @@ async function loadNews() {
   } catch { panel.innerHTML = `<p class="muted">News unavailable.</p>`; }
 }
 
-Promise.all([loadQuote(), loadPrediction()]).then(() => Promise.all([loadChart(), loadFundamentals(), loadBacktest(), loadNews()]));
+async function loadPeers() {
+  const panel = document.querySelector("#peersPanel");
+  try {
+    const d = await (await fetch(`/api/stocks/${symbol}/correlated-peers`)).json();
+    panel.innerHTML = "";
+    if (!d.peers || !d.peers.length) {
+      panel.innerHTML = `<p class="muted">No peer data.</p>`;
+      return;
+    }
+    const ul = document.createElement("ul");
+    for (const p of d.peers) {
+      const li = document.createElement("li");
+      const a = document.createElement("a");
+      a.href = `/stock/${p.symbol}`;
+      a.textContent = `${p.symbol} (${p.correlation ?? "—"})`;
+      li.appendChild(a);
+      const meta = document.createElement("span");
+      meta.className = "muted";
+      meta.textContent = ` — ${p.name} · ${p.sector}`;
+      li.appendChild(meta);
+      ul.appendChild(li);
+    }
+    panel.appendChild(ul);
+  } catch { panel.innerHTML = `<p class="muted">Peer data unavailable.</p>`; }
+}
+
+Promise.all([loadQuote(), loadPrediction()]).then(() => Promise.all([loadChart(), loadFundamentals(), loadBacktest(), loadNews(), loadPeers()]));
 setInterval(loadQuote, 5000);

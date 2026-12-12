@@ -83,5 +83,24 @@ class TestLeaderboards(unittest.TestCase):
         self.assertEqual(c.get("/leaderboards").status_code, 200)
 
 
+class TestCorrelatedPeers(unittest.TestCase):
+    def test_peer_suggestion(self):
+        from tracking import most_correlated_peers
+
+        m = MarketEngine()
+        out = most_correlated_peers(m, "AAPL")
+        self.assertEqual(len(out["peers"]), 5)
+        self.assertTrue(all(p["symbol"] != "AAPL" for p in out["peers"]))
+        vals = [p["correlation"] for p in out["peers"] if p["correlation"] is not None]
+        self.assertEqual(vals, sorted(vals, reverse=True))
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        c = create_app(db_path=f.name, market=m, start_live=False,
+                       auth_required=False).test_client()
+        d = c.get("/api/stocks/AAPL/correlated-peers").get_json()
+        self.assertEqual(d["symbol"], "AAPL")
+        self.assertEqual(c.get("/api/stocks/NOPE/correlated-peers").status_code, 404)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -36,7 +36,8 @@ from tracking import evaluate as evaluate_log
 from tracking import (compare_snapshots, correlation_matrix, earnings_coverage,
                       earnings_reactions, interval_calibration,
                       log_live_predictions, market_breadth, model_accuracy,
-                      momentum_leaderboard, relative_accuracy,
+                      momentum_leaderboard, most_correlated_peers,
+                      relative_accuracy,
                       relative_bucket_accuracy, rows_from_payload)
 
 
@@ -2365,6 +2366,20 @@ def create_app(db_path="stock.db", market=None, start_live=True,
     @app.get("/leaderboards")
     def leaderboards_page():
         return render_template("leaderboards.html")
+
+    _peer_cache = {}
+
+    @app.get("/api/stocks/<symbol>/correlated-peers")
+    def api_correlated_peers(symbol):
+        if not market.has(symbol.upper()):
+            return jsonify(error="Unknown symbol"), 404
+        sym = symbol.upper()
+        hit = _peer_cache.get(sym)
+        if hit and hit[0] > time.time():
+            return jsonify(hit[1])
+        payload = most_correlated_peers(market, sym)
+        _peer_cache[sym] = (time.time() + 300, payload)
+        return jsonify(payload)
 
     @app.errorhandler(404)
     def not_found(_err):

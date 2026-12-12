@@ -553,6 +553,30 @@ def momentum_leaderboard(engine, symbols=None, horizons=(1, 7, 30, 90), top_n=10
     return {"by_horizon": by_horizon, "horizons": list(horizons)}
 
 
+def most_correlated_peers(engine, symbol, lookback=252, top_n=5):
+    symbol = symbol.upper()
+    matrix = correlation_matrix(engine, engine.symbols(), lookback)
+    symbols = matrix["symbols"]
+    if symbol not in symbols:
+        return {"symbol": symbol, "peers": []}
+    i = symbols.index(symbol)
+    peers = []
+    for j, other in enumerate(symbols):
+        if other == symbol:
+            continue
+        q = engine.get(other)
+        peers.append({
+            "symbol": other, "name": q["name"] if q else "",
+            "country": q["country"] if q else "",
+            "sector": q["sector"] if q else "",
+            "correlation": matrix["matrix"][i][j],
+        })
+    peers.sort(key=lambda r: (r["correlation"] is None,
+                              -(r["correlation"] or 0)))
+    return {"symbol": symbol, "lookback": lookback,
+            "peers": peers[:top_n]}
+
+
 def _aggregate(items):
     """items: list of dicts with correct(bool), ape, err — summarise."""
     matured = len(items)
