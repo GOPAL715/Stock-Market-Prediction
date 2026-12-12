@@ -14,8 +14,9 @@ falling back to simulated prices per symbol if a fetch fails. Set
   persistent ★ watchlist.
 - **Predictions page** — forecast table for every stock (filter by market and
   1/7/30/90-day horizon) with signal, confidence, and backtest accuracy.
-- **Stock page** — interactive chart (1D / 1W / 1M / 6M / 1Y / 5Y) with a dashed
-  forecast extension, day stats, a prediction panel (per-horizon prices, 80%
+- **Stock page** — interactive chart (1D / 1W / 1M / 6M / 1Y / 5Y) with line or
+  candlestick mode, SMA-50/200 overlays, a dashed forecast extension, day stats,
+  a prediction panel (per-horizon prices, 80%
   ranges, RSI/SMA/volatility indicators), and a buy form.
 - **Portfolio** — holdings with quantity, weighted-average buy price, live
   value, P&L, and allocation weight. Persisted in SQLite (`stock.db`).
