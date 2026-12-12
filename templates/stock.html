@@ -18,6 +18,8 @@
   <label><input type="checkbox" id="sma50Toggle" checked> SMA 50</label>
   <label><input type="checkbox" id="sma200Toggle"> SMA 200</label>
   <label><input type="checkbox" id="fanToggle" checked> MC fan</label>
+  <label><input type="checkbox" id="indRsiToggle"> RSI</label>
+  <label><input type="checkbox" id="indMacdToggle"> MACD</label>
   <select id="aggSelect">
     <option value="day">Daily</option>
     <option value="week">Weekly</option>
@@ -25,6 +27,8 @@
   </select>
 </div>
 <canvas id="chart" width="1000" height="380"></canvas>
+<canvas id="rsiChart" width="1000" height="120" hidden></canvas>
+<canvas id="macdChart" width="1000" height="120" hidden></canvas>
 <p id="tooltip" class="muted"></p>
 
 <dl class="stats" id="stats"></dl>

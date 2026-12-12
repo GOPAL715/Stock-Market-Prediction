@@ -15,6 +15,79 @@ function smaValues(closes, period) {
   });
 }
 
+function emaSeries(vals, period) {
+  const k = 2 / (period + 1);
+  const out = new Array(vals.length).fill(null);
+  let seed = null, seedCount = 0, sum = 0;
+  vals.forEach((v, i) => {
+    if (v == null) return;
+    if (seed === null) {
+      sum += v; seedCount++;
+      if (seedCount === period) { seed = sum / period; out[i] = seed; }
+    } else {
+      seed = v * k + seed * (1 - k);
+      out[i] = seed;
+    }
+  });
+  return out;
+}
+
+function rsiSeries(closes, period = 14) {
+  const out = new Array(closes.length).fill(null);
+  if (closes.length <= period) return out;
+  let g = 0, l = 0;
+  for (let i = 1; i <= period; i++) {
+    const d = closes[i] - closes[i - 1];
+    g += Math.max(d, 0); l += Math.max(-d, 0);
+  }
+  g /= period; l /= period;
+  out[period] = l === 0 ? 100 : 100 - 100 / (1 + g / l);
+  for (let i = period + 1; i < closes.length; i++) {
+    const d = closes[i] - closes[i - 1];
+    g = (g * (period - 1) + Math.max(d, 0)) / period;
+    l = (l * (period - 1) + Math.max(-d, 0)) / period;
+    out[i] = l === 0 ? 100 : 100 - 100 / (1 + g / l);
+  }
+  return out;
+}
+
+function drawIndicator(canvas, lines, range) {
+  const ctx = canvas.getContext("2d"), W = canvas.width, H = canvas.height;
+  const [min, max] = range;
+  const X = (i) => 8 + (i / (lines[0].data.length - 1)) * (W - 72);
+  const Y = (v) => 8 + (1 - (v - min) / (max - min || 1)) * (H - 20);
+  ctx.clearRect(0, 0, W, H);
+  ctx.strokeStyle = "#2a343f"; ctx.fillStyle = "#8b98a5"; ctx.font = "11px system-ui";
+  [min, (min + max) / 2, max].forEach((v) => {
+    ctx.beginPath(); ctx.moveTo(8, Y(v)); ctx.lineTo(W - 64, Y(v)); ctx.stroke();
+    ctx.fillText(v.toFixed(0), W - 56, Y(v) + 4);
+  });
+  for (const line of lines) {
+    if (line.bars) {
+      const slot = (W - 72) / Math.max(1, line.data.length - 1);
+      line.data.forEach((v, i) => {
+        if (v == null) return;
+        ctx.fillStyle = v >= 0 ? "rgba(46,160,67,.7)" : "rgba(218,54,51,.7)";
+        const h = Math.abs(Y(v) - Y(0));
+        ctx.fillRect(X(i) - Math.max(1, slot * 0.3), v >= 0 ? Y(v) : Y(0), Math.max(1, slot * 0.6), Math.max(1, h));
+      });
+      continue;
+    }
+    ctx.beginPath();
+    let started = false;
+    line.data.forEach((v, i) => {
+      if (v == null) return;
+      started ? ctx.lineTo(X(i), Y(v)) : ctx.moveTo(X(i), Y(v));
+      started = true;
+    });
+    ctx.strokeStyle = line.color; ctx.lineWidth = 1.5;
+    ctx.setLineDash(line.dashed ? [5, 4] : []);
+    ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = line.color;
+    ctx.fillText(line.label, 12, 12 + lines.indexOf(line) * 13);
+  }
+}
+
 async function loadChart() {
   // Always OHLC: line mode uses closes (+volume subplot), candles use full bars.
   const agg = range === "1D" ? "day" : document.querySelector("#aggSelect").value;
@@ -38,6 +111,29 @@ async function loadChart() {
       ? fanData.slice(0, 30) : null;
     drawChart(canvas, series, hover, fc, smaLines, fan);
   }
+  const rsiCanvas = document.querySelector("#rsiChart");
+  const showRsi = document.querySelector("#indRsiToggle")?.checked;
+  rsiCanvas.hidden = !showRsi;
+  if (showRsi) {
+    drawIndicator(rsiCanvas,
+      [{ data: rsiSeries(closes), color: "#d29922", label: "RSI14" }], [0, 100]);
+  }
+  const macdCanvas = document.querySelector("#macdChart");
+  const showMacd = document.querySelector("#indMacdToggle")?.checked;
+  macdCanvas.hidden = !showMacd;
+  if (showMacd) {
+    const emaF = emaSeries(closes, 12), emaS = emaSeries(closes, 26);
+    const macd = closes.map((_, i) => (emaF[i] != null && emaS[i] != null ? emaF[i] - emaS[i] : null));
+    const signal = emaSeries(macd, 9);
+    const hist = macd.map((v, i) => (v != null && signal[i] != null ? v - signal[i] : null));
+    const all = [...macd, ...signal, ...hist].filter((v) => v != null);
+    const lo = Math.min(0, ...all), hi = Math.max(0, ...all);
+    drawIndicator(macdCanvas, [
+      { data: hist, color: "#8b98a5", label: "Hist", bars: true },
+      { data: macd, color: "#388bfd", label: "MACD" },
+      { data: signal, color: "#d29922", label: "Signal", dashed: true },
+    ], [lo, hi]);
+  }
 }
 document.querySelectorAll("[data-chart]").forEach((b) => b.addEventListener("click", () => {
   chartType = b.dataset.chart;
@@ -49,6 +145,8 @@ document.querySelector("#sma50Toggle").addEventListener("change", loadChart);
 document.querySelector("#sma200Toggle").addEventListener("change", loadChart);
 document.querySelector("#aggSelect").addEventListener("change", loadChart);
 document.querySelector("#fanToggle").addEventListener("change", loadChart);
+document.querySelector("#indRsiToggle").addEventListener("change", loadChart);
+document.querySelector("#indMacdToggle").addEventListener("change", loadChart);
 async function loadPrediction() {
   const p = await (await fetch(`/api/stocks/${symbol}/prediction`)).json();
   forecastPath = p.forecast_path || [];
