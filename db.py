@@ -60,6 +60,15 @@ CREATE TABLE IF NOT EXISTS notifications (
     read_at TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS api_keys (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL DEFAULT 0,
+    name TEXT NOT NULL DEFAULT '',
+    key_hash TEXT NOT NULL UNIQUE,
+    prefix TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_used_at TEXT
+);
 CREATE TABLE IF NOT EXISTS screener_presets (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL DEFAULT 0,
@@ -415,6 +424,46 @@ class Store:
             conn.execute(
                 "DELETE FROM screener_presets WHERE id = ? AND user_id = ?",
                 (preset_id, user_id))
+
+    # -- API keys ---------------------------------------------------------------
+    def create_api_key(self, user_id, name, key_hash, prefix):
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO api_keys (user_id, name, key_hash, prefix) "
+                "VALUES (?, ?, ?, ?)", (user_id, name, key_hash, prefix))
+            kid = cur.lastrowid
+        return self.api_key(kid)
+
+    def api_key(self, kid):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT id, user_id, name, key_hash, prefix, created_at, last_used_at "
+                "FROM api_keys WHERE id = ?", (kid,)).fetchone()
+        return dict(row) if row else None
+
+    def api_key_by_hash(self, key_hash):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT id, user_id, name, key_hash, prefix, created_at, last_used_at "
+                "FROM api_keys WHERE key_hash = ?", (key_hash,)).fetchone()
+        return dict(row) if row else None
+
+    def api_keys(self, user_id):
+        with self._connect() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT id, name, prefix, created_at, last_used_at FROM api_keys "
+                "WHERE user_id = ? ORDER BY id", (user_id,))]
+
+    def delete_api_key(self, kid, user_id):
+        with self._connect() as conn:
+            conn.execute(
+                "DELETE FROM api_keys WHERE id = ? AND user_id = ?", (kid, user_id))
+
+    def touch_api_key(self, kid):
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE api_keys SET last_used_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (kid,))
 
     def alert_reactivate(self, alert_id):
         with self._connect() as conn:

@@ -3,6 +3,16 @@
 import hashlib
 import secrets
 
+
+def generate_api_key():
+    """(plaintext, sha256_hash, prefix) — only the hash is stored."""
+    plaintext = "stk_" + secrets.token_urlsafe(32)
+    return plaintext, hash_api_key(plaintext), plaintext[:12]
+
+
+def hash_api_key(plaintext):
+    return hashlib.sha256(plaintext.encode()).hexdigest()
+
 ITERATIONS = 200_000
 _ALGO = "pbkdf2_sha256"
 

@@ -16,12 +16,12 @@ import threading
 import time
 from datetime import datetime, timedelta
 
-from flask import (Flask, Response, jsonify, redirect, render_template,
+from flask import (Flask, Response, g, jsonify, redirect, render_template,
                    request, session, url_for)
 
 from alerts import CONDITIONS, condition_met, enrich as enrich_alert
 from backtest import sma_crossover
-from auth import hash_password, verify_password
+from auth import generate_api_key, hash_api_key, hash_password, verify_password
 from db import Store
 from fundamentals import (FundamentalsCache, fetch_earnings as _fetch_earnings_yahoo,
                           fetch_earnings_history as _fetch_earnings_history_yahoo,
@@ -75,7 +75,29 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         return saved
 
     def current_user_id():
-        return session.get("user_id", 0)
+        return getattr(g, "user_id", None) or session.get("user_id", 0)
+
+    @app.before_request
+    def api_key_auth():
+        key = request.headers.get("X-API-Key")
+        if not key:
+            return
+        row = store.api_key_by_hash(hash_api_key(key))
+        if row is None:
+            if request.path.startswith("/api/"):
+                return jsonify(error="Invalid API key"), 401
+            return
+        g.user_id = row["user_id"]
+        g.api_key_id = row["id"]
+        # Throttle last_used writes to hourly.
+        stamp = row.get("last_used_at")
+        try:
+            stale = (not stamp or datetime.fromisoformat(stamp)
+                     < datetime.now() - timedelta(hours=1))
+        except ValueError:
+            stale = True
+        if stale:
+            store.touch_api_key(row["id"])
 
     @app.before_request
     def require_login():
@@ -85,7 +107,7 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         if path in {"/login", "/register", "/logout", "/api/health"} \
                 or path.startswith("/static/"):
             return
-        if "user_id" not in session:
+        if "user_id" not in session and not getattr(g, "user_id", None):
             if path.startswith("/api/"):
                 return jsonify(error="Login required"), 401
             return redirect(url_for("login_page", next=path))
@@ -1684,6 +1706,33 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             else:
                 counts["skipped"] += 1
         return jsonify(counts)
+
+    # -- API: API keys (account) -----------------------------------------------------
+    @app.get("/account")
+    def account_page():
+        return render_template("account.html")
+
+    @app.get("/api/account/api-keys")
+    def api_keys_list():
+        return jsonify(store.api_keys(current_user_id()))
+
+    @app.post("/api/account/api-keys")
+    def api_key_create():
+        data = request.get_json(silent=True) or {}
+        name = str(data.get("name", "")).strip()[:60] or "unnamed"
+        plaintext, key_hash, prefix = generate_api_key()
+        row = store.create_api_key(current_user_id(), name, key_hash, prefix)
+        return jsonify({**{k: row[k] for k in
+                           ("id", "name", "prefix", "created_at", "last_used_at")},
+                        "key": plaintext}), 201
+
+    @app.delete("/api/account/api-keys/<int:kid>")
+    def api_key_delete(kid):
+        mine = {k["id"] for k in store.api_keys(current_user_id())}
+        if kid not in mine:
+            return jsonify(error="Unknown API key"), 404
+        store.delete_api_key(kid, current_user_id())
+        return jsonify(id=kid, removed=True)
 
     @app.errorhandler(404)
     def not_found(_err):

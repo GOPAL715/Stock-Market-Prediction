@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Account — Stock Tracker{% endblock %}
+{% block content %}
+<h1>Account</h1>
+<p class="muted">API keys let scripts call the JSON API with the <code>X-API-Key</code> header.
+Keys are shown once at creation — store them safely.</p>
+
+<form id="keyForm" class="inline-form">
+  <input name="name" placeholder="Key name (e.g. my-dashboard)" required maxlength="60">
+  <button type="submit">Create API key</button>
+</form>
+<p id="newKey" class="down"></p>
+
+<table class="stocks">
+  <thead><tr><th>Name</th><th>Prefix</th><th>Created</th><th>Last used</th><th></th></tr></thead>
+  <tbody id="rows"><tr><td colspan="5">Loading…</td></tr></tbody>
+</table>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/account.js') }}"></script>{% endblock %}
