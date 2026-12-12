@@ -42,5 +42,15 @@ class TestWatchlistGroups(unittest.TestCase):
         self.assertEqual(store.groups(2), [])
 
 
+    def test_csv_import(self):
+        out = self.client.post("/api/watchlist/import", json={
+            "csv": "Symbol,Name\nAAPL,Apple\nmsft\nNOPE\nAAPL\n"}).get_json()
+        self.assertEqual(out["added"], 2)  # AAPL + MSFT (dup AAPL not double-counted)
+        self.assertEqual(out["unknown"], ["NOPE"])
+        syms = [w["symbol"] for w in self.client.get("/api/watchlist").get_json()]
+        self.assertEqual(sorted(syms), ["AAPL", "MSFT"])
+        self.assertEqual(self.client.post("/api/watchlist/import", json={}).status_code, 400)
+
+
 if __name__ == "__main__":
     unittest.main()

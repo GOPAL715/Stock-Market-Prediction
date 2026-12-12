@@ -113,6 +113,20 @@ $("#search").addEventListener("input", load);
 $("#sort").addEventListener("change", load);
 $("#marketFilter").addEventListener("change", () => { load(); loadBreadth(); });
 $("#watchedOnly").addEventListener("change", (e) => { watchedOnly = e.target.checked; load(); });
+$("#wlImportBtn").addEventListener("click", async () => {
+  const file = $("#wlImportFile").files[0];
+  const msg = $("#groupMsg");
+  if (!file) { msg.textContent = "Choose a CSV file first."; return; }
+  const res = await fetch("/api/watchlist/import", { method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ csv: await file.text() }) });
+  const out = await res.json();
+  msg.textContent = res.ok
+    ? `Imported ${out.added} symbol(s)${out.unknown.length ? `; unknown: ${out.unknown.join(", ")}` : ""}.`
+    : out.error;
+  if (res.ok) { load(); loadDigest(); }
+});
+
 const _q = new URLSearchParams(location.search).get("q");
 if (_q) $("#search").value = _q;
 async function loadGroups() {

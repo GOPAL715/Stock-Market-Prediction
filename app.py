@@ -1228,6 +1228,28 @@ def create_app(db_path=None, market=None, start_live=True,
         store.group_remove_member(group_id, current_user_id(), symbol.upper())
         return jsonify(store.group(group_id, current_user_id()))
 
+    @app.post("/api/watchlist/import")
+    def api_watchlist_import():
+        data = request.get_json(silent=True) or {}
+        csv_text = data.get("csv")
+        if not isinstance(csv_text, str) or not csv_text.strip():
+            return jsonify(error="csv text is required"), 400
+        uid = current_user_id()
+        before = set(store.watchlist(uid))
+        added, unknown = 0, []
+        for line in csv_text.splitlines()[:1000]:
+            token = line.split(",")[0].strip().strip('"').upper()
+            if not token or token == "SYMBOL":
+                continue
+            if not market.has(token):
+                unknown.append(token)
+                continue
+            if token not in before:
+                store.watchlist_add(token, user_id=uid)
+                before.add(token)
+                added += 1
+        return jsonify(added=added, unknown=unknown)
+
     @app.get("/api/watchlist/digest")
     def api_watchlist_digest():
         return jsonify(watchlist_digest_rows())
@@ -2813,6 +2835,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Accuracy", "GET", "/api/interval-calibration?market=", "80% interval coverage by horizon/confidence"),
         ("Accuracy", "POST", "/api/prediction-accuracy/backfill?symbol=&force=", "Seed/re-score walk-forward log"),
         ("Watchlist", "GET/POST", "/api/watchlist", "List / add watched symbols"),
+        ("Watchlist", "POST", "/api/watchlist/import", "Bulk-add symbols from CSV text"),
         ("Watchlist", "DELETE", "/api/watchlist/<symbol>", "Remove from watchlist"),
         ("Watchlist", "GET", "/api/watchlist/groups", "Named watchlist groups"),
         ("Watchlist", "POST", "/api/watchlist/groups", "Create group"),
