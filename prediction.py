@@ -30,7 +30,11 @@ from datetime import datetime
 
 HORIZONS = (1, 7, 30, 90)
 MAX_HORIZON = max(HORIZONS)
-MODEL_VERSION = "v5-fastmom-horizon-weights"
+MODEL_VERSION = "v6-shrinkage-horizon-weights"
+# Long-horizon magnitude shrinkage (A/B on 226 real-data origins, step=10):
+# raw ensemble magnitudes overshoot at 30d/90d; scaling log-change toward
+# zero preserves direction/signals' sign while cutting MAPE materially.
+SHRINK_BY_BUCKET = {30: 0.7, 90: 0.5}
 WINDOW = 252          # training window (trading days ≈ 1 year)
 BACKTEST_HORIZON = 30
 MODEL_NAMES = ("drift", "linear", "ar1", "momentum", "fastmom")
@@ -291,6 +295,9 @@ def _predict_symbol_uncached(symbol, closes, current_price=None, quote=None):
         hb = _bucket(day)
         w = weights_by_h[hb]
         pred = math.exp(sum(w[m] * math.log(paths[m][day - 1]) for m in MODEL_NAMES))
+        shrink = SHRINK_BY_BUCKET.get(hb, 1.0)
+        if shrink != 1.0:
+            pred = math.exp(math.log(last) + (math.log(pred) - math.log(last)) * shrink)
         ensemble_path.append(pred)
 
     predictions = []
