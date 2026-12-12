@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Dividend Calendar — Stock Tracker{% endblock %}
+{% block content %}
+<h1>Dividend Calendar</h1>
+<p class="muted">Upcoming ex-dividend dates from cached Yahoo data (refreshes weekly in the background, or on demand).</p>
+<div class="toolbar">
+  <label>Within <input id="daysInput" type="number" min="0" value="90"> days</label>
+  <button type="button" id="refreshBtn">Refresh all</button>
+  <span id="status" class="muted"></span>
+</div>
+<table class="stocks">
+  <thead><tr><th>Symbol</th><th>Company</th><th>Market</th><th>Ex-date</th><th>Payment</th><th>Rate</th><th>In</th></tr></thead>
+  <tbody id="rows"><tr><td colspan="7">Loading…</td></tr></tbody>
+</table>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/dividends.js') }}"></script>{% endblock %}

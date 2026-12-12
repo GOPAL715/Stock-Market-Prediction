@@ -94,6 +94,36 @@ def fetch_earnings(symbol_currency):
     return out
 
 
+def fetch_dividends(symbol_currency):
+    """{symbol: currency} -> {symbol: {ex_date, payment_date, dividend_rate}}."""
+    import yfinance as yf  # lazy: only needed when refreshing
+
+    from realdata import yahoo_symbol
+
+    def _iso(v):
+        if v is None:
+            return None
+        try:
+            return datetime.fromtimestamp(int(v)).date().isoformat()
+        except Exception:
+            return str(v)[:10] if isinstance(v, str) else None
+
+    out = {}
+    for symbol, currency in symbol_currency.items():
+        try:
+            info = yf.Ticker(yahoo_symbol(symbol, currency)).info or {}
+        except Exception:
+            continue
+        row = {
+            "ex_date": _iso(info.get("exDividendDate")),
+            "payment_date": _iso(info.get("dividendDate")),
+            "dividend_rate": float(info["dividendRate"]) if info.get("dividendRate") else None,
+        }
+        if any(v is not None for v in row.values()):
+            out[symbol.upper()] = row
+    return out
+
+
 def fetch_earnings_history(symbol_currency):
     """{symbol: currency} -> {symbol: [all earnings dates ISO, ascending]}."""
     import yfinance as yf  # lazy: only needed when refreshing
@@ -129,7 +159,10 @@ class FundamentalsCache:
                 "symbol TEXT PRIMARY KEY, next_earnings_date TEXT, "
                 "eps_estimate REAL, last_earnings_date TEXT, "
                 "last_surprise_pct REAL, avg_abs_surprise_pct REAL, "
-                "fetched_at TEXT NOT NULL);")
+                "fetched_at TEXT NOT NULL);"
+                "CREATE TABLE IF NOT EXISTS dividends_cache ("
+                "symbol TEXT PRIMARY KEY, ex_date TEXT, payment_date TEXT, "
+                "dividend_rate REAL, fetched_at TEXT NOT NULL);")
             cols = [r[1] for r in conn.execute("PRAGMA table_info(earnings_cache)")]
             if "last_earnings_date" not in cols:
                 conn.execute(
@@ -214,6 +247,31 @@ class FundamentalsCache:
             except (TypeError, ValueError):
                 pass
         return out
+
+    # -- dividends -----------------------------------------------------------
+    def save_dividend(self, symbol, row):
+        now = datetime.now().isoformat(timespec="seconds")
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO dividends_cache "
+                "(symbol, ex_date, payment_date, dividend_rate, fetched_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (symbol.upper(), row.get("ex_date"), row.get("payment_date"),
+                 row.get("dividend_rate"), now))
+        return self.dividend(symbol)
+
+    def dividend(self, symbol):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT symbol, ex_date, payment_date, dividend_rate, fetched_at "
+                "FROM dividends_cache WHERE symbol = ?", (symbol.upper(),)).fetchone()
+        return dict(row) if row else None
+
+    def load_all_dividends(self):
+        with self._connect() as conn:
+            return {r["symbol"]: dict(r) for r in conn.execute(
+                "SELECT symbol, ex_date, payment_date, dividend_rate, fetched_at "
+                "FROM dividends_cache")}
 
     def save(self, symbol, row):
         now = datetime.now().isoformat(timespec="seconds")

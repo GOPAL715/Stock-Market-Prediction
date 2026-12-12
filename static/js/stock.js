@@ -173,6 +173,7 @@ document.querySelector("#holdingForm").addEventListener("submit", async (e) => {
 });
 async function loadFundamentals() {
   const f = await (await fetch(`/api/stocks/${symbol}/fundamentals`)).json();
+  const div = await (await fetch(`/api/stocks/${symbol}/dividend`)).json().catch(() => ({}));
   const cur = quote?.currency || "USD";
   const cap = f.market_cap == null ? "—" :
     new Intl.NumberFormat("en", { style: "currency", currency: cur,
@@ -183,6 +184,7 @@ async function loadFundamentals() {
       <div><dt>P/E ratio</dt><dd>${f.pe_ratio ?? "—"}</dd></div>
       <div><dt>Dividend yield</dt><dd>${f.dividend_yield == null ? "—" : f.dividend_yield + "%"}</dd></div>
       <div><dt>Data</dt><dd>${f.cached ? "Cached " + new Date(f.fetched_at).toLocaleString() : "Not fetched yet"}</dd></div>
+      <div><dt>Next ex-dividend</dt><dd>${div.ex_date ? `${div.ex_date} (in ${div.days_to_ex}d)` : "—"}</dd></div>
     </dl>
     <p><button id="fundRefreshBtn" type="button">Refresh fundamentals</button>
     <span id="fundMsg" class="muted"></span></p>`;

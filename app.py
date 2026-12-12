@@ -24,7 +24,8 @@ from backtest import optimize_sma, sma_crossover
 from auth import (LoginThrottle, generate_api_key, hash_api_key, hash_password,
                   verify_password)
 from db import Store
-from fundamentals import (FundamentalsCache, fetch_earnings as _fetch_earnings_yahoo,
+from fundamentals import (FundamentalsCache, fetch_dividends as _fetch_dividends_yahoo,
+                          fetch_earnings as _fetch_earnings_yahoo,
                           fetch_earnings_history as _fetch_earnings_history_yahoo,
                           fetch_fundamentals as _fetch_fundamentals_yahoo)
 from market import MarketEngine
@@ -40,7 +41,7 @@ from tracking import (compare_snapshots, earnings_coverage,
 def create_app(db_path="stock.db", market=None, start_live=True,
                market_mode="simulated", fetcher=None, auth_required=True,
                fundamentals_fetcher=None, earnings_fetcher=None,
-               earnings_history_fetcher=None):
+               earnings_history_fetcher=None, dividends_fetcher=None):
     app = Flask(__name__)
     # Sessions sign cookies with this — set STOCK_SECRET_KEY in production.
     app.secret_key = os.environ.get("STOCK_SECRET_KEY", "dev-only-change-me-in-production")
@@ -65,6 +66,8 @@ def create_app(db_path="stock.db", market=None, start_live=True,
     app.config["FUNDAMENTALS"] = fund_data
     earnings_data = fundamentals_cache.load_all_earnings()
     app.config["EARNINGS"] = earnings_data
+    dividends_data = fundamentals_cache.load_all_dividends()
+    app.config["DIVIDENDS"] = dividends_data
 
     def refresh_fundamentals(symbol):
         fetcher = fundamentals_fetcher or _fetch_fundamentals_yahoo
@@ -345,11 +348,64 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             work()
         return True
 
+    _div_state = {"running": False}
+
+    def refresh_dividend(symbol):
+        fetcher = dividends_fetcher or _fetch_dividends_yahoo
+        data = fetcher({symbol: market.get(symbol)["currency"]}) or {}
+        row = data.get(symbol.upper())
+        if not row:
+            return None
+        saved = fundamentals_cache.save_dividend(symbol, row)
+        dividends_data[symbol.upper()] = saved
+        return saved
+
+    def maybe_refresh_dividends(force=False, threaded=False):
+        if _div_state["running"]:
+            return False
+        cutoff = datetime.now() - timedelta(days=7)
+        due = force
+        if not due:
+            for symbol in market.symbols():
+                row = dividends_data.get(symbol)
+                if not row or not row.get("fetched_at"):
+                    due = True
+                    break
+                try:
+                    if datetime.fromisoformat(row["fetched_at"]) < cutoff:
+                        due = True
+                        break
+                except ValueError:
+                    due = True
+                    break
+        if not due:
+            return False
+
+        def work():
+            try:
+                fetcher = dividends_fetcher or _fetch_dividends_yahoo
+                quotes = market.list_all()
+                data = fetcher({q["symbol"]: q["currency"] for q in quotes}) or {}
+                for sym, row in data.items():
+                    dividends_data[sym.upper()] = fundamentals_cache.save_dividend(sym, row)
+            except Exception:
+                pass
+            finally:
+                _div_state["running"] = False
+
+        if threaded:
+            _div_state["running"] = True
+            threading.Thread(target=work, daemon=True).start()
+        else:
+            work()
+        return True
+
     def _on_tick():
         evaluate_alerts_now()
         maybe_log_live_predictions()
         maybe_refresh_fundamentals(threaded=True)
         maybe_refresh_earnings(threaded=True)
+        maybe_refresh_dividends(threaded=True)
         maybe_snapshot_digest()
         maybe_precompute_relative(threaded=True)
 
@@ -358,6 +414,7 @@ def create_app(db_path="stock.db", market=None, start_live=True,
     app.config["LOG_LIVE_PREDICTIONS"] = maybe_log_live_predictions
     app.config["REFRESH_FUNDAMENTALS"] = maybe_refresh_fundamentals
     app.config["REFRESH_EARNINGS"] = maybe_refresh_earnings
+    app.config["REFRESH_DIVIDENDS"] = maybe_refresh_dividends
     app.config["SNAPSHOT_DIGEST"] = maybe_snapshot_digest
     if start_live:
         market.start()
@@ -1090,6 +1147,73 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             earnings_data[sym.upper()] = fundamentals_cache.save_earnings(sym, row)
             updated += 1
         return jsonify(market=market_filter, updated=updated, symbols=len(quotes))
+
+    # -- API: dividends -------------------------------------------------------------
+    def dividend_payload(symbol):
+        row = dividends_data.get(symbol) or {}
+        days = None
+        if row.get("ex_date"):
+            try:
+                days = (datetime.strptime(row["ex_date"], "%Y-%m-%d").date()
+                        - datetime.now().date()).days
+            except ValueError:
+                days = None
+        return {"symbol": symbol, "ex_date": row.get("ex_date"),
+                "payment_date": row.get("payment_date"),
+                "dividend_rate": row.get("dividend_rate"),
+                "days_to_ex": days, "fetched_at": row.get("fetched_at"),
+                "cached": bool(row)}
+
+    @app.get("/api/stocks/<symbol>/dividend")
+    def api_dividend(symbol):
+        if not market.has(symbol.upper()):
+            return jsonify(error="Unknown symbol"), 404
+        return jsonify(dividend_payload(symbol.upper()))
+
+    @app.post("/api/stocks/<symbol>/dividend/refresh")
+    def api_dividend_refresh(symbol):
+        if not market.has(symbol.upper()):
+            return jsonify(error="Unknown symbol"), 404
+        if refresh_dividend(symbol.upper()) is None:
+            return jsonify(error="Dividend data unavailable from provider"), 502
+        return jsonify(dividend_payload(symbol.upper()))
+
+    @app.post("/api/dividends/refresh")
+    def api_dividends_refresh_bulk():
+        market_filter = request.args.get("market", "ALL").upper()
+        if market_filter not in {"ALL", "US", "IN"}:
+            return jsonify(error="market must be ALL, US or IN"), 400
+        fetcher = dividends_fetcher or _fetch_dividends_yahoo
+        quotes = market.list_all(market=market_filter)
+        data = fetcher({q["symbol"]: q["currency"] for q in quotes}) or {}
+        updated = 0
+        for sym, row in data.items():
+            dividends_data[sym.upper()] = fundamentals_cache.save_dividend(sym, row)
+            updated += 1
+        return jsonify(market=market_filter, updated=updated, symbols=len(quotes))
+
+    @app.get("/api/dividends/upcoming")
+    def api_dividends_upcoming():
+        try:
+            days = int(request.args.get("days", 90))
+        except ValueError:
+            return jsonify(error="days must be a number"), 400
+        if days < 0:
+            return jsonify(error="days must be >= 0"), 400
+        rows = []
+        for sym, row in dividends_data.items():
+            p = dividend_payload(sym)
+            if p["days_to_ex"] is not None and 0 <= p["days_to_ex"] <= days:
+                q = market.get(sym)
+                rows.append({**p, "name": q["name"] if q else "",
+                             "country": q["country"] if q else "",
+                             "currency": q["currency"] if q else ""})
+        rows.sort(key=lambda r: r["days_to_ex"])
+        return jsonify(days=days, upcoming=rows)
+
+    @app.get("/dividends")
+    def dividends_page():
+        return render_template("dividends.html")
 
     # -- API: screener ---------------------------------------------------------
     @app.get("/api/screener")

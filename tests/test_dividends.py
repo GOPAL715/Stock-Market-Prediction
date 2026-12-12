@@ -1,0 +1,56 @@
+import tempfile
+import unittest
+from datetime import date, timedelta
+
+from app import create_app
+from market import MarketEngine
+
+
+def fake_dividends(symbol_currency):
+    out = {}
+    for sym in symbol_currency:
+        if sym == "AAPL":
+            out[sym] = {"ex_date": (date.today() + timedelta(days=10)).isoformat(),
+                        "payment_date": (date.today() + timedelta(days=24)).isoformat(),
+                        "dividend_rate": 0.26}
+        elif sym == "TCS":
+            out[sym] = {"ex_date": (date.today() + timedelta(days=40)).isoformat(),
+                        "payment_date": None, "dividend_rate": 30.0}
+        elif sym == "RELIANCE":
+            out[sym] = {"ex_date": (date.today() - timedelta(days=5)).isoformat(),
+                        "payment_date": None, "dividend_rate": 5.0}
+    return out
+
+
+class TestDividends(unittest.TestCase):
+    def setUp(self):
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        self.app = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                              auth_required=False, dividends_fetcher=fake_dividends)
+        self.client = self.app.test_client()
+
+    def test_refresh_and_upcoming(self):
+        res = self.client.post("/api/stocks/AAPL/dividend/refresh")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.get_json()["days_to_ex"], 10)
+        self.client.post("/api/dividends/refresh?market=ALL")
+        data = self.client.get("/api/dividends/upcoming?days=90").get_json()
+        syms = [r["symbol"] for r in data["upcoming"]]
+        self.assertEqual(syms, ["AAPL", "TCS"])  # RELIANCE ex-date already past
+        self.assertEqual(self.client.get("/dividends").status_code, 200)
+        self.assertEqual(self.client.get(
+            "/api/dividends/upcoming?days=-1").status_code, 400)
+
+    def test_scheduler_due(self):
+        fn = self.app.config["REFRESH_DIVIDENDS"]
+        self.assertTrue(fn())  # nothing cached -> refresh (sync here)
+        data = self.app.config["DIVIDENDS"]
+        from datetime import datetime
+        for sym in MarketEngine().symbols():
+            data.setdefault(sym, {"fetched_at": datetime.now().isoformat()})
+        self.assertFalse(fn())  # all fresh now
+
+
+if __name__ == "__main__":
+    unittest.main()
