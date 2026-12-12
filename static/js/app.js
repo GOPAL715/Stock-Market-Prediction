@@ -42,6 +42,20 @@ async function load() {
   $("#updated").textContent = "Updated " + new Date().toLocaleTimeString();
 }
 
+async function loadBreadth() {
+  try {
+    const d = await (await fetch(`/api/market-breadth?market=${$("#marketFilter").value}`)).json();
+    if (d.error) return;
+    const card = (k, v) => `<div class="card"><h3>${k}</h3><div class="value">${v}</div></div>`;
+    $("#breadthCards").innerHTML = [
+      card("% above SMA50", d.pct_above_sma50 + "%"),
+      card("% above SMA200", d.pct_above_sma200 + "%"),
+      card("Advancers today", d.pct_advancers_today + "%"),
+      card("Avg RSI(14)", d.avg_rsi_14 ?? "—"),
+    ].join("");
+  } catch { /* breadth is best-effort */ }
+}
+
 async function loadDigest() {
   try {
     const rows = await (await fetch("/api/watchlist/digest")).json();
@@ -73,11 +87,13 @@ $("#rows").addEventListener("click", async (e) => {
 });
 $("#search").addEventListener("input", load);
 $("#sort").addEventListener("change", load);
-$("#marketFilter").addEventListener("change", load);
+$("#marketFilter").addEventListener("change", () => { load(); loadBreadth(); });
 $("#watchedOnly").addEventListener("change", (e) => { watchedOnly = e.target.checked; load(); });
 const _q = new URLSearchParams(location.search).get("q");
 if (_q) $("#search").value = _q;
 load();
 loadDigest();
+loadBreadth();
 setInterval(load, 5000);
 setInterval(loadDigest, 60000);
+setInterval(loadBreadth, 300000);

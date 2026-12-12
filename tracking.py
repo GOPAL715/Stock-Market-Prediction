@@ -496,6 +496,39 @@ def correlation_matrix(engine, symbols=None, lookback=252):
     return {"symbols": symbols, "matrix": matrix, "lookback": lookback}
 
 
+def market_breadth(engine, symbols=None):
+    """Breadth stats over a symbol set: % above SMA50/200, % with
+    SMA50>SMA200, advancers today, sequential RSI average."""
+    from prediction import _rsi, _sma
+
+    symbols = [s.upper() for s in (symbols or engine.symbols())]
+    above50 = above200 = golden = advancers = 0
+    rsis = []
+    for sym in symbols:
+        dated = engine.dated_closes(sym)
+        if not dated or len(dated) < 201:
+            continue
+        closes = [c for _, c in dated]
+        sma50, sma200 = _sma(closes, 50), _sma(closes, 200)
+        above50 += closes[-1] > sma50
+        above200 += closes[-1] > sma200
+        golden += sma50 > sma200
+        advancers += closes[-1] > closes[-2]
+        r = _rsi(closes)
+        if r is not None:
+            rsis.append(r)
+    n = len(symbols) or 1
+    pct = lambda k: round(k / n * 100, 1)
+    return {
+        "symbols": len(symbols),
+        "pct_above_sma50": pct(above50),
+        "pct_above_sma200": pct(above200),
+        "pct_sma50_above_sma200": pct(golden),
+        "pct_advancers_today": pct(advancers),
+        "avg_rsi_14": round(sum(rsis) / len(rsis), 1) if rsis else None,
+    }
+
+
 def _aggregate(items):
     """items: list of dicts with correct(bool), ape, err — summarise."""
     matured = len(items)

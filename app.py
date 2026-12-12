@@ -34,7 +34,7 @@ from tracking import backfill as backfill_predictions
 from tracking import evaluate as evaluate_log
 from tracking import (compare_snapshots, correlation_matrix, earnings_coverage,
                       earnings_reactions, interval_calibration,
-                      log_live_predictions, model_accuracy,
+                      log_live_predictions, market_breadth, model_accuracy,
                       relative_accuracy, relative_bucket_accuracy,
                       rows_from_payload)
 
@@ -1980,6 +1980,28 @@ def create_app(db_path="stock.db", market=None, start_live=True,
     @app.get("/correlations")
     def correlations_page():
         return render_template("correlations.html")
+
+    _breadth_cache = {}
+
+    @app.get("/api/market-breadth")
+    def api_market_breadth():
+        market_filter = request.args.get("market", "ALL").upper()
+        if market_filter not in {"ALL", "US", "IN"}:
+            return jsonify(error="market must be ALL, US or IN"), 400
+        hit = _breadth_cache.get(market_filter)
+        if hit and hit[0] > time.time():
+            return jsonify(hit[1])
+        quotes = market.list_all(market=market_filter)
+        symbols = [q["symbol"] for q in quotes]
+        by_sector = {}
+        for sector in sorted({q["sector"] for q in quotes}):
+            by_sector[sector] = market_breadth(
+                market, [q["symbol"] for q in quotes if q["sector"] == sector])
+        payload = {"market": market_filter,
+                   **market_breadth(market, symbols),
+                   "by_sector": by_sector}
+        _breadth_cache[market_filter] = (time.time() + 300, payload)
+        return jsonify(payload)
 
     @app.errorhandler(404)
     def not_found(_err):
