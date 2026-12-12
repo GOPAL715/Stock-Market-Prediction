@@ -21,12 +21,6 @@
   <main>{% block content %}{% endblock %}</main>
   <footer>US &amp; India prices via Yahoo Finance (delayed) when available, simulated fallback otherwise — not investment advice.</footer>
   {% block scripts %}{% endblock %}
-  <script>
-    fetch("/api/alerts").then((r) => r.json()).then((alerts) => {
-      const watching = alerts.filter((a) => a.status === "watching").length;
-      const badge = document.querySelector("#alertBadge");
-      if (watching) { badge.hidden = false; badge.textContent = watching; }
-    }).catch(() => {});
-  </script>
+  <script src="{{ url_for('static', filename='js/notifications.js') }}"></script>
 </body>
 </html>
