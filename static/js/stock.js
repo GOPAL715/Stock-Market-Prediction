@@ -294,5 +294,45 @@ document.querySelector("#fundamentals").addEventListener("click", async (e) => {
   await fetch(`/api/stocks/${symbol}/fundamentals/refresh`, { method: "POST" });
   loadFundamentals();
 });
-Promise.all([loadQuote(), loadPrediction()]).then(() => Promise.all([loadChart(), loadFundamentals(), loadBacktest()]));
+async function loadNews() {
+  const panel = document.querySelector("#newsPanel");
+  try {
+    let d = await (await fetch(`/api/stocks/${symbol}/news`)).json();
+    if (!d.items || !d.items.length) {
+      await fetch(`/api/stocks/${symbol}/news/refresh`, { method: "POST" });
+      d = await (await fetch(`/api/stocks/${symbol}/news`)).json();
+    }
+    panel.innerHTML = "";
+    if (!d.items || !d.items.length) {
+      panel.innerHTML = `<p class="muted">No recent headlines cached.</p>`;
+      return;
+    }
+    const ul = document.createElement("ul");
+    for (const item of d.items) {
+      const li = document.createElement("li");
+      const dot = document.createElement("span");
+      dot.textContent = item.sentiment > 0.2 ? "● " : item.sentiment < -0.2 ? "● " : "○ ";
+      dot.className = item.sentiment > 0.2 ? "up" : item.sentiment < -0.2 ? "down" : "muted";
+      li.appendChild(dot);
+      const a = document.createElement("a");
+      a.textContent = item.title;
+      if (item.link) { a.href = item.link; a.target = "_blank"; a.rel = "noopener noreferrer"; }
+      li.appendChild(a);
+      const meta = document.createElement("span");
+      meta.className = "muted";
+      meta.textContent = ` — ${item.publisher || ""} ${item.published_at ? new Date(item.published_at).toLocaleString() : ""}`;
+      li.appendChild(meta);
+      if (item.summary) {
+        const s = document.createElement("div");
+        s.className = "muted";
+        s.textContent = item.summary;
+        li.appendChild(s);
+      }
+      ul.appendChild(li);
+    }
+    panel.appendChild(ul);
+  } catch { panel.innerHTML = `<p class="muted">News unavailable.</p>`; }
+}
+
+Promise.all([loadQuote(), loadPrediction()]).then(() => Promise.all([loadChart(), loadFundamentals(), loadBacktest(), loadNews()]));
 setInterval(loadQuote, 5000);

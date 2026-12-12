@@ -42,6 +42,66 @@ def fetch_fundamentals(symbol_currency):
     return out
 
 
+_POS_WORDS = ("beat", "beats", "surge", "soar", "upgrade", "raises", "raise",
+              "增长", "profit", "growth", "record", "strong", "bullish", "outperform")
+_NEG_WORDS = ("miss", "misses", "plunge", "downgrade", "cuts", "cut", "fall",
+              "falls", "decline", "weak", "bearish", "underperform", "probe",
+              "lawsuit", "drop")
+
+
+def sentiment_score(text):
+    """Crude keyword sentiment in [-1, 1] (display aid, not a model)."""
+    t = (text or "").lower()
+    pos = sum(t.count(w) for w in _POS_WORDS)
+    neg = sum(t.count(w) for w in _NEG_WORDS)
+    if pos + neg == 0:
+        return 0.0
+    return round((pos - neg) / (pos + neg), 2)
+
+
+def fetch_news(symbol_currency):
+    """{symbol: currency} -> {symbol: [ {title, publisher, link, published_at,
+    summary, sentiment} ]} (latest 8)."""
+    import yfinance as yf  # lazy
+
+    from realdata import yahoo_symbol
+
+    out = {}
+    for symbol, currency in symbol_currency.items():
+        try:
+            items = yf.Ticker(yahoo_symbol(symbol, currency)).news or []
+        except Exception:
+            continue
+        norm = []
+        for it in items[:8]:
+            if not isinstance(it, dict):
+                continue
+            # yfinance >=0.2.50 wraps stories: {"content": {...}}; older: flat.
+            c = it.get("content") if isinstance(it.get("content"), dict) else it
+            title = c.get("title") or it.get("title") or ""
+            pub_time = c.get("pubDate") or it.get("providerPublishTime")
+            if isinstance(pub_time, (int, float)):
+                published = datetime.fromtimestamp(pub_time).isoformat(timespec="seconds")
+            else:
+                published = str(pub_time or "")[:19]
+            summary = (c.get("summary") or "")[:200]
+            link = c.get("clickThroughUrl") or it.get("link") or ""
+            if isinstance(link, dict):
+                link = link.get("url", "")
+            norm.append({
+                "title": title,
+                "publisher": c.get("provider", {}).get("displayName", "")
+                if isinstance(c.get("provider"), dict) else (it.get("publisher") or ""),
+                "link": link or "",
+                "published_at": published,
+                "summary": summary,
+                "sentiment": sentiment_score(f"{title} {summary}"),
+            })
+        if norm:
+            out[symbol.upper()] = norm
+    return out
+
+
 def fetch_earnings(symbol_currency):
     """{symbol: currency} -> {symbol: {next_earnings_date, eps_estimate}}."""
     import yfinance as yf  # lazy: only needed when refreshing
@@ -162,7 +222,9 @@ class FundamentalsCache:
                 "fetched_at TEXT NOT NULL);"
                 "CREATE TABLE IF NOT EXISTS dividends_cache ("
                 "symbol TEXT PRIMARY KEY, ex_date TEXT, payment_date TEXT, "
-                "dividend_rate REAL, fetched_at TEXT NOT NULL);")
+                "dividend_rate REAL, fetched_at TEXT NOT NULL);"
+                "CREATE TABLE IF NOT EXISTS news_cache ("
+                "symbol TEXT PRIMARY KEY, items_json TEXT, fetched_at TEXT NOT NULL);")
             cols = [r[1] for r in conn.execute("PRAGMA table_info(earnings_cache)")]
             if "last_earnings_date" not in cols:
                 conn.execute(
@@ -272,6 +334,33 @@ class FundamentalsCache:
             return {r["symbol"]: dict(r) for r in conn.execute(
                 "SELECT symbol, ex_date, payment_date, dividend_rate, fetched_at "
                 "FROM dividends_cache")}
+
+    # -- news ---------------------------------------------------------------------
+    def save_news(self, symbol, items):
+        now = datetime.now().isoformat(timespec="seconds")
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO news_cache (symbol, items_json, fetched_at) "
+                "VALUES (?, ?, ?)", (symbol.upper(), json.dumps(items), now))
+        return self.news(symbol)
+
+    def news(self, symbol):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT symbol, items_json, fetched_at FROM news_cache WHERE symbol = ?",
+                (symbol.upper(),)).fetchone()
+        if row is None:
+            return None
+        return {"symbol": row["symbol"], "items": json.loads(row["items_json"]),
+                "fetched_at": row["fetched_at"]}
+
+    def load_all_news(self):
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT symbol, items_json, fetched_at FROM news_cache").fetchall()
+        return {r["symbol"]: {"symbol": r["symbol"],
+                              "items": json.loads(r["items_json"]),
+                              "fetched_at": r["fetched_at"]} for r in rows}
 
     def save(self, symbol, row):
         now = datetime.now().isoformat(timespec="seconds")

@@ -27,7 +27,8 @@ from db import Store
 from fundamentals import (FundamentalsCache, fetch_dividends as _fetch_dividends_yahoo,
                           fetch_earnings as _fetch_earnings_yahoo,
                           fetch_earnings_history as _fetch_earnings_history_yahoo,
-                          fetch_fundamentals as _fetch_fundamentals_yahoo)
+                          fetch_fundamentals as _fetch_fundamentals_yahoo,
+                          fetch_news as _fetch_news_yahoo)
 from market import MarketEngine
 from prediction import HORIZONS, monte_carlo_fan, predict_symbol
 from tracking import backfill as backfill_predictions
@@ -43,7 +44,7 @@ def create_app(db_path="stock.db", market=None, start_live=True,
                market_mode="simulated", fetcher=None, auth_required=True,
                fundamentals_fetcher=None, earnings_fetcher=None,
                earnings_history_fetcher=None, dividends_fetcher=None,
-               indices_fetcher=None, intraday_fetcher=None):
+               indices_fetcher=None, intraday_fetcher=None, news_fetcher=None):
     app = Flask(__name__)
     # Sessions sign cookies with this — set STOCK_SECRET_KEY in production.
     app.secret_key = os.environ.get("STOCK_SECRET_KEY", "dev-only-change-me-in-production")
@@ -71,6 +72,8 @@ def create_app(db_path="stock.db", market=None, start_live=True,
     app.config["EARNINGS"] = earnings_data
     dividends_data = fundamentals_cache.load_all_dividends()
     app.config["DIVIDENDS"] = dividends_data
+    news_data = fundamentals_cache.load_all_news()
+    app.config["NEWS"] = news_data
 
     def refresh_fundamentals(symbol):
         fetcher = fundamentals_fetcher or _fetch_fundamentals_yahoo
@@ -497,12 +500,65 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             work()
         return True
 
+    _news_state = {"running": False}
+
+    def refresh_news(symbol):
+        fetcher = news_fetcher or _fetch_news_yahoo
+        data = fetcher({symbol: market.get(symbol)["currency"]}) or {}
+        items = data.get(symbol.upper())
+        if not items:
+            return None
+        saved = fundamentals_cache.save_news(symbol, items)
+        news_data[symbol.upper()] = saved
+        return saved
+
+    def maybe_refresh_news(force=False, threaded=False):
+        if _news_state["running"]:
+            return False
+        cutoff = datetime.now() - timedelta(hours=6)
+        due = force
+        if not due:
+            for symbol in market.symbols():
+                row = news_data.get(symbol)
+                if not row or not row.get("fetched_at"):
+                    due = True
+                    break
+                try:
+                    if datetime.fromisoformat(row["fetched_at"]) < cutoff:
+                        due = True
+                        break
+                except ValueError:
+                    due = True
+                    break
+        if not due:
+            return False
+
+        def work():
+            try:
+                fetcher = news_fetcher or _fetch_news_yahoo
+                quotes = market.list_all()
+                data = fetcher({q["symbol"]: q["currency"] for q in quotes}) or {}
+                for sym, items in data.items():
+                    news_data[sym.upper()] = fundamentals_cache.save_news(sym, items)
+            except Exception:
+                pass
+            finally:
+                _news_state["running"] = False
+
+        if threaded:
+            _news_state["running"] = True
+            threading.Thread(target=work, daemon=True).start()
+        else:
+            work()
+        return True
+
     def _on_tick():
         evaluate_alerts_now()
         maybe_log_live_predictions()
         maybe_refresh_fundamentals(threaded=True)
         maybe_refresh_earnings(threaded=True)
         maybe_refresh_dividends(threaded=True)
+        maybe_refresh_news(threaded=True)
         maybe_snapshot_digest()
         maybe_precompute_relative(threaded=True)
         maybe_check_signal_flips(threaded=True)
@@ -514,6 +570,7 @@ def create_app(db_path="stock.db", market=None, start_live=True,
     app.config["REFRESH_FUNDAMENTALS"] = maybe_refresh_fundamentals
     app.config["REFRESH_EARNINGS"] = maybe_refresh_earnings
     app.config["REFRESH_DIVIDENDS"] = maybe_refresh_dividends
+    app.config["REFRESH_NEWS"] = maybe_refresh_news
     app.config["SNAPSHOT_DIGEST"] = maybe_snapshot_digest
     if start_live:
         market.start()
@@ -2245,6 +2302,27 @@ def create_app(db_path="stock.db", market=None, start_live=True,
     @app.get("/settings")
     def settings_page():
         return render_template("settings.html")
+
+    # -- API: news -----------------------------------------------------------------
+    @app.get("/api/stocks/<symbol>/news")
+    def api_news(symbol):
+        if not market.has(symbol.upper()):
+            return jsonify(error="Unknown symbol"), 404
+        row = news_data.get(symbol.upper())
+        return jsonify(symbol=symbol.upper(),
+                       items=(row or {}).get("items", []),
+                       fetched_at=(row or {}).get("fetched_at"),
+                       cached=bool(row))
+
+    @app.post("/api/stocks/<symbol>/news/refresh")
+    def api_news_refresh(symbol):
+        if not market.has(symbol.upper()):
+            return jsonify(error="Unknown symbol"), 404
+        if refresh_news(symbol.upper()) is None:
+            return jsonify(error="News unavailable from provider"), 502
+        row = news_data[symbol.upper()]
+        return jsonify(symbol=symbol.upper(), items=row["items"],
+                       fetched_at=row["fetched_at"], cached=True)
 
     @app.errorhandler(404)
     def not_found(_err):
