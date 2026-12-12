@@ -19,5 +19,35 @@ class TestApiDocs(unittest.TestCase):
         self.assertEqual(c.get("/api-docs").status_code, 200)
 
 
+class TestRouteAudit(unittest.TestCase):
+    # Page routes intentionally not in the JSON API inventory.
+    PAGE_ROUTES = {"/", "/stock/<symbol>", "/portfolio", "/predictions",
+                   "/screener", "/accuracy", "/alerts", "/digest",
+                   "/data-quality", "/correlations", "/leaderboards",
+                   "/dividends", "/notifications", "/account", "/settings",
+                   "/api-docs", "/login", "/register", "/logout"}
+
+    def test_every_route_documented(self):
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        app = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                         auth_required=False)
+        documented = set()
+        for e in app.test_client().get("/api/docs.json").get_json():
+            path = e["path"].split("?")[0]
+            for m in e["method"].split("/"):
+                documented.add((m, path))
+        missing = []
+        for rule in app.url_map.iter_rules():
+            if rule.endpoint == "static":
+                continue
+            for method in (rule.methods or set()) - {"OPTIONS", "HEAD"}:
+                if rule.rule in self.PAGE_ROUTES:
+                    continue
+                if (method, rule.rule) not in documented:
+                    missing.append(f"{method} {rule.rule}")
+        self.assertEqual(missing, [], f"Undocumented routes: {missing}")
+
+
 if __name__ == "__main__":
     unittest.main()
