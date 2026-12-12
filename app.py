@@ -21,7 +21,8 @@ from flask import (Flask, Response, g, jsonify, redirect, render_template,
 
 from alerts import CONDITIONS, condition_met, enrich as enrich_alert
 from backtest import sma_crossover
-from auth import generate_api_key, hash_api_key, hash_password, verify_password
+from auth import (LoginThrottle, generate_api_key, hash_api_key, hash_password,
+                  verify_password)
 from db import Store
 from fundamentals import (FundamentalsCache, fetch_earnings as _fetch_earnings_yahoo,
                           fetch_earnings_history as _fetch_earnings_history_yahoo,
@@ -547,15 +548,25 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         return render_template("login.html", error=None,
                                next=request.args.get("next", "/"))
 
+    login_throttle = LoginThrottle()
+    app.config["LOGIN_THROTTLE"] = login_throttle
+
     @app.post("/login")
     def login_submit():
         username = (request.form.get("username") or "").strip()
         password = request.form.get("password") or ""
         nxt = _safe_next(request.form.get("next") or request.args.get("next"))
+        throttle_key = (request.remote_addr or "?", username.lower())
+        if login_throttle.locked(throttle_key):
+            return render_template(
+                "login.html", error="Too many failed attempts — try again in a minute.",
+                next=nxt), 429
         user = store.get_user_by_name(username)
         if not user or not verify_password(password, user["password_hash"]):
+            login_throttle.record_failure(throttle_key)
             return render_template("login.html", error="Invalid username or password",
                                    next=nxt), 401
+        login_throttle.record_success(throttle_key)
         _start_session(user)
         return redirect(nxt)
 

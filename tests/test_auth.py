@@ -65,6 +65,19 @@ class TestAuthFlow(unittest.TestCase):
         self.assertEqual(ok.status_code, 302)
         self.assertEqual(self.client.get("/").status_code, 200)
 
+    def test_login_rate_limit(self):
+        self.register()
+        self.client.get("/logout")
+        for _ in range(5):
+            res = self.client.post("/login", data={"username": "alice", "password": "wrong-pass"})
+            self.assertEqual(res.status_code, 401)
+        # Locked now: even the correct password is refused.
+        res = self.client.post("/login", data={"username": "alice", "password": "password123"})
+        self.assertEqual(res.status_code, 429)
+        # A different username from the same IP is unaffected.
+        res = self.client.post("/login", data={"username": "bob", "password": "wrong-pass"})
+        self.assertEqual(res.status_code, 401)
+
     def test_register_validation(self):
         self.assertEqual(self.register(username="ab").status_code, 400)
         self.assertEqual(self.register(password="short").status_code, 400)

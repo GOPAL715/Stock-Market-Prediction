@@ -2,6 +2,40 @@
 
 import hashlib
 import secrets
+import time
+
+
+class LoginThrottle:
+    """Per-key login throttling: after max_failures bad passwords within
+    the window, lock further attempts for lock_seconds."""
+
+    def __init__(self, max_failures=5, window_seconds=300, lock_seconds=60):
+        self.max_failures = max_failures
+        self.window = window_seconds
+        self.lock_seconds = lock_seconds
+        self._state = {}
+
+    def _prune(self, key, now):
+        st = self._state.get(key)
+        if st:
+            st["failures"] = [t for t in st["failures"] if now - t < self.window]
+        return st
+
+    def locked(self, key, now=None):
+        now = time.time() if now is None else now
+        st = self._prune(key, now)
+        return bool(st and st["locked_until"] > now)
+
+    def record_failure(self, key, now=None):
+        now = time.time() if now is None else now
+        st = self._state.setdefault(key, {"failures": [], "locked_until": 0.0})
+        self._prune(key, now)
+        st["failures"].append(now)
+        if len(st["failures"]) >= self.max_failures:
+            st["locked_until"] = now + self.lock_seconds
+
+    def record_success(self, key):
+        self._state.pop(key, None)
 
 
 def generate_api_key():
