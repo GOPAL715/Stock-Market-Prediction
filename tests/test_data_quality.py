@@ -40,5 +40,10 @@ class TestDataQuality(unittest.TestCase):
         self.assertEqual(client.get("/data-quality").status_code, 200)
 
 
+    def test_stock_page_has_stale_banner(self):
+        body = self.client.get("/stock/AAPL").get_data(as_text=True)
+        self.assertIn('id="staleBanner"', body)
+
+
 if __name__ == "__main__":
     unittest.main()

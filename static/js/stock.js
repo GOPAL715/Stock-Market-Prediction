@@ -177,6 +177,14 @@ async function loadQuote() {
   document.querySelector("#price").textContent = fmt(quote.price, quote.currency);
   const el = document.querySelector("#changeLine");
   el.innerHTML = `<span class="${quote.change >= 0 ? "up" : "down"}">${sign(quote.change)} (${sign(quote.change_pct)}%) today</span> · ${quote.sector}`;
+  const banner = document.querySelector("#staleBanner");
+  const ageH = (Date.now() - new Date(quote.updated_at).getTime()) / 36e5;
+  if (quote.real && ageH > 24) {
+    banner.hidden = false;
+    banner.textContent = `Prices may be stale — last updated ${new Date(quote.updated_at).toLocaleString()} (${Math.round(ageH)}h ago, ${quote.data_source}).`;
+  } else {
+    banner.hidden = true;
+  }
   document.querySelector("#stats").innerHTML = [
     ["Open", fmt(quote.open, quote.currency)], ["Prev close", fmt(quote.prev_close, quote.currency)],
     ["Day high", fmt(quote.high, quote.currency)], ["Day low", fmt(quote.low, quote.currency)],
