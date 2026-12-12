@@ -333,6 +333,7 @@ def earnings_coverage(engine, histories, surprises=None, factor_fn=None):
     widened interval (same widening the live payload applies)."""
     surprises = surprises or {}
     agg = {h: [] for h in HORIZONS}
+    by_bucket = {"low (<2%)": [], "mid (2-6%)": [], "high (>6%)": [], "unknown": []}
     for symbol, earn_dates in (histories or {}).items():
         symbol = symbol.upper()
         dated = engine.dated_closes(symbol)
@@ -364,9 +365,14 @@ def earnings_coverage(engine, histories, surprises=None, factor_fn=None):
                 raw = e["low"] <= actual <= e["high"]
                 wl = pred * math.exp(math.log(e["low"] / pred) * factor) if e["low"] > 0 else e["low"]
                 wh = pred * math.exp(math.log(e["high"] / pred) * factor) if e["high"] > 0 else e["high"]
-                agg[h].append((raw, wl <= actual <= wh,
-                               (e["high"] - e["low"]) / pred * 100 if pred else 0.0,
-                               (wh - wl) / pred * 100 if pred else 0.0))
+                item = (raw, wl <= actual <= wh,
+                        (e["high"] - e["low"]) / pred * 100 if pred else 0.0,
+                        (wh - wl) / pred * 100 if pred else 0.0)
+                agg[h].append(item)
+                bucket = ("unknown" if sur is None else
+                          "low (<2%)" if sur < 2 else
+                          "mid (2-6%)" if sur <= 6 else "high (>6%)")
+                by_bucket[bucket].append(item)
 
     def _summ(items):
         return {
@@ -379,7 +385,8 @@ def earnings_coverage(engine, histories, surprises=None, factor_fn=None):
 
     by_horizon = {str(h): _summ(agg[h]) for h in HORIZONS}
     overall = _summ([x for h in HORIZONS for x in agg[h]])
-    return {"by_horizon": by_horizon, "overall": overall}
+    return {"by_horizon": by_horizon, "overall": overall,
+            "by_surprise_bucket": {k: _summ(v) for k, v in by_bucket.items()}}
 
 
 def interval_calibration(engine, symbols=None):

@@ -61,6 +61,10 @@ async function loadEarnCov() {
   const m = document.querySelector("#marketFilter").value;
   try {
     const d = await (await fetch(`/api/earnings-coverage?market=${m}`)).json();
+    const buckets = d.by_surprise_bucket || {};
+    document.querySelector("#earnBucketSummary").textContent =
+      "By avg surprise: " + Object.entries(buckets)
+        .map(([k, a]) => `${k} widened ${a.coverage_widened_pct ?? "—"}% (n=${a.n})`).join(" · ");
     document.querySelector("#earnCovRows").innerHTML = Object.entries(d.by_horizon || {})
       .map(([h, a]) => `<tr><td>${h}d</td><td>${a.n}</td>
         <td>${pct(a.coverage_raw_pct)}</td><td>${pct(a.coverage_widened_pct)}</td></tr>`)

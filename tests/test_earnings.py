@@ -116,6 +116,9 @@ class TestEarnings(unittest.TestCase):
                                         row["coverage_raw_pct"])
         data = self.client.get("/api/earnings-coverage?market=US").get_json()
         self.assertGreater(data["overall"]["n"], 0)
+        buckets = data["by_surprise_bucket"]
+        self.assertEqual(set(buckets), {"low (<2%)", "mid (2-6%)", "high (>6%)", "unknown"})
+        self.assertEqual(sum(b["n"] for b in buckets.values()), data["overall"]["n"])
         body = self.client.get(
             "/api/reports/earnings-coverage.csv?market=US").get_data(as_text=True)
         self.assertIn("coverage_widened_pct", body.splitlines()[0])
