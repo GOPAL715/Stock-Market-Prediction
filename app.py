@@ -32,8 +32,9 @@ from market import MarketEngine
 from prediction import HORIZONS, monte_carlo_fan, predict_symbol
 from tracking import backfill as backfill_predictions
 from tracking import evaluate as evaluate_log
-from tracking import (compare_snapshots, earnings_coverage, earnings_reactions,
-                      interval_calibration, log_live_predictions, model_accuracy,
+from tracking import (compare_snapshots, correlation_matrix, earnings_coverage,
+                      earnings_reactions, interval_calibration,
+                      log_live_predictions, model_accuracy,
                       relative_accuracy, relative_bucket_accuracy,
                       rows_from_payload)
 
@@ -1952,6 +1953,33 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         basket = {s: market.peer_basket_dated(s)[0] for s in symbols}
         return jsonify(market=market_filter,
                        **relative_bucket_accuracy(rows, dated, basket))
+
+    _corr_cache = {}
+
+    @app.get("/api/correlations")
+    def api_correlations():
+        market_filter = request.args.get("market", "ALL").upper()
+        if market_filter not in {"ALL", "US", "IN"}:
+            return jsonify(error="market must be ALL, US or IN"), 400
+        try:
+            lookback = int(request.args.get("lookback", 252))
+        except ValueError:
+            return jsonify(error="lookback must be a number"), 400
+        if not 30 <= lookback <= 1000:
+            return jsonify(error="lookback must be between 30 and 1000"), 400
+        key = (market_filter, lookback)
+        hit = _corr_cache.get(key)
+        if hit and hit[0] > time.time():
+            return jsonify(hit[1])
+        symbols = [q["symbol"] for q in market.list_all(market=market_filter)]
+        payload = {"market": market_filter,
+                   **correlation_matrix(market, symbols, lookback)}
+        _corr_cache[key] = (time.time() + 300, payload)
+        return jsonify(payload)
+
+    @app.get("/correlations")
+    def correlations_page():
+        return render_template("correlations.html")
 
     @app.errorhandler(404)
     def not_found(_err):

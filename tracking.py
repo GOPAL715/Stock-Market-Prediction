@@ -456,6 +456,46 @@ def earnings_reactions(engine, histories):
     }
 
 
+def _pearson(xs, ys):
+    n = len(xs)
+    if n < 10:
+        return None
+    mx, my = sum(xs) / n, sum(ys) / n
+    num = sum((x - mx) * (y - my) for x, y in zip(xs, ys))
+    dx = math.sqrt(sum((x - mx) ** 2 for x in xs))
+    dy = math.sqrt(sum((y - my) ** 2 for y in ys))
+    if dx == 0 or dy == 0:
+        return None
+    return round(max(-1.0, min(1.0, num / (dx * dy))), 3)
+
+
+def correlation_matrix(engine, symbols=None, lookback=252):
+    """Pairwise Pearson correlations of daily log-returns over the last
+    `lookback` common trading days per pair."""
+    symbols = [s.upper() for s in (symbols or engine.symbols())]
+    maps = {}
+    for sym in symbols:
+        maps[sym] = dict(engine.dated_closes(sym) or [])
+    matrix = []
+    for a in symbols:
+        row = []
+        for b in symbols:
+            if a == b:
+                row.append(1.0)
+                continue
+            common = sorted(set(maps[a]) & set(maps[b]))[-(lookback + 1):]
+            if len(common) < 31:
+                row.append(None)
+                continue
+            ra = [math.log(maps[a][common[i]] / maps[a][common[i - 1]])
+                  for i in range(1, len(common))]
+            rb = [math.log(maps[b][common[i]] / maps[b][common[i - 1]])
+                  for i in range(1, len(common))]
+            row.append(_pearson(ra, rb))
+        matrix.append(row)
+    return {"symbols": symbols, "matrix": matrix, "lookback": lookback}
+
+
 def _aggregate(items):
     """items: list of dicts with correct(bool), ape, err — summarise."""
     matured = len(items)
