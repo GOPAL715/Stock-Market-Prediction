@@ -54,6 +54,22 @@ class TestMarketEngine(unittest.TestCase):
         self.assertIsNone(closes)
         self.assertEqual(peers, [])
 
+    def test_ohlc_aggregation(self):
+        daily = self.market.ohlc("AAPL", "1Y")
+        weekly = self.market.ohlc("AAPL", "1Y", agg="week")
+        monthly = self.market.ohlc("AAPL", "1Y", agg="month")
+        self.assertLess(len(weekly), len(daily))
+        self.assertTrue(12 <= len(monthly) <= 13)
+        for bars in (weekly, monthly):
+            for b in bars:
+                self.assertGreaterEqual(b["high"], max(b["open"], b["close"]))
+                self.assertLessEqual(b["low"], min(b["open"], b["close"]))
+                self.assertGreater(b["volume"], 0)
+            # Aggregated close of the last bar equals the last daily close;
+            # its label is the group's first date (<= last daily date).
+            self.assertEqual(bars[-1]["close"], daily[-1]["close"])
+            self.assertLessEqual(bars[-1]["date"], daily[-1]["date"])
+
     def test_universe_currencies(self):
         self.assertEqual(UNIVERSE["RELIANCE"][2], "INR")
         self.assertEqual(UNIVERSE["AAPL"][2], "USD")

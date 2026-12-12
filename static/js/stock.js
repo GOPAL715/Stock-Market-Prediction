@@ -17,7 +17,8 @@ function smaValues(closes, period) {
 
 async function loadChart() {
   // Always OHLC: line mode uses closes (+volume subplot), candles use full bars.
-  const { series } = await (await fetch(`/api/stocks/${symbol}/history?range=${range}&format=ohlc`)).json();
+  const agg = range === "1D" ? "day" : document.querySelector("#aggSelect").value;
+  const { series } = await (await fetch(`/api/stocks/${symbol}/history?range=${range}&format=ohlc&agg=${agg}`)).json();
   const closes = series.map((p) => p.close);
   const smaLines = [];
   if (document.querySelector("#sma50Toggle")?.checked)
@@ -44,6 +45,7 @@ document.querySelectorAll("[data-chart]").forEach((b) => b.addEventListener("cli
 }));
 document.querySelector("#sma50Toggle").addEventListener("change", loadChart);
 document.querySelector("#sma200Toggle").addEventListener("change", loadChart);
+document.querySelector("#aggSelect").addEventListener("change", loadChart);
 async function loadPrediction() {
   const p = await (await fetch(`/api/stocks/${symbol}/prediction`)).json();
   forecastPath = p.forecast_path || [];

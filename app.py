@@ -598,13 +598,17 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         fmt = request.args.get("format", "close").lower()
         if fmt not in {"close", "ohlc"}:
             return jsonify(error="format must be close or ohlc"), 400
+        agg = request.args.get("agg", "day").lower()
+        if agg not in {"day", "week", "month"}:
+            return jsonify(error="agg must be day, week or month"), 400
         if fmt == "ohlc":
-            series = market.ohlc(symbol, request.args.get("range", "1M"))
+            series = market.ohlc(symbol, request.args.get("range", "1M"),
+                                 agg=None if agg == "day" else agg)
         else:
             series = market.history(symbol, request.args.get("range", "1M"))
         if series is None:
             return jsonify(error="Unknown symbol"), 404
-        return jsonify(series=series, format=fmt)
+        return jsonify(series=series, format=fmt, agg=agg)
 
     # -- API: predictions -----------------------------------------------------
     @app.get("/api/stocks/<symbol>/prediction")

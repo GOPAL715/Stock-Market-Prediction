@@ -66,6 +66,12 @@ class TestApp(unittest.TestCase):
                          [p["close"] for p in closes])
         self.assertEqual(self.client.get(
             "/api/stocks/AAPL/history?format=banana").status_code, 400)
+        weekly = self.client.get(
+            "/api/stocks/AAPL/history?range=1Y&format=ohlc&agg=week").get_json()
+        self.assertEqual(weekly["agg"], "week")
+        self.assertLess(len(weekly["series"]), 364)
+        self.assertEqual(self.client.get(
+            "/api/stocks/AAPL/history?format=ohlc&agg=hourly").status_code, 400)
         self.assertEqual(self.client.get(
             "/api/stocks/NOPE/history?format=ohlc").status_code, 404)
 

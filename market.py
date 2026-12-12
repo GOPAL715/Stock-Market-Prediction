@@ -71,6 +71,37 @@ def _daily_closes(symbol, days=HISTORY_DAYS):
     return [round(c * factor, 2) for c in closes]
 
 
+def _aggregate_bars(bars, agg):
+    """Group daily bars into ISO-week or calendar-month bars."""
+    if agg not in ("week", "month"):
+        return bars
+    groups = {}
+    order = []
+    for bar in bars:
+        d = bar["date"]
+        if agg == "month":
+            key = d[:7]
+        else:
+            try:
+                iso = datetime.strptime(d, "%Y-%m-%d").date().isocalendar()
+                key = f"{iso[0]}-W{iso[1]:02d}"
+            except ValueError:
+                key = d
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(bar)
+    out = []
+    for key in order:
+        g = groups[key]
+        out.append({
+            "date": g[0]["date"], "open": g[0]["open"],
+            "high": max(b["high"] for b in g), "low": min(b["low"] for b in g),
+            "close": g[-1]["close"], "volume": sum(b.get("volume", 0) for b in g),
+        })
+    return out
+
+
 class MarketEngine:
     """Thread-safe live quotes with a background ticking thread."""
 
@@ -399,7 +430,7 @@ class MarketEngine:
             for i, c in enumerate(closes)
         ]
 
-    def ohlc(self, symbol, range_name="1M"):
+    def ohlc(self, symbol, range_name="1M", agg=None):
         """OHLC bars [{date, open, high, low, close}] for a range.
         Real symbols return their actual daily bars; simulated symbols get
         deterministic bars derived from the closes (open = prior close,
@@ -425,12 +456,12 @@ class MarketEngine:
                     "volume": int(q["volume"] / 78 * (0.7 + rng.random() * 0.6)),
                 })
                 prev = c
-            return bars
+            return _aggregate_bars(bars, agg)
         days = RANGES[range_name]
         with self._lock:
             stored = list(self._ohlc[symbol]) if self._ohlc.get(symbol) else None
         if stored:
-            return [dict(r) for r in stored[-days:]]
+            return _aggregate_bars([dict(r) for r in stored[-days:]], agg)
         dated = self.dated_closes(symbol)
         closes = [c for _, c in dated]
         vol = UNIVERSE[symbol][4] * 0.7
@@ -446,4 +477,4 @@ class MarketEngine:
                 "close": round(c, 2),
                 "volume": rng.randint(500_000, 20_000_000),
             })
-        return bars
+        return _aggregate_bars(bars, agg)
