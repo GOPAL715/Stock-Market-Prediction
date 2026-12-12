@@ -71,6 +71,12 @@ def _daily_closes(symbol, days=HISTORY_DAYS):
     return [round(c * factor, 2) for c in closes]
 
 
+# Process-wide cache for dated closes (identical series recur across engine
+# instances/tests); keyed by a cheap series fingerprint.
+_DATED_CLOSES_CACHE = {}
+_BASKET_CACHE = {}
+
+
 def _aggregate_bars(bars, agg):
     """Group daily bars into ISO-week or calendar-month bars."""
     if agg not in ("week", "month"):
@@ -131,7 +137,6 @@ class MarketEngine:
         self._dates = {s: None for s in UNIVERSE}
         self._ohlc = {s: None for s in UNIVERSE}  # real OHLC rows when available
         self._defer_thread = None  # background stale-cache refresh, if any
-        self._dated_cache = {}
         self._tick_count = 0
         self.tick_interval = tick_interval
         self._lock = threading.Lock()
@@ -348,10 +353,10 @@ class MarketEngine:
         closes = self.closes(symbol)
         if closes is None:
             return None
-        cache_key = (len(closes), round(closes[-1], 2), round(sum(closes), 2))
-        cached = self._dated_cache.get(symbol)
-        if cached and cached[0] == cache_key:
-            return list(cached[1])
+        cache_key = (symbol, len(closes), round(closes[-1], 2), round(sum(closes), 2))
+        cached = _DATED_CLOSES_CACHE.get(cache_key)
+        if cached is not None:
+            return list(cached)
         dates = self._dates.get(symbol)
         if dates:
             result = list(zip(dates, closes))
@@ -360,7 +365,9 @@ class MarketEngine:
             n = len(closes)
             result = [((today - timedelta(days=n - 1 - i)).isoformat(), c)
                       for i, c in enumerate(closes)]
-        self._dated_cache[symbol] = (cache_key, result)
+        if len(_DATED_CLOSES_CACHE) >= 4096:
+            _DATED_CLOSES_CACHE.pop(next(iter(_DATED_CLOSES_CACHE)))
+        _DATED_CLOSES_CACHE[cache_key] = result
         return list(result)
 
     def peer_basket_dated(self, symbol):
@@ -376,14 +383,24 @@ class MarketEngine:
                  and UNIVERSE[s][2] == currency]
         if len(peers) < 2:
             return None, peers
-        maps = [dict(self.dated_closes(p)) for p in peers]
+        peer_dated = {p: self.dated_closes(p) for p in peers}
+        fingerprint = tuple(
+            (p, len(peer_dated[p]), round(sum(c for _, c in peer_dated[p]), 2))
+            for p in peers)
+        cache_key = (symbol, fingerprint)
+        if cache_key in _BASKET_CACHE:
+            return list(_BASKET_CACHE[cache_key]), peers
+        maps = [dict(peer_dated[p]) for p in peers]
         common = sorted(set.intersection(*[set(m) for m in maps]))
         if len(common) < 340:  # prediction needs ~340 sessions minimum
             return None, peers
         base = {p: m[common[0]] for p, m in zip(peers, maps)}
         dated = [(d, round(sum(m[d] / base[p] for p, m in zip(peers, maps))
                             / len(peers) * 100, 4)) for d in common]
-        return dated, peers
+        if len(_BASKET_CACHE) >= 1024:
+            _BASKET_CACHE.pop(next(iter(_BASKET_CACHE)))
+        _BASKET_CACHE[cache_key] = dated
+        return list(dated), peers
 
     def peer_basket_closes(self, symbol):
         """Equal-weight peer-basket closes (base 100); see peer_basket_dated."""
