@@ -83,6 +83,13 @@ CREATE TABLE IF NOT EXISTS watchlist_group_members (
     symbol TEXT NOT NULL,
     PRIMARY KEY (group_id, symbol)
 );
+CREATE TABLE IF NOT EXISTS signal_state (
+    user_id INTEGER NOT NULL DEFAULT 0,
+    symbol TEXT NOT NULL,
+    signal TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, symbol)
+);
 CREATE TABLE IF NOT EXISTS screener_presets (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL DEFAULT 0,
@@ -572,6 +579,25 @@ class Store:
             conn.execute(
                 "DELETE FROM watchlist_groups WHERE id = ? AND user_id = ?",
                 (group_id, user_id))
+
+    # -- signal state (for flip alerts) -----------------------------------------
+    def signal_state(self, user_id):
+        with self._connect() as conn:
+            return {r["symbol"]: r["signal"] for r in conn.execute(
+                "SELECT symbol, signal FROM signal_state WHERE user_id = ?",
+                (user_id,))}
+
+    def set_signal_state(self, user_id, symbol, signal):
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO signal_state (user_id, symbol, signal) VALUES (?, ?, ?) "
+                "ON CONFLICT(user_id, symbol) DO UPDATE SET signal = excluded.signal, "
+                "updated_at = CURRENT_TIMESTAMP", (user_id, symbol, signal))
+
+    def watchlist_user_ids(self):
+        with self._connect() as conn:
+            return [r[0] for r in conn.execute(
+                "SELECT DISTINCT user_id FROM watchlist")]
 
     def alert_reactivate(self, alert_id):
         with self._connect() as conn:

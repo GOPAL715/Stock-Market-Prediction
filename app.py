@@ -402,6 +402,57 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             work()
         return True
 
+    _signal_state = {"running": False, "at": 0.0}
+
+    def maybe_check_signal_flips(force=False, threaded=False):
+        """Hourly: compare each watched stock's 30d signal with the stored
+        state; notify the user when it flips to/from Bullish/Bearish."""
+        if _signal_state["running"]:
+            return False
+        now = time.time()
+        if not force and now - _signal_state["at"] < 3600:
+            return False
+        _signal_state["at"] = now
+
+        def work():
+            try:
+                user_ids = set(store.watchlist_user_ids())
+                user_ids.update(u["id"] for u in store.users())
+                for uid in user_ids:
+                    watched = store.watchlist(uid)
+                    if not watched:
+                        continue
+                    state = store.signal_state(uid)
+                    for sym in watched:
+                        try:
+                            p = get_prediction(sym)
+                        except Exception:
+                            continue
+                        new = p["signals"]["30"]
+                        old = state.get(sym)
+                        if old is None:
+                            store.set_signal_state(uid, sym, new)
+                            continue
+                        if old != new and (old in ("Bullish", "Bearish")
+                                           or new in ("Bullish", "Bearish")):
+                            store.add_notification(
+                                uid, "signal_flip",
+                                f"Signal flip: {sym} {old} → {new} (30d)",
+                                f"30d forecast signal changed on {sym}.",
+                                link=f"/stock/{sym}")
+                        store.set_signal_state(uid, sym, new)
+            except Exception:
+                pass
+            finally:
+                _signal_state["running"] = False
+
+        if threaded:
+            _signal_state["running"] = True
+            threading.Thread(target=work, daemon=True).start()
+        else:
+            work()
+        return True
+
     def _on_tick():
         evaluate_alerts_now()
         maybe_log_live_predictions()
@@ -410,6 +461,7 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         maybe_refresh_dividends(threaded=True)
         maybe_snapshot_digest()
         maybe_precompute_relative(threaded=True)
+        maybe_check_signal_flips(threaded=True)
 
     market.on_tick = _on_tick
     app.config["EVALUATE_ALERTS"] = evaluate_alerts_now
@@ -1558,6 +1610,7 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         return True
 
     app.config["PRECOMPUTE_RELATIVE"] = maybe_precompute_relative
+    app.config["CHECK_SIGNAL_FLIPS"] = maybe_check_signal_flips
 
     _earn_cov_cache = {}
 
