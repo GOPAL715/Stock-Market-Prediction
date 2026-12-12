@@ -278,6 +278,7 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         maybe_refresh_fundamentals(threaded=True)
         maybe_refresh_earnings(threaded=True)
         maybe_snapshot_digest()
+        maybe_precompute_relative(threaded=True)
 
     market.on_tick = _on_tick
     app.config["EVALUATE_ALERTS"] = evaluate_alerts_now
@@ -1173,6 +1174,41 @@ def create_app(db_path="stock.db", market=None, start_live=True,
                    **relative_accuracy(market, symbols)}
         _rel_acc_cache[market_filter] = (time.time() + 300, payload)
         return payload
+
+    _rel_state = {"running": False, "at": 0.0}
+    app.config["REL_ACC_CACHE"] = _rel_acc_cache
+
+    def maybe_precompute_relative(force=False, threaded=False):
+        """Warm the relative-accuracy caches (US+IN) off the request path;
+        the background tick calls this threaded, tests can call it sync."""
+        if _rel_state["running"]:
+            return False
+        now = time.time()
+        if not force and now - _rel_state["at"] < 300:
+            return False
+        fresh = (not force) and all(
+            (_rel_acc_cache.get(c) or (0,))[0] > now for c in ("US", "IN"))
+        _rel_state["at"] = now
+        if fresh:
+            return False
+
+        def work():
+            try:
+                cached_relative_accuracy("US")
+                cached_relative_accuracy("IN")
+            except Exception:
+                pass
+            finally:
+                _rel_state["running"] = False
+
+        if threaded:
+            _rel_state["running"] = True
+            threading.Thread(target=work, daemon=True).start()
+        else:
+            work()
+        return True
+
+    app.config["PRECOMPUTE_RELATIVE"] = maybe_precompute_relative
 
     @app.get("/api/relative-accuracy")
     def api_relative_accuracy():

@@ -146,6 +146,14 @@ class TestAccuracyApi(unittest.TestCase):
             "/api/reports/relative-accuracy.csv?market=IN").get_data(as_text=True)
         self.assertIn("mae_pp", body.splitlines()[0])
 
+    def test_precompute_relative(self):
+        fn = self.client.application.config["PRECOMPUTE_RELATIVE"]
+        cache = self.client.application.config["REL_ACC_CACHE"]
+        self.assertTrue(fn(force=True))  # synchronous when not threaded
+        self.assertIn("US", cache)
+        self.assertIn("IN", cache)
+        self.assertFalse(fn())  # fresh + throttled
+
     def test_accuracy_page_loads(self):
         self.assertEqual(self.client.get("/accuracy").status_code, 200)
 
