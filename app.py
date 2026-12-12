@@ -122,6 +122,10 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         if path in {"/login", "/register", "/logout", "/api/health"} \
                 or path.startswith("/static/"):
             return
+        if "user_id" in session and not getattr(g, "user_id", None):
+            user = store.get_user(session["user_id"])
+            if user is None or session.get("sv") != user["session_version"]:
+                session.clear()  # revoked (password change / revoke-all / deleted)
         if "user_id" not in session and not getattr(g, "user_id", None):
             if path.startswith("/api/"):
                 return jsonify(error="Login required"), 401
@@ -806,6 +810,8 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         session.clear()
         session["user_id"] = user["id"]
         session["username"] = user["username"]
+        full = store.get_user(user["id"])
+        session["sv"] = full["session_version"] if full else user.get("session_version", 1)
         session.permanent = True
 
     @app.get("/login")
@@ -2607,6 +2613,9 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         ("News", "POST", "/api/stocks/<symbol>/news/refresh", "Refresh headlines"),
         ("Account", "GET", "/api/account/settings", "User settings"),
         ("Account", "GET", "/api/account/audit-log", "Security audit trail (own actions)"),
+        ("Account", "POST", "/api/account/password", "Change password (revokes other sessions)"),
+        ("Account", "POST", "/api/account/revoke-sessions", "Revoke all browser sessions"),
+        ("Account", "DELETE", "/api/account", "Delete account + all its data (password confirmed)"),
         ("Account", "PUT", "/api/account/settings", "Update settings (validated)"),
         ("Account", "GET/POST", "/api/account/api-keys", "List / create API keys (plain key shown once)"),
         ("Account", "DELETE", "/api/account/api-keys/<int:kid>", "Revoke API key"),
@@ -2627,6 +2636,48 @@ def create_app(db_path="stock.db", market=None, start_live=True,
     @app.get("/api-docs")
     def api_docs_page():
         return render_template("api_docs.html")
+
+    @app.post("/api/account/password")
+    def api_password_change():
+        data = request.get_json(silent=True) or {}
+        uid = current_user_id()
+        user = store.get_user_by_name(session.get("username", "")) \
+            if "user_id" in session else store.get_user(uid)
+        if user is None:
+            return jsonify(error="Login required"), 401
+        if not verify_password(str(data.get("current_password", "")),
+                               user["password_hash"]):
+            return jsonify(error="Current password is incorrect"), 400
+        new = str(data.get("new_password", ""))
+        if len(new) < 8:
+            return jsonify(error="New password must be at least 8 characters"), 400
+        store.set_password(uid, hash_password(new))
+        session["sv"] = store.bump_session_version(uid)  # other sessions die
+        audit("password_changed")
+        return jsonify(ok=True)
+
+    @app.post("/api/account/revoke-sessions")
+    def api_revoke_sessions():
+        uid = current_user_id()
+        if not uid:
+            return jsonify(error="Login required"), 401
+        session["sv"] = store.bump_session_version(uid)
+        audit("sessions_revoked")
+        return jsonify(ok=True)
+
+    @app.delete("/api/account")
+    def api_account_delete():
+        data = request.get_json(silent=True) or {}
+        uid = current_user_id()
+        user = store.get_user(uid)
+        if user is None:
+            return jsonify(error="Login required"), 401
+        full = store.get_user_by_name(user["username"])
+        if not verify_password(str(data.get("password", "")), full["password_hash"]):
+            return jsonify(error="Password is incorrect"), 400
+        store.delete_user(uid)
+        session.clear()
+        return jsonify(deleted=True)
 
     @app.errorhandler(404)
     def not_found(_err):

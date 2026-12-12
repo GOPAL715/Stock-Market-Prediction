@@ -38,5 +38,29 @@ async function loadAudit() {
       : "<tr><td colspan='3'>No audit events yet.</td></tr>";
   } catch { /* best-effort */ }
 }
+document.querySelector("#passwordForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const data = Object.fromEntries(new FormData(e.target));
+  const res = await fetch("/api/account/password", { method: "POST",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+  document.querySelector("#secMsg").textContent =
+    res.ok ? "Password changed; other sessions revoked." : (await res.json()).error;
+  if (res.ok) loadAudit();
+});
+document.querySelector("#revokeBtn").addEventListener("click", async () => {
+  const res = await fetch("/api/account/revoke-sessions", { method: "POST" });
+  document.querySelector("#secMsg").textContent =
+    res.ok ? "All other sessions revoked." : "Could not revoke sessions.";
+  if (res.ok) loadAudit();
+});
+document.querySelector("#deleteForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!confirm("Delete your account and ALL its data? This cannot be undone.")) return;
+  const data = Object.fromEntries(new FormData(e.target));
+  const res = await fetch("/api/account", { method: "DELETE",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+  if (res.ok) location.href = "/login";
+  else document.querySelector("#secMsg").textContent = (await res.json()).error;
+});
 load();
 loadAudit();

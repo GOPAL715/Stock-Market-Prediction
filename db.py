@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     username TEXT NOT NULL UNIQUE,
     password_hash TEXT NOT NULL,
+    session_version INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS alerts (
@@ -182,6 +183,9 @@ class Store:
                 "INSERT OR IGNORE INTO holdings (user_id, symbol, qty, avg_buy_price, updated_at) "
                 "SELECT 0, symbol, qty, avg_buy_price, updated_at FROM holdings_old")
             conn.execute("DROP TABLE holdings_old")
+        if "session_version" not in cols("users"):
+            conn.execute(
+                "ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 1")
         if "bought_at" not in cols("holdings"):
             conn.execute(
                 "ALTER TABLE holdings ADD COLUMN bought_at TEXT NOT NULL DEFAULT ''")
@@ -244,9 +248,36 @@ class Store:
     def get_user_by_name(self, username):
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT id, username, password_hash FROM users WHERE username = ?",
-                (username,)).fetchone()
+                "SELECT id, username, password_hash, session_version FROM users "
+                "WHERE username = ?", (username,)).fetchone()
         return dict(row) if row else None
+
+    def set_password(self, user_id, password_hash):
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE users SET password_hash = ? WHERE id = ?",
+                (password_hash, user_id))
+
+    def bump_session_version(self, user_id):
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE users SET session_version = session_version + 1 WHERE id = ?",
+                (user_id,))
+            row = conn.execute(
+                "SELECT session_version FROM users WHERE id = ?", (user_id,)).fetchone()
+        return row[0] if row else None
+
+    def delete_user(self, user_id):
+        with self._connect() as conn:
+            conn.execute(
+                "DELETE FROM watchlist_group_members WHERE group_id IN "
+                "(SELECT id FROM watchlist_groups WHERE user_id = ?)", (user_id,))
+            for table in ("watchlist_groups", "watchlist", "holdings", "alerts",
+                          "notifications", "pending_digest", "screener_presets",
+                          "user_settings", "signal_state", "api_keys",
+                          "prediction_log", "digest_snapshots", "audit_log"):
+                conn.execute(f"DELETE FROM {table} WHERE user_id = ?", (user_id,))
+            conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
 
     def users(self):
         with self._connect() as conn:
@@ -256,7 +287,8 @@ class Store:
     def get_user(self, user_id):
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT id, username FROM users WHERE id = ?", (user_id,)).fetchone()
+                "SELECT id, username, session_version FROM users WHERE id = ?",
+                (user_id,)).fetchone()
         return dict(row) if row else None
 
     # -- watchlist -------------------------------------------------------
