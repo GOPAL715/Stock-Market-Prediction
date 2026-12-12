@@ -56,5 +56,39 @@ class TestDeploymentFiles(unittest.TestCase):
         self.assertIn("STOCK_DB_PATH=/data/stock.db", dockerfile)
 
 
+class TestScheduledBackup(unittest.TestCase):
+    def test_daily_backup_force_and_due(self):
+        import os
+        import time
+        from unittest.mock import patch
+
+        from app import create_app
+        from market import MarketEngine
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            td = Path(td)
+            db = td / "stock.db"
+            outdir = td / "backups"
+            app = create_app(db_path=str(db), market=MarketEngine(),
+                             start_live=False, auth_required=False)
+            client = app.test_client()
+            client.post("/api/watchlist", json={"symbol": "AAPL"})
+            fn = app.config["DAILY_BACKUP"]
+            with patch.dict(os.environ, {"STOCK_BACKUP_DIR": str(outdir)}):
+                self.assertTrue(fn(force=True))
+                files = sorted(outdir.glob("stock-*.db"))
+                self.assertEqual(len(files), 1)
+                from db import Store as _Store
+                self.assertEqual(_Store(files[0]).watchlist(0), ["AAPL"])
+                self.assertFalse(fn())  # fresh + throttled
+                old_time = time.time() - 25 * 3600
+                os.utime(files[0], (old_time, old_time))
+                # force bypasses throttle; due-check would also pass now
+                self.assertTrue(fn(force=True))
+                self.assertEqual(len(list(outdir.glob("stock-*.db"))), 2)
+            del client, app
+            gc.collect()  # release SQLite handles before Windows temp cleanup
+
+
 if __name__ == "__main__":
     unittest.main()

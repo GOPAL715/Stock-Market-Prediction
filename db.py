@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+from contextlib import contextmanager
 from datetime import date
 
 SCHEMA = """
@@ -255,10 +256,20 @@ class Store:
             conn.execute(
                 "ALTER TABLE prediction_log ADD COLUMN relative_signal TEXT")
 
+    @contextmanager
     def _connect(self):
+        # NOTE: sqlite3's own context manager commits but does NOT close;
+        # explicitly close so handles don't leak (Windows file locks).
         conn = sqlite3.connect(self.path)
         conn.row_factory = sqlite3.Row
-        return conn
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
 
     # -- users ---------------------------------------------------------------
     def create_user(self, username, password_hash):

@@ -15,9 +15,11 @@ import math
 import os
 import urllib.request
 import re
+import sqlite3
 import threading
 import time
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from flask import (Flask, Response, g, jsonify, redirect, render_template,
                    request, session, url_for)
@@ -605,6 +607,62 @@ def create_app(db_path=None, market=None, start_live=True,
             work()
         return True
 
+    _backup_state = {"running": False, "at": 0.0}
+
+    def maybe_daily_backup(force=False, threaded=False):
+        """Daily SQLite backup into STOCK_BACKUP_DIR (default ./backups),
+        pruning files older than 30 days. Uses the online-backup API."""
+        if _backup_state["running"]:
+            return False
+        now = time.time()
+        if not force and now - _backup_state["at"] < 3600:
+            return False
+        _backup_state["at"] = now
+        outdir = Path(os.environ.get("STOCK_BACKUP_DIR", "backups"))
+
+        def _due():
+            if force:
+                return True
+            files = sorted(outdir.glob("stock-*.db")) if outdir.exists() else []
+            if not files:
+                return True
+            return time.time() - files[-1].stat().st_mtime > 24 * 3600
+
+        if not _due():
+            return False
+
+        def work():
+            try:
+                outdir.mkdir(parents=True, exist_ok=True)
+                dest = outdir / f"stock-{datetime.now():%Y%m%d-%H%M%S-%f}.db"
+                src = sqlite3.connect(db_path)
+                try:
+                    dst = sqlite3.connect(dest)
+                    try:
+                        src.backup(dst)
+                    finally:
+                        dst.close()
+                finally:
+                    src.close()
+                cutoff = time.time() - 30 * 24 * 3600
+                for old in outdir.glob("stock-*.db"):
+                    try:
+                        if old.stat().st_mtime < cutoff:
+                            old.unlink()
+                    except OSError:
+                        pass
+            except Exception:
+                pass
+            finally:
+                _backup_state["running"] = False
+
+        if threaded:
+            _backup_state["running"] = True
+            threading.Thread(target=work, daemon=True).start()
+        else:
+            work()
+        return True
+
     def _on_tick():
         evaluate_alerts_now()
         maybe_log_live_predictions()
@@ -616,6 +674,7 @@ def create_app(db_path=None, market=None, start_live=True,
         maybe_precompute_relative(threaded=True)
         maybe_check_signal_flips(threaded=True)
         maybe_daily_digest()
+        maybe_daily_backup(threaded=True)
 
     market.on_tick = _on_tick
     app.config["EVALUATE_ALERTS"] = evaluate_alerts_now
@@ -1917,6 +1976,7 @@ def create_app(db_path=None, market=None, start_live=True,
     app.config["PRECOMPUTE_RELATIVE"] = maybe_precompute_relative
     app.config["CHECK_SIGNAL_FLIPS"] = maybe_check_signal_flips
     app.config["DAILY_DIGEST"] = maybe_daily_digest
+    app.config["DAILY_BACKUP"] = maybe_daily_backup
 
     _earn_cov_cache = {}
 

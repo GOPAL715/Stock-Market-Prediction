@@ -19,7 +19,7 @@ def backup(db_path, outdir):
     src = sqlite3.connect(db_path)
     try:
         outdir.mkdir(parents=True, exist_ok=True)
-        dest = outdir / f"stock-{datetime.now():%Y%m%d-%H%M%S}.db"
+        dest = outdir / f"stock-{datetime.now():%Y%m%d-%H%M%S-%f}.db"
         dst = sqlite3.connect(dest)
         try:
             src.backup(dst)
