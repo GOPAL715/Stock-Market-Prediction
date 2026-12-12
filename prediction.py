@@ -36,6 +36,9 @@ MODEL_VERSION = "v6-shrinkage-horizon-weights"
 # preserves direction/sign while cutting MAPE. Factors are deliberately
 # conservative vs the sample optimum (~0.3-0.5).
 SHRINK_BY_BUCKET = {1: 0.8, 7: 0.7, 30: 0.7, 90: 0.5}
+# Global interval scale: raw 80% intervals over-covered (~87-91% measured);
+# 0.9 lands coverage at ~80-86% by horizon (scripts/ab_interval_scale.py).
+INTERVAL_SCALE = 0.9
 WINDOW = 252          # training window (trading days ≈ 1 year)
 BACKTEST_HORIZON = 30
 MODEL_NAMES = ("drift", "linear", "ar1", "momentum", "fastmom")
@@ -304,7 +307,7 @@ def _predict_symbol_uncached(symbol, closes, current_price=None, quote=None):
     predictions = []
     for h in HORIZONS:
         pred = ensemble_path[h - 1]
-        sigma_h = min(max(sigma_daily * math.sqrt(h), rmse30_frac * math.sqrt(h / BACKTEST_HORIZON)), 0.6)
+        sigma_h = min(max(sigma_daily * math.sqrt(h), rmse30_frac * math.sqrt(h / BACKTEST_HORIZON)), 0.6) * INTERVAL_SCALE
         predictions.append({
             "horizon_days": h,
             "predicted_price": round(pred, 2),
