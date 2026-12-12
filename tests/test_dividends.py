@@ -74,5 +74,15 @@ class TestDividends(unittest.TestCase):
             "/api/screener?min_dividend_yield=-1").status_code, 400)
 
 
+    def test_dividend_income_endpoint(self):
+        self.client.post("/api/portfolio", json={"symbol": "AAPL", "qty": 10, "buy_price": 100})
+        self.client.post("/api/dividends/refresh?market=ALL")
+        data = self.client.get("/api/portfolio/dividend-income").get_json()
+        usd = data["by_currency"]["USD"]
+        self.assertEqual(usd["annual_income"], 2.6)  # 10 shares x $0.26 rate
+        self.assertEqual(usd["upcoming"][0]["symbol"], "AAPL")
+        self.assertEqual(usd["upcoming"][0]["next_income"], 2.6)
+
+
 if __name__ == "__main__":
     unittest.main()

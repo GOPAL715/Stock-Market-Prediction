@@ -219,8 +219,27 @@ async function loadHealth() {
   } catch { /* health is best-effort */ }
 }
 
+async function loadDividendIncome() {
+  try {
+    const d = await (await fetch("/api/portfolio/dividend-income")).json();
+    const card = (k, v) => `<div class="card"><h3>${k}</h3><div class="value">${v}</div></div>`;
+    document.querySelector("#divIncomeCards").innerHTML =
+      Object.entries(d.by_currency || {}).map(([cur, g]) =>
+        card(`${cur} est. annual income`, fmt(g.annual_income, cur))).join("")
+      || `<p class="muted">No holdings.</p>`;
+    const upcoming = Object.entries(d.by_currency || {})
+      .flatMap(([cur, g]) => g.upcoming.map((u) => ({ ...u, currency: cur })));
+    document.querySelector("#divUpcomingRows").innerHTML = upcoming.length
+      ? upcoming.map((u) => `<tr><td><a href="/stock/${u.symbol}">${u.symbol}</a></td>
+          <td>${u.currency}</td><td>${u.ex_date}</td><td>${u.days_to}d</td>
+          <td>${u.next_income != null ? fmt(u.next_income, u.currency) : "—"}</td></tr>`).join("")
+      : "<tr><td colspan='5'>No upcoming ex-dividends for holdings.</td></tr>";
+  } catch { /* dividend income is best-effort */ }
+}
+
 loadRisk();
 loadTax();
+loadDividendIncome();
 loadHealth();
 loadPortBacktest();
 load();

@@ -780,6 +780,47 @@ def compare_series(engine, symbols, range_name="6M"):
             "returns": returns, "range": range_name.upper()}
 
 
+def dividend_income(holdings, dividends_data, fund_data):
+    """Estimated annual dividend income per holding/currency.
+
+    Uses the cached per-share dividend_rate when available, else
+    price × dividend_yield%. Upcoming ex-dates (<180d) listed per currency."""
+    from datetime import datetime as _dt
+
+    today = _dt.now().date()
+    by_currency = {}
+    for h in holdings:
+        sym, cur = h["symbol"], h["currency"]
+        div = dividends_data.get(sym) or {}
+        fund = fund_data.get(sym) or {}
+        rate = div.get("dividend_rate")
+        if rate is not None:
+            annual = h["qty"] * rate
+        elif fund.get("dividend_yield") is not None:
+            annual = h["value"] * fund["dividend_yield"] / 100
+        else:
+            annual = None
+        bucket = by_currency.setdefault(cur, {"annual_income": 0.0, "upcoming": [],
+                                              "holdings_with_income": 0})
+        if annual is not None:
+            bucket["annual_income"] = round(bucket["annual_income"] + annual, 2)
+            bucket["holdings_with_income"] += 1
+        ex = div.get("ex_date")
+        if ex:
+            try:
+                days = (_dt.strptime(ex, "%Y-%m-%d").date() - today).days
+            except ValueError:
+                days = None
+            if days is not None and 0 <= days <= 180:
+                bucket["upcoming"].append({
+                    "symbol": sym, "ex_date": ex, "days_to": days,
+                    "next_income": round(h["qty"] * rate, 2) if rate is not None else None,
+                })
+    for bucket in by_currency.values():
+        bucket["upcoming"].sort(key=lambda r: r["days_to"])
+    return {"by_currency": by_currency}
+
+
 def _aggregate(items):
     """items: list of dicts with correct(bool), ape, err — summarise."""
     matured = len(items)
