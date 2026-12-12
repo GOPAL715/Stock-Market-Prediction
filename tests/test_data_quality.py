@@ -43,6 +43,8 @@ class TestDataQuality(unittest.TestCase):
     def test_stock_page_has_stale_banner(self):
         body = self.client.get("/stock/AAPL").get_data(as_text=True)
         self.assertIn('id="staleBanner"', body)
+        js = self.client.get("/static/js/app.js").get_data(as_text=True)
+        self.assertIn("stale", js)  # market rows show a stale chip when >24h
 
 
 if __name__ == "__main__":

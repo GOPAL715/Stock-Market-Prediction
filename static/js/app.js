@@ -33,7 +33,7 @@ async function load() {
     const tr = document.createElement("tr");
     tr.innerHTML = `
       <td><button class="star ${r.watched ? "on" : ""}" data-sym="${r.symbol}" title="Toggle watchlist">${r.watched ? "★" : "☆"}</button></td>
-      <td><a href="/stock/${r.symbol}">${r.symbol}</a></td>
+      <td><a href="/stock/${r.symbol}">${r.symbol}</a>${r.real && (Date.now() - new Date(r.updated_at).getTime()) > 24 * 36e5 ? ' <span class="chip">stale</span>' : ""}</td>
       <td>${r.name}</td><td>${r.country === "IN" ? "India" : "US"}</td><td>${fmt(r.price, r.currency)}</td>
       <td class="${cls(r.change)}">${sign(r.change)}</td>
       <td class="${cls(r.change_pct)}">${sign(r.change_pct)}%</td>
