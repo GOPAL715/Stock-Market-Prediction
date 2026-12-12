@@ -405,6 +405,48 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         store.watchlist_remove(symbol.upper(), user_id=current_user_id())
         return jsonify(symbol=symbol.upper(), watched=False)
 
+    @app.get("/api/watchlist/digest")
+    def api_watchlist_digest():
+        """One-glance summary of the user's watchlist: live quote, 30d
+        forecast, and the nearest active price alert (if any)."""
+        evaluate_alerts_now()
+        alerts_by_symbol = {}
+        for a in store.alerts(user_id=current_user_id()):
+            if not a["active"]:
+                continue
+            q = market.get(a["symbol"])
+            if q is None:
+                continue
+            signed = (q["price"] - a["target_price"]) / a["target_price"] * 100
+            cand = {"condition": a["condition"], "target_price": a["target_price"],
+                    "distance_pct": round(signed, 2)}
+            cur = alerts_by_symbol.get(a["symbol"])
+            if cur is None or abs(signed) < abs(cur["distance_pct"]):
+                alerts_by_symbol[a["symbol"]] = cand
+        rows = []
+        for sym in store.watchlist(current_user_id()):
+            quote = market.get(sym)
+            if quote is None:
+                continue
+            row = {
+                "symbol": sym, "name": quote["name"], "country": quote["country"],
+                "currency": quote["currency"], "sector": quote["sector"],
+                "price": quote["price"], "day_change_pct": quote["change_pct"],
+                "predicted_price": None, "change_pct_30d": None,
+                "signal": None, "confidence": None,
+                "nearest_alert": alerts_by_symbol.get(sym),
+            }
+            try:
+                p = get_prediction(sym)
+                e = next(x for x in p["predictions"] if x["horizon_days"] == 30)
+                row.update(predicted_price=e["predicted_price"],
+                           change_pct_30d=e["change_pct"],
+                           signal=p["signals"]["30"], confidence=p["confidence"])
+            except ValueError:
+                pass
+            rows.append(row)
+        return jsonify(rows)
+
     # -- API: portfolio -------------------------------------------------------
     def portfolio_rows():
         rows = []

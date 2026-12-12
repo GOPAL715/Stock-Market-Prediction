@@ -82,6 +82,24 @@ class TestApp(unittest.TestCase):
         self.assertEqual(self.client.get("/api/watchlist").get_json(), [])
         self.assertEqual(self.client.post("/api/watchlist", json={"symbol": "NOPE"}).status_code, 400)
 
+    def test_watchlist_digest(self):
+        self.assertEqual(self.client.get("/api/watchlist/digest").get_json(), [])
+        self.client.post("/api/watchlist", json={"symbol": "AAPL"})
+        self.client.post("/api/watchlist", json={"symbol": "RELIANCE"})
+        price = self.client.get("/api/stocks/AAPL").get_json()["price"]
+        self.client.post("/api/alerts", json={
+            "symbol": "AAPL", "condition": "above",
+            "target_price": round(price * 1.1, 2)})
+        rows = self.client.get("/api/watchlist/digest").get_json()
+        self.assertEqual({r["symbol"] for r in rows}, {"AAPL", "RELIANCE"})
+        aapl = next(r for r in rows if r["symbol"] == "AAPL")
+        self.assertIsNotNone(aapl["predicted_price"])
+        self.assertIn(aapl["signal"], {"Bullish", "Bearish", "Neutral"})
+        self.assertEqual(aapl["nearest_alert"]["condition"], "above")
+        self.assertLess(aapl["nearest_alert"]["distance_pct"], 0)  # below target
+        rel = next(r for r in rows if r["symbol"] == "RELIANCE")
+        self.assertIsNone(rel["nearest_alert"])
+
     def test_portfolio_pnl_and_averaging(self):
         self.client.post("/api/portfolio", json={"symbol": "AAPL", "qty": 10, "buy_price": 100})
         self.client.post("/api/portfolio", json={"symbol": "AAPL", "qty": 10, "buy_price": 200})

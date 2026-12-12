@@ -21,5 +21,8 @@
   <thead><tr><th></th><th>Symbol</th><th>Company</th><th>Market</th><th>Price</th><th>Change</th><th>%</th><th>Trend (20d)</th></tr></thead>
   <tbody id="rows"><tr><td colspan="8">Loading…</td></tr></tbody>
 </table>
+
+<h2>Watchlist digest</h2>
+<div class="cards" id="digest"><p class="muted">Star stocks above to pin a digest card here.</p></div>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='js/app.js') }}"></script>{% endblock %}

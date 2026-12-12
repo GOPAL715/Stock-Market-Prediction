@@ -42,6 +42,24 @@ async function load() {
   $("#updated").textContent = "Updated " + new Date().toLocaleTimeString();
 }
 
+async function loadDigest() {
+  try {
+    const rows = await (await fetch("/api/watchlist/digest")).json();
+    if (!Array.isArray(rows)) return;
+    $("#digest").innerHTML = rows.length ? rows.map((r) => `
+      <div class="card">
+        <h3><a href="/stock/${r.symbol}">${r.symbol}</a> · ${r.country === "IN" ? "India" : "US"}</h3>
+        <div class="value">${fmt(r.price, r.currency)}</div>
+        <div class="${cls(r.day_change_pct)}">${sign(r.day_change_pct)}% today</div>
+        <div class="${r.change_pct_30d >= 0 ? "up" : "down"}">30d forecast ${r.change_pct_30d == null ? "—" : sign(r.change_pct_30d) + "%"}</div>
+        <div class="muted">${r.signal ?? ""}${r.nearest_alert
+          ? ` · alert ${r.nearest_alert.condition} ${fmt(r.nearest_alert.target_price, r.currency)} (${sign(r.nearest_alert.distance_pct)}%)`
+          : ""}</div>
+      </div>`).join("")
+      : `<p class="muted">Star stocks above to pin a digest card here.</p>`;
+  } catch { /* digest is decorative; table still works */ }
+}
+
 $("#rows").addEventListener("click", async (e) => {
   const btn = e.target.closest(".star"); if (!btn) return;
   const sym = btn.dataset.sym, on = btn.classList.toggle("on");
@@ -58,4 +76,6 @@ $("#sort").addEventListener("change", load);
 $("#marketFilter").addEventListener("change", load);
 $("#watchedOnly").addEventListener("change", (e) => { watchedOnly = e.target.checked; load(); });
 load();
+loadDigest();
 setInterval(load, 5000);
+setInterval(loadDigest, 60000);
