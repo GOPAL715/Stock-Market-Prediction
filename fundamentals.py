@@ -56,19 +56,27 @@ def fetch_earnings(symbol_currency):
             continue
         if frame is None or len(frame) == 0:
             continue
-        best = None
+        best_next, best_prev = None, None
         for idx, row in frame.iterrows():
             try:
                 d = idx.date()
             except Exception:
                 continue
-            if d >= today and (best is None or d < best[0]):
+            if d >= today and (best_next is None or d < best_next[0]):
                 eps = row.get("EPS Estimate")
                 eps = float(eps) if eps is not None and math.isfinite(float(eps)) else None
-                best = (d, eps)
-        if best:
-            out[symbol.upper()] = {"next_earnings_date": best[0].isoformat(),
-                                   "eps_estimate": best[1]}
+                best_next = (d, eps)
+            elif d < today and (best_prev is None or d > best_prev[0]):
+                sur = row.get("Surprise(%)")
+                sur = float(sur) if sur is not None and math.isfinite(float(sur)) else None
+                best_prev = (d, sur)
+        if best_next or best_prev:
+            out[symbol.upper()] = {
+                "next_earnings_date": best_next[0].isoformat() if best_next else None,
+                "eps_estimate": best_next[1] if best_next else None,
+                "last_earnings_date": best_prev[0].isoformat() if best_prev else None,
+                "last_surprise_pct": best_prev[1] if best_prev else None,
+            }
     return out
 
 
@@ -84,7 +92,15 @@ class FundamentalsCache:
                 "dividend_yield REAL, fetched_at TEXT NOT NULL);"
                 "CREATE TABLE IF NOT EXISTS earnings_cache ("
                 "symbol TEXT PRIMARY KEY, next_earnings_date TEXT, "
-                "eps_estimate REAL, fetched_at TEXT NOT NULL);")
+                "eps_estimate REAL, last_earnings_date TEXT, "
+                "last_surprise_pct REAL, fetched_at TEXT NOT NULL);")
+            cols = [r[1] for r in conn.execute("PRAGMA table_info(earnings_cache)")]
+            if "last_earnings_date" not in cols:
+                conn.execute(
+                    "ALTER TABLE earnings_cache ADD COLUMN last_earnings_date TEXT")
+            if "last_surprise_pct" not in cols:
+                conn.execute(
+                    "ALTER TABLE earnings_cache ADD COLUMN last_surprise_pct REAL")
 
     def _connect(self):
         conn = sqlite3.connect(self.path)
@@ -110,23 +126,26 @@ class FundamentalsCache:
         with self._connect() as conn:
             conn.execute(
                 "INSERT OR REPLACE INTO earnings_cache "
-                "(symbol, next_earnings_date, eps_estimate, fetched_at) "
-                "VALUES (?, ?, ?, ?)",
+                "(symbol, next_earnings_date, eps_estimate, last_earnings_date, "
+                "last_surprise_pct, fetched_at) VALUES (?, ?, ?, ?, ?, ?)",
                 (symbol.upper(), row.get("next_earnings_date"),
-                 row.get("eps_estimate"), now))
+                 row.get("eps_estimate"), row.get("last_earnings_date"),
+                 row.get("last_surprise_pct"), now))
         return self.earnings(symbol)
 
     def earnings(self, symbol):
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT symbol, next_earnings_date, eps_estimate, fetched_at "
+                "SELECT symbol, next_earnings_date, eps_estimate, "
+                "last_earnings_date, last_surprise_pct, fetched_at "
                 "FROM earnings_cache WHERE symbol = ?", (symbol.upper(),)).fetchone()
         return dict(row) if row else None
 
     def load_all_earnings(self):
         with self._connect() as conn:
             return {r["symbol"]: dict(r) for r in conn.execute(
-                "SELECT symbol, next_earnings_date, eps_estimate, fetched_at "
+                "SELECT symbol, next_earnings_date, eps_estimate, "
+                "last_earnings_date, last_surprise_pct, fetched_at "
                 "FROM earnings_cache")}
 
     def save(self, symbol, row):

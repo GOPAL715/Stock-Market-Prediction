@@ -8,6 +8,7 @@ simulated fallback per symbol).
 
 import csv
 import io
+import math
 import os
 import re
 import threading
@@ -329,17 +330,46 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         return payload
 
     def enrich_earnings(symbol, payload):
-        """Add 'earnings': next results date and which horizons cross it."""
-        row, days = earnings_days(symbol)
-        if not row or days is None:
+        """Add 'earnings': next/last results dates, which horizons cross the
+        next one, and widen those horizons' intervals by 1.5x in log space
+        when earnings fall inside them or were reported within 7 days
+        (event risk makes the usual interval too narrow)."""
+        row = earnings_data.get(symbol.upper()) or {}
+        today = datetime.now().date()
+
+        def _parse(v):
+            try:
+                return datetime.strptime(v, "%Y-%m-%d").date() if v else None
+            except ValueError:
+                return None
+
+        next_d = _parse(row.get("next_earnings_date"))
+        last_d = _parse(row.get("last_earnings_date"))
+        days_to = (next_d - today).days if next_d else None
+        days_since = (today - last_d).days if last_d else None
+        if days_to is None and days_since is None:
             payload["earnings"] = None
             return payload
+        post_window = days_since is not None and days_since <= 7
         payload["earnings"] = {
             "next_date": row.get("next_earnings_date"),
-            "days_to": days,
+            "days_to": days_to,
             "eps_estimate": row.get("eps_estimate"),
-            "crosses_horizon": {str(h): days <= h for h in HORIZONS},
+            "last_date": row.get("last_earnings_date"),
+            "days_since": days_since,
+            "last_surprise_pct": row.get("last_surprise_pct"),
+            "post_earnings_window": post_window,
+            "crosses_horizon": {str(h): days_to is not None and days_to <= h
+                                for h in HORIZONS},
         }
+        for e in payload["predictions"]:
+            crossing = days_to is not None and days_to <= e["horizon_days"]
+            e["earnings_risk"] = ("post-earnings" if post_window
+                                  else "earnings in horizon" if crossing else None)
+            if (post_window or crossing) and e["low"] > 0 and e["predicted_price"] > 0:
+                pred = e["predicted_price"]
+                e["low"] = round(pred * math.exp(math.log(e["low"] / pred) * 1.5), 2)
+                e["high"] = round(pred * math.exp(math.log(e["high"] / pred) * 1.5), 2)
         return payload
 
     def get_prediction(symbol):
@@ -864,12 +894,23 @@ def create_app(db_path="stock.db", market=None, start_live=True,
 
     def earnings_payload(symbol):
         row, days = earnings_days(symbol)
+        row = row or {}
+        since = None
+        if row.get("last_earnings_date"):
+            try:
+                since = (datetime.now().date()
+                         - datetime.strptime(row["last_earnings_date"], "%Y-%m-%d").date()).days
+            except ValueError:
+                since = None
         return {
             "symbol": symbol,
-            "next_earnings_date": (row or {}).get("next_earnings_date"),
-            "eps_estimate": (row or {}).get("eps_estimate"),
+            "next_earnings_date": row.get("next_earnings_date"),
+            "eps_estimate": row.get("eps_estimate"),
             "days_to": days,
-            "fetched_at": (row or {}).get("fetched_at"),
+            "last_earnings_date": row.get("last_earnings_date"),
+            "last_surprise_pct": row.get("last_surprise_pct"),
+            "days_since": since,
+            "fetched_at": row.get("fetched_at"),
             "cached": bool(row),
         }
 

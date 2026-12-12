@@ -11,10 +11,14 @@ def fake_earnings(symbol_currency):
     for sym in symbol_currency:
         if sym == "AAPL":
             out[sym] = {"next_earnings_date": (date.today() + timedelta(days=10)).isoformat(),
-                        "eps_estimate": 1.5}
+                        "eps_estimate": 1.5,
+                        "last_earnings_date": (date.today() - timedelta(days=80)).isoformat(),
+                        "last_surprise_pct": 4.0}
         elif sym == "RELIANCE":
             out[sym] = {"next_earnings_date": (date.today() + timedelta(days=60)).isoformat(),
-                        "eps_estimate": 30.0}
+                        "eps_estimate": 30.0,
+                        "last_earnings_date": (date.today() - timedelta(days=3)).isoformat(),
+                        "last_surprise_pct": -2.0}
     return out
 
 
@@ -22,7 +26,8 @@ class TestEarnings(unittest.TestCase):
     def setUp(self):
         f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
         f.close()
-        self.app = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+        self.market = MarketEngine()
+        self.app = create_app(db_path=f.name, market=self.market, start_live=False,
                               auth_required=False, earnings_fetcher=fake_earnings)
         self.client = self.app.test_client()
 
@@ -42,6 +47,27 @@ class TestEarnings(unittest.TestCase):
         self.assertEqual(p["earnings"]["eps_estimate"], 1.5)
         self.assertTrue(p["earnings"]["crosses_horizon"]["30"])
         self.assertFalse(p["earnings"]["crosses_horizon"]["7"])
+
+    def test_post_earnings_window_widens_intervals(self):
+        from prediction import predict_symbol
+
+        self.client.post("/api/stocks/RELIANCE/earnings/refresh")
+        p = self.client.get("/api/stocks/RELIANCE/prediction").get_json()
+        self.assertTrue(p["earnings"]["post_earnings_window"])
+        self.assertEqual(p["earnings"]["days_since"], 3)
+        self.assertEqual(p["earnings"]["last_surprise_pct"], -2.0)
+        raw = predict_symbol("RELIANCE", self.market.closes("RELIANCE"))
+        for got, base in zip(p["predictions"], raw["predictions"]):
+            self.assertEqual(got["earnings_risk"], "post-earnings")
+            self.assertLess(got["low"], base["low"])
+            self.assertGreater(got["high"], base["high"])
+        # AAPL: last earnings long ago, next in 10d -> crossing only.
+        self.client.post("/api/stocks/AAPL/earnings/refresh")
+        p = self.client.get("/api/stocks/AAPL/prediction").get_json()
+        self.assertFalse(p["earnings"]["post_earnings_window"])
+        by_h = {e["horizon_days"]: e["earnings_risk"] for e in p["predictions"]}
+        self.assertEqual(by_h[30], "earnings in horizon")
+        self.assertIsNone(by_h[1])
 
     def test_bulk_and_screener_filter(self):
         res = self.client.post("/api/earnings/refresh?market=ALL").get_json()
