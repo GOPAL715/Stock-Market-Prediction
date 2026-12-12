@@ -1,6 +1,6 @@
 """Stock price prediction — pure-stdlib statistical ensemble.
 
-Four models are fit on daily log-closes and combined with per-horizon
+Five models are fit on daily log-closes and combined with per-horizon
 weights derived from a walk-forward backtest (inverse squared RMSE), so
 whichever model has actually been most accurate at each horizon carries
 the most weight there:
@@ -9,6 +9,7 @@ the most weight there:
   linear    least-squares trend line on log prices (last 252 sessions)
   ar1       AR(1) on daily log-returns (momentum mean-reverting to its mean)
   momentum  recent 20d mean log-return, decaying 5%/day
+  fastmom   recent 5d mean log-return, decaying 20%/day (short-horizon)
 
 (Holt smoothing was in the ensemble until v4: A/B on real data showed
 removing it improved both directional accuracy and MAPE.)
@@ -28,10 +29,10 @@ from datetime import datetime
 
 HORIZONS = (1, 7, 30, 90)
 MAX_HORIZON = max(HORIZONS)
-MODEL_VERSION = "v4-horizon-weights"
+MODEL_VERSION = "v5-fastmom-horizon-weights"
 WINDOW = 252          # training window (trading days ≈ 1 year)
 BACKTEST_HORIZON = 30
-MODEL_NAMES = ("drift", "linear", "ar1", "momentum")
+MODEL_NAMES = ("drift", "linear", "ar1", "momentum", "fastmom")
 
 
 # ----------------------------------------------------------------- helpers
@@ -113,6 +114,14 @@ def _model_paths(closes, horizon=MAX_HORIZON):
         acc += mu20 * (0.95 ** (h - 1))
         path.append(last_log + acc)
     paths["momentum"] = path
+
+    # fast momentum: recent 5d mean log-return, decaying 20%/day (short-horizon specialist)
+    mu5 = _mean(rets[-5:])
+    path, acc = [], 0.0
+    for h in range(1, horizon + 1):
+        acc += mu5 * (0.80 ** (h - 1))
+        path.append(last_log + acc)
+    paths["fastmom"] = path
 
     return {
         name: [math.exp(v) for v in _clamp_path(path, last_log, sigma, horizon)]
@@ -298,7 +307,7 @@ def predict_symbol(symbol, closes, current_price=None, quote=None):
             "volatility_30d_annualized_pct": round(vol30 * math.sqrt(252) * 100, 1),
             "trend": trend,
         },
-        "method": "Ensemble of drift, linear-trend, AR(1) and decaying 20d "
+        "method": "Ensemble of drift, linear-trend, AR(1) and decaying 20d/5d "
                   "momentum on daily log-prices; per-horizon weights from a walk-forward "
                   f"backtest (inverse-RMSE). Model {MODEL_VERSION}.",
         "disclaimer": "Statistical forecast on historical data — not financial advice.",
