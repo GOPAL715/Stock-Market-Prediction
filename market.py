@@ -182,6 +182,7 @@ class MarketEngine:
                         "high": round(float(r.get("high") or c), 2),
                         "low": round(float(r.get("low") or c), 2),
                         "close": c,
+                        "volume": int(r.get("volume") or 0),
                     }
 
                 if merge and symbol in self._real_symbols and self._dates.get(symbol):
@@ -194,7 +195,8 @@ class MarketEngine:
                     closes = [by_date[d] for d in dates]
                     ohlc_rows = [by_ohlc.get(
                         d, {"date": d, "open": by_date[d], "high": by_date[d],
-                            "low": by_date[d], "close": by_date[d]}) for d in dates]
+                            "low": by_date[d], "close": by_date[d], "volume": 0})
+                        for d in dates]
                     last, last_is_new = rows[-1], rows[-1]["date"] >= dates[-1]
                 else:
                     if len(rows) < self.REAL_MIN_HISTORY:
@@ -379,7 +381,9 @@ class MarketEngine:
             range_name = "1M"
         if range_name == "1D":
             points = self.history(symbol, "1D")
-            prev = self.get(symbol)["open"]
+            q = self.get(symbol)
+            prev = q["open"]
+            rng = random.Random(_seed(symbol) ^ 999)
             bars = []
             for p in points:
                 o, c = prev, p["close"]
@@ -387,6 +391,7 @@ class MarketEngine:
                     "date": p["date"], "open": round(o, 2),
                     "high": round(max(o, c) * 1.0008, 2),
                     "low": round(min(o, c) * 0.9992, 2), "close": c,
+                    "volume": int(q["volume"] / 78 * (0.7 + rng.random() * 0.6)),
                 })
                 prev = c
             return bars
@@ -408,5 +413,6 @@ class MarketEngine:
                 "high": round(max(o, c) * (1 + rng.random() * vol), 2),
                 "low": round(min(o, c) * (1 - rng.random() * vol), 2),
                 "close": round(c, 2),
+                "volume": rng.randint(500_000, 20_000_000),
             })
         return bars

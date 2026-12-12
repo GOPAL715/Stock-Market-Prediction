@@ -16,8 +16,8 @@ function smaValues(closes, period) {
 }
 
 async function loadChart() {
-  const format = chartType === "candles" ? "&format=ohlc" : "";
-  const { series } = await (await fetch(`/api/stocks/${symbol}/history?range=${range}${format}`)).json();
+  // Always OHLC: line mode uses closes (+volume subplot), candles use full bars.
+  const { series } = await (await fetch(`/api/stocks/${symbol}/history?range=${range}&format=ohlc`)).json();
   const closes = series.map((p) => p.close);
   const smaLines = [];
   if (document.querySelector("#sma50Toggle")?.checked)

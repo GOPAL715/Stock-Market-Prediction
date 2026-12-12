@@ -60,6 +60,7 @@ class TestApp(unittest.TestCase):
         for bar in data["series"]:
             self.assertGreaterEqual(bar["high"], max(bar["open"], bar["close"]))
             self.assertLessEqual(bar["low"], min(bar["open"], bar["close"]))
+            self.assertGreater(bar["volume"], 0)
         closes = self.client.get("/api/stocks/AAPL/history?range=1M").get_json()["series"]
         self.assertEqual([b["close"] for b in data["series"]],
                          [p["close"] for p in closes])

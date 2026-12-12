@@ -36,6 +36,21 @@ function _smaMinMax(seriesValues, smaLines) {
   return [Math.min(...vals), Math.max(...vals)];
 }
 
+function _drawVolume(ctx, series, xCenter, barW, top, bottom) {
+  const vols = series.map((p) => p.volume || 0);
+  const maxV = Math.max(...vols);
+  if (!maxV) return;
+  ctx.fillStyle = "#8b98a5"; ctx.font = "11px system-ui";
+  ctx.fillText("Vol", PAD.l + 4, top + 11);
+  series.forEach((p, i) => {
+    const h = (p.volume / maxV) * (bottom - top);
+    const up = p.open !== undefined ? p.close >= p.open
+      : i === 0 || p.close >= series[i - 1].close;
+    ctx.fillStyle = up ? "rgba(46,160,67,.65)" : "rgba(218,54,51,.65)";
+    ctx.fillRect(xCenter(i) - barW / 2, bottom - h, Math.max(1, barW), h);
+  });
+}
+
 function drawChart(canvas, series, onHover, forecast, smaLines) {
   const ctx = canvas.getContext("2d");
   const W = canvas.width, H = canvas.height;
@@ -45,7 +60,10 @@ function drawChart(canvas, series, onHover, forecast, smaLines) {
   const [min, max] = _smaMinMax(all, smaLines);
   const span = max - min || 1;
   const x = (i) => PAD.l + (i / (all.length - 1)) * (W - PAD.l - PAD.r);
-  const y = (v) => PAD.t + (1 - (v - min) / span) * (H - PAD.t - PAD.b);
+  const hasVol = series.some((p) => p.volume > 0);
+  const volH = hasVol ? Math.round((H - PAD.t - PAD.b) * 0.16) : 0;
+  const mainBottom = H - PAD.b - (hasVol ? volH + 8 : 0);
+  const y = (v) => PAD.t + (1 - (v - min) / span) * (mainBottom - PAD.t);
   const up = values[values.length - 1] >= values[0];
   const color = up ? "#2ea043" : "#da3633";
 
@@ -54,8 +72,8 @@ function drawChart(canvas, series, onHover, forecast, smaLines) {
 
   ctx.beginPath();
   values.forEach((v, i) => (i ? ctx.lineTo(x(i), y(v)) : ctx.moveTo(x(i), y(v))));
-  ctx.lineTo(x(values.length - 1), H - PAD.b); ctx.lineTo(x(0), H - PAD.b); ctx.closePath();
-  const grad = ctx.createLinearGradient(0, PAD.t, 0, H - PAD.b);
+  ctx.lineTo(x(values.length - 1), mainBottom); ctx.lineTo(x(0), mainBottom); ctx.closePath();
+  const grad = ctx.createLinearGradient(0, PAD.t, 0, mainBottom);
   grad.addColorStop(0, up ? "rgba(46,160,67,.35)" : "rgba(218,54,51,.35)");
   grad.addColorStop(1, "rgba(0,0,0,0)");
   ctx.fillStyle = grad; ctx.fill();
@@ -65,6 +83,13 @@ function drawChart(canvas, series, onHover, forecast, smaLines) {
   ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.stroke();
 
   _drawSMA(ctx, x, y, smaLines);
+
+  if (hasVol) {
+    ctx.strokeStyle = "#2a343f";
+    ctx.beginPath(); ctx.moveTo(PAD.l, mainBottom + 4); ctx.lineTo(W - PAD.r, mainBottom + 4); ctx.stroke();
+    const slotW = (W - PAD.l - PAD.r) / Math.max(1, all.length - 1);
+    _drawVolume(ctx, series, x, Math.max(1, slotW * 0.7), mainBottom + 8, H - PAD.b);
+  }
 
   if (fc.length) {
     ctx.beginPath();
@@ -96,7 +121,10 @@ function drawCandles(canvas, series, onHover, smaLines) {
   const span = max - min || 1;
   const slot = (W - PAD.l - PAD.r) / series.length;
   const x = (i) => PAD.l + slot * (i + 0.5);
-  const y = (v) => PAD.t + (1 - (v - min) / span) * (H - PAD.t - PAD.b);
+  const hasVol = series.some((p) => p.volume > 0);
+  const volH = hasVol ? Math.round((H - PAD.t - PAD.b) * 0.16) : 0;
+  const mainBottom = H - PAD.b - (hasVol ? volH + 8 : 0);
+  const y = (v) => PAD.t + (1 - (v - min) / span) * (mainBottom - PAD.t);
   const bodyW = Math.max(1, slot * 0.65);
 
   ctx.clearRect(0, 0, W, H);
@@ -114,6 +142,12 @@ function drawCandles(canvas, series, onHover, smaLines) {
   });
 
   _drawSMA(ctx, x, y, smaLines);
+
+  if (hasVol) {
+    ctx.strokeStyle = "#2a343f";
+    ctx.beginPath(); ctx.moveTo(PAD.l, mainBottom + 4); ctx.lineTo(W - PAD.r, mainBottom + 4); ctx.stroke();
+    _drawVolume(ctx, series, x, bodyW, mainBottom + 8, H - PAD.b);
+  }
 
   canvas.onmousemove = (e) => {
     const rect = canvas.getBoundingClientRect(), sx = (e.clientX - rect.left) * (W / rect.width);

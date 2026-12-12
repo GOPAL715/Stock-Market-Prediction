@@ -80,6 +80,7 @@ class TestRealMode(unittest.TestCase):
         self.assertEqual(bars[-1]["high"], rows[-1]["high"])
         self.assertEqual(bars[-1]["low"], rows[-1]["low"])
         self.assertEqual(bars[-1]["close"], rows[-1]["close"])
+        self.assertEqual(bars[-1]["volume"], rows[-1]["volume"])
 
     def test_fetcher_failure_in_auto_mode_falls_back(self):
         def boom(_):
