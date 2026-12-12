@@ -36,7 +36,7 @@ from tracking import evaluate as evaluate_log
 from tracking import (compare_snapshots, correlation_matrix, earnings_coverage,
                       earnings_reactions, interval_calibration,
                       log_live_predictions, market_breadth, model_accuracy,
-                      momentum_leaderboard, most_correlated_peers,
+                      momentum_leaderboard, most_correlated_peers, portfolio_risk,
                       relative_accuracy,
                       relative_bucket_accuracy, rows_from_payload)
 
@@ -1225,6 +1225,12 @@ def create_app(db_path="stock.db", market=None, start_live=True,
                 key=lambda e: e["value"], reverse=True)
         return jsonify(by_currency=by_currency, combined_usd=combined_list,
                        fx_rate_usdinr=rate)
+
+    @app.get("/api/portfolio/risk")
+    def api_portfolio_risk():
+        summary = portfolio_summary()
+        return jsonify(generated_at=datetime.now().isoformat(timespec="seconds"),
+                       **portfolio_risk(market, summary["holdings"]))
 
     @app.post("/api/portfolio")
     def api_holding_add():

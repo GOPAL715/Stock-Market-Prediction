@@ -140,8 +140,39 @@ document.querySelector("#importBtn").addEventListener("click", async () => {
   } catch { msg.textContent = "That file is not valid JSON."; }
 });
 
+function drawRiskCurve(canvas, curve) {
+  const ctx = canvas.getContext("2d"), W = canvas.width, H = canvas.height;
+  const vals = curve.map((p) => p.value);
+  const min = Math.min(...vals), max = Math.max(...vals), span = max - min || 1;
+  const X = (i) => 8 + (i / (curve.length - 1)) * (W - 72);
+  const Y = (v) => 10 + (1 - (v - min) / span) * (H - 30);
+  ctx.clearRect(0, 0, W, H);
+  ctx.strokeStyle = "#2a343f"; ctx.fillStyle = "#8b98a5"; ctx.font = "12px system-ui";
+  for (let g = 0; g <= 4; g++) {
+    const v = min + (span * g) / 4;
+    ctx.beginPath(); ctx.moveTo(8, Y(v)); ctx.lineTo(W - 64, Y(v)); ctx.stroke();
+    ctx.fillText(v.toFixed(0), W - 56, Y(v) + 4);
+  }
+  ctx.beginPath();
+  curve.forEach((p, i) => (i ? ctx.lineTo(X(i), Y(p.value)) : ctx.moveTo(X(i), Y(p.value))));
+  ctx.strokeStyle = "#388bfd"; ctx.lineWidth = 2; ctx.stroke();
+}
+
+async function loadRisk() {
+  try {
+    const d = await (await fetch("/api/portfolio/risk")).json();
+    const groups = Object.entries(d.by_currency || {});
+    const card = (k, v) => `<div class="card"><h3>${k}</h3><div class="value">${v}</div></div>`;
+    document.querySelector("#riskCards").innerHTML = groups.length
+      ? groups.map(([cur, g]) => card(`${cur} risk`,
+          `${g.ann_vol_pct}% vol · ${g.max_drawdown_pct}% DD · β ${g.beta_vs_country_basket ?? "—"}`)).join("")
+      : `<p class="muted">No holdings to analyse.</p>`;
+    if (groups.length) drawRiskCurve(document.querySelector("#riskChart"), groups[0][1].curve);
+  } catch { /* risk is best-effort */ }
+}
+
+loadRisk();
 load();
-loadForecast();
 loadDrift();
 loadSectorAllocation();
 setInterval(load, 5000);

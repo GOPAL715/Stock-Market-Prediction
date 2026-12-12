@@ -577,6 +577,72 @@ def most_correlated_peers(engine, symbol, lookback=252, top_n=5):
             "peers": peers[:top_n]}
 
 
+def portfolio_risk(engine, holdings):
+    """Reconstruct each currency group's daily value from current quantities
+    (constant-qty approximation) and compute return/vol/drawdown/beta vs an
+    equal-weight country basket."""
+    import statistics as _stats
+
+    groups = {}
+    for h in holdings:
+        groups.setdefault(h["currency"], []).append(h)
+    out = {}
+    for currency, rows in groups.items():
+        maps = []
+        for h in rows:
+            dated = engine.dated_closes(h["symbol"])
+            if dated:
+                maps.append((h["qty"], dict(dated)))
+        if not maps:
+            continue
+        common = sorted(set.intersection(*[set(m) for _, m in maps]))
+        if len(common) < 30:
+            continue
+        values = [sum(q * m[d] for q, m in maps) for d in common]
+        rets = [values[i] / values[i - 1] - 1 for i in range(1, len(values))]
+        peak, max_dd = values[0], 0.0
+        for v in values:
+            peak = max(peak, v)
+            if peak > 0:
+                max_dd = min(max_dd, (v / peak - 1) * 100)
+        # Country basket (all symbols in this currency): aligned returns.
+        country = "IN" if currency == "INR" else "US"
+        basket_maps = []
+        for sym in engine.symbols():
+            q = engine.get(sym)
+            if q and q["country"] == country:
+                basket_maps.append(dict(engine.dated_closes(sym) or []))
+        beta = None
+        if basket_maps:
+            bcommon = sorted(set.intersection(*[set(m) for m in basket_maps]))
+            bbase = {i: m[bcommon[0]] for i, m in enumerate(basket_maps)}
+            basket = {d: sum(m[d] / bbase[i] for i, m in enumerate(basket_maps))
+                      / len(basket_maps) for d in bcommon}
+            pairs = [(rets[i], basket[common[i + 1]] / basket[common[i]] - 1)
+                     for i in range(len(rets)) if common[i] in basket and common[i + 1] in basket]
+            if len(pairs) > 30:
+                xs = [p[1] for p in pairs]
+                ys = [p[0] for p in pairs]
+                mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
+                var = sum((x - mx) ** 2 for x in xs)
+                beta = round(sum((x - mx) * (y - my) for x, y in pairs) / var, 3) if var else None
+        step = max(1, len(common) // 400)
+        curve = [{"date": common[i], "value": round(values[i], 2)}
+                 for i in range(0, len(common), step)]
+        if curve[-1]["date"] != common[-1]:
+            curve.append({"date": common[-1], "value": round(values[-1], 2)})
+        out[currency] = {
+            "start": common[0], "end": common[-1], "points": len(common),
+            "total_return_pct": round((values[-1] / values[0] - 1) * 100, 2),
+            "ann_vol_pct": round(_stats.pstdev(rets) * math.sqrt(252) * 100, 2) if rets else None,
+            "max_drawdown_pct": round(max_dd, 2),
+            "beta_vs_country_basket": beta,
+            "current_value": round(values[-1], 2),
+            "curve": curve,
+        }
+    return {"by_currency": out}
+
+
 def _aggregate(items):
     """items: list of dicts with correct(bool), ape, err — summarise."""
     matured = len(items)

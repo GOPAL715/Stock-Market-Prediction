@@ -198,6 +198,16 @@ class TestApp(unittest.TestCase):
         self.assertEqual(data["by_currency"]["USD"]["Technology"]["weight_pct"], 100.0)
         self.assertEqual(data["by_currency"]["INR"]["Energy"]["weight_pct"], 100.0)
 
+    def test_portfolio_risk(self):
+        self.client.post("/api/portfolio", json={"symbol": "AAPL", "qty": 2, "buy_price": 100})
+        self.client.post("/api/portfolio", json={"symbol": "RELIANCE", "qty": 3, "buy_price": 100})
+        data = self.client.get("/api/portfolio/risk").get_json()
+        usd = data["by_currency"]["USD"]
+        self.assertGreater(usd["ann_vol_pct"], 0)
+        self.assertLessEqual(usd["max_drawdown_pct"], 0)
+        self.assertGreater(len(usd["curve"]), 10)
+        self.assertIn("INR", data["by_currency"])
+
     def test_portfolio_validation(self):
         self.assertEqual(self.client.post("/api/portfolio",
                          json={"symbol": "NOPE", "qty": 1}).status_code, 400)
