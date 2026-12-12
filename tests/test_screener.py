@@ -129,6 +129,12 @@ class TestScreenerApi(unittest.TestCase):
         self.assertTrue(all(r["volatility_regime"] == "Low" for r in data["results"]))
         self.assertEqual(self.get("vol_regime=extreme").status_code, 400)
 
+    def test_trend_strength_sort(self):
+        rows = self.get("sort=trend_strength&order=desc").get_json()["results"]
+        vals = [r["trend_strength"] for r in rows]
+        self.assertEqual(vals, sorted(vals, reverse=True))
+        self.assertTrue(all(0 <= v <= 100 for v in vals))
+
     def test_screener_page_loads(self):
         self.assertEqual(self.client.get("/screener").status_code, 200)
 

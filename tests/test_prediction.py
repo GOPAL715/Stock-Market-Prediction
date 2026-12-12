@@ -62,6 +62,12 @@ class TestPrediction(unittest.TestCase):
         self.assertIn(ind["volatility_regime"], {"Low", "Normal", "Elevated", "High"})
         self.assertTrue(0 <= ind["volatility_percentile"] <= 100)
 
+    def test_trend_strength(self):
+        ind = self.predict("AAPL")["indicators"]
+        self.assertTrue(0 <= ind["trend_strength"] <= 100)
+        self.assertIn(ind["trend_strength_label"],
+                      {"Strong bullish", "Bullish", "Neutral", "Bearish", "Strong bearish"})
+
     def test_insufficient_history_rejected(self):
         with self.assertRaises(ValueError):
             predict_symbol("AAPL", [100.0] * 50)

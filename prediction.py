@@ -286,6 +286,27 @@ def predict_symbol(symbol, closes, current_price=None, quote=None):
     else:
         trend = "Sideways / mixed"
 
+    # Trend strength 0-100: alignment of price/SMA50/SMA200, SMA50 slope,
+    # 20d momentum sign, and RSI distance from 50.
+    strength = 50.0
+    if sma50 and sma200:
+        strength += 10 if last > sma50 else -10
+        strength += 15 if sma50 > sma200 else -15
+        sma50_20ago = _sma(closes[:-20], 50) if len(closes) > 70 else None
+        if sma50_20ago:
+            strength += 10 if sma50 > sma50_20ago else -10
+    if len(closes) > 21:
+        mom20 = closes[-1] / closes[-21] - 1
+        strength += max(-10, min(10, mom20 * 200))
+    if rsi is not None:
+        strength += max(-15, min(15, (rsi - 50) / 5))
+    trend_strength = round(max(0.0, min(100.0, strength)), 1)
+    trend_strength_label = ("Strong bullish" if trend_strength >= 70 else
+                            "Bullish" if trend_strength >= 55 else
+                            "Neutral" if trend_strength > 45 else
+                            "Bearish" if trend_strength >= 30 else
+                            "Strong bearish")
+
     payload = {
         "symbol": symbol.upper(),
         "model_version": MODEL_VERSION,
@@ -318,6 +339,8 @@ def predict_symbol(symbol, closes, current_price=None, quote=None):
             "volatility_regime": vol_regime,
             "volatility_percentile": vol_pctile,
             "trend": trend,
+            "trend_strength": trend_strength,
+            "trend_strength_label": trend_strength_label,
         },
         "method": "Ensemble of drift, linear-trend, AR(1) and decaying 20d/5d "
                   "momentum on daily log-prices; per-horizon weights from a walk-forward "
