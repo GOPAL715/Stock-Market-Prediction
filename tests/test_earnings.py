@@ -52,10 +52,10 @@ class TestEarnings(unittest.TestCase):
         self.assertEqual(p["earnings"]["days_to"], 10)
         self.assertEqual(p["earnings"]["eps_estimate"], 1.5)
         self.assertEqual(p["earnings"]["avg_abs_surprise_pct"], 6.5)
-        # 6.5% avg surprise -> widening factor 1 + 0.65 = 1.65
-        self.assertEqual(p["earnings"]["widening_factor"], 1.65)
+        # 6.5% avg surprise -> gentle factor 1 + 6.5/20 = 1.325 -> 1.32
+        self.assertEqual(p["earnings"]["widening_factor"], 1.32)
         e30 = next(e for e in p["predictions"] if e["horizon_days"] == 30)
-        self.assertEqual(e30["earnings_widening_factor"], 1.65)
+        self.assertEqual(e30["earnings_widening_factor"], 1.32)
         self.assertTrue(p["earnings"]["crosses_horizon"]["30"])
         self.assertFalse(p["earnings"]["crosses_horizon"]["7"])
 

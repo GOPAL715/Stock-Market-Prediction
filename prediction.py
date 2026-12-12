@@ -39,6 +39,16 @@ SHRINK_BY_BUCKET = {1: 0.8, 7: 0.7, 30: 0.7, 90: 0.5}
 # Global interval scale: raw 80% intervals over-covered (~87-91% measured);
 # 0.9 lands coverage at ~80-86% by horizon (scripts/ab_interval_scale.py).
 INTERVAL_SCALE = 0.9
+
+
+def widening_factor(avg_abs_surprise_pct):
+    """Earnings-event interval widening factor from historical surprise
+    magnitude (gentle slope, calibrated by scripts/ab_earn_width.py:
+    coverage 88.9% at 17% narrower width than the previous steeper slope):
+    ±5% avg surprise -> 1.25x, ±10%+ -> 1.5x, floor 1.25x; unknown -> 1.25x."""
+    if avg_abs_surprise_pct is None:
+        return 1.25
+    return 1 + min(0.5, max(0.25, avg_abs_surprise_pct / 20))
 WINDOW = 252          # training window (trading days ≈ 1 year)
 BACKTEST_HORIZON = 30
 MODEL_NAMES = ("drift", "linear", "ar1", "momentum", "fastmom")

@@ -16,7 +16,7 @@ import bisect
 import copy
 import math
 
-from prediction import HORIZONS, predict_symbol
+from prediction import HORIZONS, predict_symbol, widening_factor
 
 MIN_TRAIN = 340  # origins need this much prior history (matches predict needs)
 LOOKBACK = 360   # trading days of origins to backfill
@@ -325,7 +325,7 @@ def _relative_accuracy_compute(engine, symbols):
     }
 
 
-def earnings_coverage(engine, histories, surprises=None):
+def earnings_coverage(engine, histories, surprises=None, factor_fn=None):
     """Do forecast intervals cover actuals around earnings?
 
     At backfill origins where an earnings date falls inside the horizon,
@@ -342,7 +342,7 @@ def earnings_coverage(engine, histories, surprises=None):
         closes = [c for _, c in dated]
         earn_dates = sorted(earn_dates)
         sur = surprises.get(symbol)
-        factor = 1 + min(1.0, max(0.25, sur / 10)) if sur is not None else 1.5
+        factor = factor_fn(sur) if factor_fn else widening_factor(sur)
         start = max(MIN_TRAIN, len(closes) - LOOKBACK)
         for idx in range(start, len(closes) - max(HORIZONS), STEP):
             ei = bisect.bisect_right(earn_dates, dates[idx])
@@ -364,21 +364,21 @@ def earnings_coverage(engine, histories, surprises=None):
                 raw = e["low"] <= actual <= e["high"]
                 wl = pred * math.exp(math.log(e["low"] / pred) * factor) if e["low"] > 0 else e["low"]
                 wh = pred * math.exp(math.log(e["high"] / pred) * factor) if e["high"] > 0 else e["high"]
-                agg[h].append((raw, wl <= actual <= wh))
-    by_horizon = {}
-    for h in HORIZONS:
-        items = agg[h]
-        by_horizon[str(h)] = {
+                agg[h].append((raw, wl <= actual <= wh,
+                               (e["high"] - e["low"]) / pred * 100 if pred else 0.0,
+                               (wh - wl) / pred * 100 if pred else 0.0))
+
+    def _summ(items):
+        return {
             "n": len(items),
-            "coverage_raw_pct": round(sum(r for r, _ in items) / len(items) * 100, 1) if items else None,
-            "coverage_widened_pct": round(sum(w for _, w in items) / len(items) * 100, 1) if items else None,
+            "coverage_raw_pct": round(sum(r for r, _, _, _ in items) / len(items) * 100, 1) if items else None,
+            "coverage_widened_pct": round(sum(w for _, w, _, _ in items) / len(items) * 100, 1) if items else None,
+            "mean_raw_width_pct": round(sum(x[2] for x in items) / len(items), 2) if items else None,
+            "mean_widened_width_pct": round(sum(x[3] for x in items) / len(items), 2) if items else None,
         }
-    all_items = [x for h in HORIZONS for x in agg[h]]
-    overall = {
-        "n": len(all_items),
-        "coverage_raw_pct": round(sum(r for r, _ in all_items) / len(all_items) * 100, 1) if all_items else None,
-        "coverage_widened_pct": round(sum(w for _, w in all_items) / len(all_items) * 100, 1) if all_items else None,
-    }
+
+    by_horizon = {str(h): _summ(agg[h]) for h in HORIZONS}
+    overall = _summ([x for h in HORIZONS for x in agg[h]])
     return {"by_horizon": by_horizon, "overall": overall}
 
 

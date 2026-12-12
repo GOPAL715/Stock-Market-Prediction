@@ -34,7 +34,7 @@ from fundamentals import (FundamentalsCache, fetch_dividends as _fetch_dividends
                           fetch_news as _fetch_news_yahoo)
 from market import MarketEngine
 from planner import required_sip, sip_projection
-from prediction import HORIZONS, monte_carlo_fan, predict_symbol
+from prediction import HORIZONS, monte_carlo_fan, predict_symbol, widening_factor
 from tracking import backfill as backfill_predictions
 from tracking import evaluate as evaluate_log
 from tracking import (compare_snapshots, correlation_matrix, earnings_coverage,
@@ -693,7 +693,7 @@ def create_app(db_path=None, market=None, start_live=True,
         # ±5% avg surprise -> 1.5x (the previous flat factor), ±2% -> 1.25x,
         # ±10%+ -> 2x. No surprise history -> default 1.5x.
         sur = row.get("avg_abs_surprise_pct")
-        factor = 1 + min(1.0, max(0.25, sur / 10)) if sur is not None else 1.5
+        factor = widening_factor(sur)
         payload["earnings"] = {
             "next_date": row.get("next_earnings_date"),
             "days_to": days_to,
