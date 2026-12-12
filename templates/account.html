@@ -15,5 +15,11 @@ Keys are shown once at creation — store them safely.</p>
   <thead><tr><th>Name</th><th>Prefix</th><th>Created</th><th>Last used</th><th></th></tr></thead>
   <tbody id="rows"><tr><td colspan="5">Loading…</td></tr></tbody>
 </table>
+
+<h2>Audit log</h2>
+<table class="stocks">
+  <thead><tr><th>Action</th><th>Detail</th><th>When</th></tr></thead>
+  <tbody id="auditRows"><tr><td colspan="3">Loading…</td></tr></tbody>
+</table>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='js/account.js') }}"></script>{% endblock %}

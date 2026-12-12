@@ -796,6 +796,12 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             return target
         return "/"
 
+    def audit(action, detail=""):
+        try:
+            store.log_action(current_user_id(), action, detail)
+        except Exception:
+            pass
+
     def _start_session(user):
         session.clear()
         session["user_id"] = user["id"]
@@ -827,6 +833,7 @@ def create_app(db_path="stock.db", market=None, start_live=True,
                                    next=nxt), 401
         login_throttle.record_success(throttle_key)
         _start_session(user)
+        audit("login")
         return redirect(nxt)
 
     @app.get("/register")
@@ -849,10 +856,12 @@ def create_app(db_path="stock.db", market=None, start_live=True,
                 "register.html", error="That username is taken"), 400
         uid = store.create_user(username, hash_password(password))
         _start_session({"id": uid, "username": username})
+        audit("register", username)
         return redirect("/")
 
     @app.get("/logout")
     def logout():
+        audit("logout")
         session.clear()
         return redirect(url_for("login_page"))
 
@@ -2287,7 +2296,17 @@ def create_app(db_path="stock.db", market=None, start_live=True,
                 counts["presets_imported"] += 1
             else:
                 counts["skipped"] += 1
+        audit("import", str(counts))
         return jsonify(counts)
+
+    @app.get("/api/account/audit-log")
+    def api_audit_log():
+        try:
+            limit = int(request.args.get("limit", 100))
+        except ValueError:
+            return jsonify(error="limit must be a number"), 400
+        return jsonify(store.audit_log(current_user_id(),
+                                       limit=max(1, min(limit, 500))))
 
     # -- API: API keys (account) -----------------------------------------------------
     @app.get("/account")
@@ -2304,6 +2323,7 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         name = str(data.get("name", "")).strip()[:60] or "unnamed"
         plaintext, key_hash, prefix = generate_api_key()
         row = store.create_api_key(current_user_id(), name, key_hash, prefix)
+        audit("api_key_created", name)
         return jsonify({**{k: row[k] for k in
                            ("id", "name", "prefix", "created_at", "last_used_at")},
                         "key": plaintext}), 201
@@ -2314,6 +2334,7 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         if kid not in mine:
             return jsonify(error="Unknown API key"), 404
         store.delete_api_key(kid, current_user_id())
+        audit("api_key_revoked", str(kid))
         return jsonify(id=kid, removed=True)
 
     @app.get("/api/stocks/<symbol>/backtest/optimize")
@@ -2585,6 +2606,7 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         ("News", "GET", "/api/stocks/<symbol>/news", "Cached headlines + keyword sentiment"),
         ("News", "POST", "/api/stocks/<symbol>/news/refresh", "Refresh headlines"),
         ("Account", "GET", "/api/account/settings", "User settings"),
+        ("Account", "GET", "/api/account/audit-log", "Security audit trail (own actions)"),
         ("Account", "PUT", "/api/account/settings", "Update settings (validated)"),
         ("Account", "GET/POST", "/api/account/api-keys", "List / create API keys (plain key shown once)"),
         ("Account", "DELETE", "/api/account/api-keys/<int:kid>", "Revoke API key"),

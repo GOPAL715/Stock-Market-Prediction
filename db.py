@@ -97,6 +97,13 @@ CREATE TABLE IF NOT EXISTS prediction_cache (
     payload TEXT NOT NULL,
     computed_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS audit_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL DEFAULT 0,
+    action TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 CREATE TABLE IF NOT EXISTS user_settings (
     user_id INTEGER NOT NULL DEFAULT 0,
     key TEXT NOT NULL,
@@ -699,6 +706,19 @@ class Store:
         with self._connect() as conn:
             return conn.execute(
                 "SELECT COUNT(*) FROM prediction_cache").fetchone()[0]
+
+    # -- audit log -------------------------------------------------------------
+    def log_action(self, user_id, action, detail=""):
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO audit_log (user_id, action, detail) VALUES (?, ?, ?)",
+                (user_id, action, detail))
+
+    def audit_log(self, user_id, limit=100):
+        with self._connect() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT id, action, detail, created_at FROM audit_log "
+                "WHERE user_id = ? ORDER BY id DESC LIMIT ?", (user_id, limit))]
 
     def alert_reactivate(self, alert_id):
         with self._connect() as conn:

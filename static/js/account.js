@@ -29,4 +29,14 @@ document.querySelector("#rows").addEventListener("click", async (e) => {
   await fetch(`/api/account/api-keys/${b.dataset.del}`, { method: "DELETE" });
   load();
 });
+async function loadAudit() {
+  try {
+    const rows = await (await fetch("/api/account/audit-log?limit=50")).json();
+    document.querySelector("#auditRows").innerHTML = Array.isArray(rows) && rows.length
+      ? rows.map((r) => `<tr><td>${r.action}</td><td>${r.detail || ""}</td>
+          <td>${new Date(r.created_at).toLocaleString()}</td></tr>`).join("")
+      : "<tr><td colspan='3'>No audit events yet.</td></tr>";
+  } catch { /* best-effort */ }
+}
 load();
+loadAudit();
