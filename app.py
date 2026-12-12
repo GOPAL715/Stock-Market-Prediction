@@ -671,6 +671,54 @@ def create_app(db_path=None, market=None, start_live=True,
             work()
         return True
 
+    _target_state = {"running": False, "at": 0.0}
+
+    def maybe_check_target_alerts(force=False, threaded=False):
+        """Hourly: notify when a watched stock crosses its analyst mean
+        target (either direction) vs the stored crossing state."""
+        if _target_state["running"]:
+            return False
+        now = time.time()
+        if not force and now - _target_state["at"] < 3600:
+            return False
+        _target_state["at"] = now
+
+        def work():
+            try:
+                user_ids = set(store.watchlist_user_ids())
+                user_ids.update(u["id"] for u in store.users())
+                for uid in user_ids:
+                    for sym in store.watchlist(uid):
+                        target = (fund_data.get(sym) or {}).get("target_mean")
+                        quote = market.get(sym)
+                        if not target or not quote:
+                            continue
+                        above = quote["price"] >= target
+                        prev = store.target_state(uid, sym)
+                        if prev is None:
+                            store.set_target_state(uid, sym, above)
+                            continue
+                        if prev != above:
+                            direction = "above" if above else "below"
+                            notify_user(
+                                uid, "analyst_target",
+                                f"{sym} crossed {direction} analyst target {target}",
+                                f"Price {quote['price']} is now {direction} "
+                                f"the mean analyst target {target}.",
+                                link=f"/stock/{sym}")
+                        store.set_target_state(uid, sym, above)
+            except Exception:
+                pass
+            finally:
+                _target_state["running"] = False
+
+        if threaded:
+            _target_state["running"] = True
+            threading.Thread(target=work, daemon=True).start()
+        else:
+            work()
+        return True
+
     def _on_tick():
         evaluate_alerts_now()
         maybe_log_live_predictions()
@@ -683,6 +731,7 @@ def create_app(db_path=None, market=None, start_live=True,
         maybe_check_signal_flips(threaded=True)
         maybe_daily_digest()
         maybe_daily_backup(threaded=True)
+        maybe_check_target_alerts(threaded=True)
 
     market.on_tick = _on_tick
     app.config["EVALUATE_ALERTS"] = evaluate_alerts_now
@@ -1985,6 +2034,7 @@ def create_app(db_path=None, market=None, start_live=True,
     app.config["CHECK_SIGNAL_FLIPS"] = maybe_check_signal_flips
     app.config["DAILY_DIGEST"] = maybe_daily_digest
     app.config["DAILY_BACKUP"] = maybe_daily_backup
+    app.config["CHECK_TARGET_ALERTS"] = maybe_check_target_alerts
 
     _earn_cov_cache = {}
 

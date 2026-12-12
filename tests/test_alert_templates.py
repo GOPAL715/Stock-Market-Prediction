@@ -50,5 +50,30 @@ class TestAlertTemplates(unittest.TestCase):
         self.assertEqual(self.client.delete("/api/alert-templates/9999").status_code, 404)
 
 
+class TestAnalystTargetAlerts(unittest.TestCase):
+    def test_crossing_notifies_once(self):
+        def fake_fund(sc):
+            return {s: {"market_cap": 1e11, "pe_ratio": 20.0, "dividend_yield": 0.5,
+                        "target_mean": 9999.0} for s in sc}
+
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        market = MarketEngine()
+        app = create_app(db_path=f.name, market=market, start_live=False,
+                         auth_required=False, fundamentals_fetcher=fake_fund)
+        client = app.test_client()
+        client.post("/api/fundamentals/refresh?market=ALL")
+        client.post("/api/watchlist", json={"symbol": "AAPL"})
+        fn = app.config["CHECK_TARGET_ALERTS"]
+        self.assertTrue(fn(force=True))  # seeds below-target state, no notification
+        self.assertEqual(client.get("/api/notifications").get_json()["notifications"], [])
+        market._quotes["AAPL"]["price"] = 10001.0  # white-box price jump over target
+        self.assertTrue(fn(force=True))
+        notes = client.get("/api/notifications").get_json()["notifications"]
+        self.assertEqual([n["kind"] for n in notes], ["analyst_target"])
+        fn(force=True)  # no duplicate
+        self.assertEqual(len(client.get("/api/notifications").get_json()["notifications"]), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

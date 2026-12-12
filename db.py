@@ -108,6 +108,13 @@ CREATE TABLE IF NOT EXISTS audit_log (
     detail TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS analyst_target_state (
+    user_id INTEGER NOT NULL DEFAULT 0,
+    symbol TEXT NOT NULL,
+    above_target INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, symbol)
+);
 CREATE TABLE IF NOT EXISTS alert_templates (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL DEFAULT 0,
@@ -326,6 +333,7 @@ class Store:
             for table in ("watchlist_groups", "watchlist", "holdings", "alerts",
                           "notifications", "pending_digest", "screener_presets",
                           "user_settings", "signal_state", "api_keys",
+                          "analyst_target_state",
                           "prediction_log", "digest_snapshots", "audit_log"):
                 conn.execute(f"DELETE FROM {table} WHERE user_id = ?", (user_id,))
             conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
@@ -842,6 +850,23 @@ class Store:
             conn.execute(
                 "DELETE FROM alert_templates WHERE id = ? AND user_id = ?",
                 (tpl_id, user_id))
+
+    # -- analyst-target crossing state ------------------------------------------
+    def target_state(self, user_id, symbol):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT above_target FROM analyst_target_state "
+                "WHERE user_id = ? AND symbol = ?", (user_id, symbol)).fetchone()
+        return (bool(row[0]) if row else None)
+
+    def set_target_state(self, user_id, symbol, above):
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO analyst_target_state (user_id, symbol, above_target) "
+                "VALUES (?, ?, ?) ON CONFLICT(user_id, symbol) DO UPDATE SET "
+                "above_target = excluded.above_target, "
+                "updated_at = CURRENT_TIMESTAMP",
+                (user_id, symbol, 1 if above else 0))
 
     def alert_reactivate(self, alert_id):
         with self._connect() as conn:
