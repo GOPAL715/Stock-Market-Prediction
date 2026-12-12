@@ -32,10 +32,20 @@ def fetch_fundamentals(symbol_currency):
                 market_cap = ticker.fast_info.market_cap
             except Exception:
                 market_cap = None
+        def _f(key):
+            v = info.get(key)
+            return float(v) if v is not None else None
+
         row = {
             "market_cap": float(market_cap) if market_cap else None,
-            "pe_ratio": float(info["trailingPE"]) if info.get("trailingPE") else None,
-            "dividend_yield": float(info["dividendYield"]) if info.get("dividendYield") else None,
+            "pe_ratio": _f("trailingPE"),
+            "dividend_yield": _f("dividendYield"),
+            "target_mean": _f("targetMeanPrice"),
+            "target_high": _f("targetHighPrice"),
+            "target_low": _f("targetLowPrice"),
+            "recommendation_mean": _f("recommendationMean"),
+            "analyst_count": int(info["numberOfAnalystOpinions"])
+            if info.get("numberOfAnalystOpinions") else None,
         }
         if any(v is not None for v in row.values()):
             out[symbol.upper()] = row
@@ -214,6 +224,18 @@ class FundamentalsCache:
             conn.executescript(
                 "CREATE TABLE IF NOT EXISTS fundamentals ("
                 "symbol TEXT PRIMARY KEY, market_cap REAL, pe_ratio REAL, "
+                "dividend_yield REAL, target_mean REAL, target_high REAL, "
+                "target_low REAL, recommendation_mean REAL, analyst_count INTEGER, "
+                "fetched_at TEXT NOT NULL);")
+            fcols = [r[1] for r in conn.execute("PRAGMA table_info(fundamentals)")]
+            for col, typ in (("target_mean", "REAL"), ("target_high", "REAL"),
+                             ("target_low", "REAL"), ("recommendation_mean", "REAL"),
+                             ("analyst_count", "INTEGER")):
+                if col not in fcols:
+                    conn.execute(f"ALTER TABLE fundamentals ADD COLUMN {col} {typ}")
+            conn.executescript(
+                "CREATE TABLE IF NOT EXISTS fundamentals ("
+                "symbol TEXT PRIMARY KEY, market_cap REAL, pe_ratio REAL, "
                 "dividend_yield REAL, fetched_at TEXT NOT NULL);"
                 "CREATE TABLE IF NOT EXISTS earnings_cache ("
                 "symbol TEXT PRIMARY KEY, next_earnings_date TEXT, "
@@ -244,17 +266,20 @@ class FundamentalsCache:
         conn.row_factory = sqlite3.Row
         return conn
 
+    _FUND_COLS = ("symbol, market_cap, pe_ratio, dividend_yield, target_mean, "
+                  "target_high, target_low, recommendation_mean, analyst_count, "
+                  "fetched_at")
+
     def load_all(self):
         with self._connect() as conn:
             return {r["symbol"]: dict(r) for r in conn.execute(
-                "SELECT symbol, market_cap, pe_ratio, dividend_yield, fetched_at "
-                "FROM fundamentals")}
+                f"SELECT {self._FUND_COLS} FROM fundamentals")}
 
     def load(self, symbol):
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT symbol, market_cap, pe_ratio, dividend_yield, fetched_at "
-                "FROM fundamentals WHERE symbol = ?", (symbol.upper(),)).fetchone()
+                f"SELECT {self._FUND_COLS} FROM fundamentals WHERE symbol = ?",
+                (symbol.upper(),)).fetchone()
         return dict(row) if row else None
 
     # -- earnings ----------------------------------------------------------
@@ -364,11 +389,12 @@ class FundamentalsCache:
 
     def save(self, symbol, row):
         now = datetime.now().isoformat(timespec="seconds")
+        cols = ("market_cap", "pe_ratio", "dividend_yield", "target_mean",
+                "target_high", "target_low", "recommendation_mean", "analyst_count")
         with self._connect() as conn:
             conn.execute(
-                "INSERT OR REPLACE INTO fundamentals "
-                "(symbol, market_cap, pe_ratio, dividend_yield, fetched_at) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (symbol.upper(), row.get("market_cap"), row.get("pe_ratio"),
-                 row.get("dividend_yield"), now))
+                f"INSERT OR REPLACE INTO fundamentals "
+                f"(symbol, {', '.join(cols)}, fetched_at) "
+                f"VALUES ({', '.join(['?'] * (len(cols) + 2))})",
+                (symbol.upper(), *[row.get(c) for c in cols], now))
         return self.load(symbol)

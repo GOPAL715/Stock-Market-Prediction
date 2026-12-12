@@ -283,6 +283,8 @@ async function loadFundamentals() {
       <div><dt>Dividend yield</dt><dd>${f.dividend_yield == null ? "—" : f.dividend_yield + "%"}</dd></div>
       <div><dt>Data</dt><dd>${f.cached ? "Cached " + new Date(f.fetched_at).toLocaleString() : "Not fetched yet"}</dd></div>
       <div><dt>Next ex-dividend</dt><dd>${div.ex_date ? `${div.ex_date} (in ${div.days_to_ex}d)` : "—"}</dd></div>
+      <div><dt>Analyst target</dt><dd>${f.target_mean != null ? fmt(f.target_mean, cur) + (f.target_upside_pct != null ? ` (${sign(f.target_upside_pct)}%)` : "") : "—"}</dd></div>
+      <div><dt>Recommendation</dt><dd>${f.recommendation_mean != null ? f.recommendation_mean + " / 5" : "—"}${f.analyst_count ? ` (${f.analyst_count} analysts)` : ""}</dd></div>
     </dl>
     <p><button id="fundRefreshBtn" type="button">Refresh fundamentals</button>
     <span id="fundMsg" class="muted"></span></p>`;

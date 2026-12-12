@@ -87,5 +87,29 @@ class TestFundamentals(unittest.TestCase):
             self.assertEqual(self.client.get(f"/api/screener?{qs}").status_code, 400, qs)
 
 
+    def test_analyst_consensus_and_upside_filter(self):
+        def fake(sc):
+            return {"AAPL": {"market_cap": 3e12, "pe_ratio": 30.0, "dividend_yield": 0.5,
+                             "target_mean": 300.0, "target_high": 350.0, "target_low": 250.0,
+                             "recommendation_mean": 1.8, "analyst_count": 40}} \
+                if "AAPL" in sc else {}
+
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        market = MarketEngine()
+        client = create_app(db_path=f.name, market=market, start_live=False,
+                            auth_required=False, fundamentals_fetcher=fake).test_client()
+        client.post("/api/fundamentals/refresh?market=ALL")
+        payload = client.get("/api/stocks/AAPL/fundamentals").get_json()
+        price = market.get("AAPL")["price"]
+        self.assertEqual(payload["recommendation_mean"], 1.8)
+        self.assertAlmostEqual(payload["target_upside_pct"],
+                               (300.0 / price - 1) * 100, delta=0.1)
+        rows = client.get("/api/screener?min_target_upside_pct=0").get_json()["results"]
+        self.assertTrue(rows)
+        self.assertTrue(all(r["target_upside_pct"] is not None and r["target_upside_pct"] >= 0
+                            for r in rows))
+
+
 if __name__ == "__main__":
     unittest.main()

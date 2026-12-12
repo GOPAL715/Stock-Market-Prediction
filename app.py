@@ -1279,11 +1279,21 @@ def create_app(db_path="stock.db", market=None, start_live=True,
     # -- API: fundamentals -------------------------------------------------------
     def fundamentals_payload(symbol):
         row = fund_data.get(symbol) or {}
+        quote = market.get(symbol)
+        upside = None
+        if row.get("target_mean") and quote and quote["price"]:
+            upside = round((row["target_mean"] / quote["price"] - 1) * 100, 2)
         return {
             "symbol": symbol,
             "market_cap": row.get("market_cap"),
             "pe_ratio": row.get("pe_ratio"),
             "dividend_yield": row.get("dividend_yield"),
+            "target_mean": row.get("target_mean"),
+            "target_high": row.get("target_high"),
+            "target_low": row.get("target_low"),
+            "recommendation_mean": row.get("recommendation_mean"),
+            "analyst_count": row.get("analyst_count"),
+            "target_upside_pct": upside,
             "fetched_at": row.get("fetched_at"),
             "cached": bool(row),
         }
@@ -1455,6 +1465,7 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             earn_within = num("earnings_within_days")
             min_yield = num("min_dividend_yield")
             ex_within = num("ex_dividend_within_days")
+            min_upside = num("min_target_upside_pct")
         except ValueError as exc:
             return jsonify(error=str(exc)), 400
         market_filter = request.args.get("market", "ALL").upper()
@@ -1483,10 +1494,11 @@ def create_app(db_path="stock.db", market=None, start_live=True,
                                  "Underperform, Neutral or Inconclusive"), 400
         if sort not in {"change_pct", "price", "rsi_14", "day_change_pct",
                         "market_cap", "pe_ratio", "sector_relative_change_pct",
-                        "trend_strength"}:
+                        "trend_strength", "target_upside_pct"}:
             return jsonify(error="sort must be change_pct, price, rsi_14, "
                                  "day_change_pct, market_cap, pe_ratio, "
-                                 "sector_relative_change_pct or trend_strength"), 400
+                                 "sector_relative_change_pct, trend_strength or "
+                                 "target_upside_pct"), 400
         if min_rsi is not None and not 0 <= min_rsi <= 100:
             return jsonify(error="min_rsi must be between 0 and 100"), 400
         if max_rsi is not None and not 0 <= max_rsi <= 100:
@@ -1566,6 +1578,11 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             if ex_within is not None and (div_days is None or div_days < 0
                                            or div_days > ex_within):
                 continue
+            upside = None
+            if fund.get("target_mean") and quote["price"]:
+                upside = round((fund["target_mean"] / quote["price"] - 1) * 100, 2)
+            if min_upside is not None and (upside is None or upside < min_upside):
+                continue
             rows.append({
                 "symbol": quote["symbol"], "name": quote["name"],
                 "sector": quote["sector"],
@@ -1593,9 +1610,14 @@ def create_app(db_path="stock.db", market=None, start_live=True,
                 "dividend_rate": div_row.get("dividend_rate"),
                 "ex_dividend_date": div_row.get("ex_date"),
                 "days_to_ex_dividend": div_days,
+                "target_mean": fund.get("target_mean"),
+                "recommendation_mean": fund.get("recommendation_mean"),
+                "analyst_count": fund.get("analyst_count"),
+                "target_upside_pct": upside,
                 "data_source": quote["data_source"], "real": quote["real"],
             })
-        if sort in {"market_cap", "pe_ratio", "sector_relative_change_pct"}:  # unknowns last
+        if sort in {"market_cap", "pe_ratio", "sector_relative_change_pct",
+                    "target_upside_pct"}:  # unknowns last
             known = [r for r in rows if r[sort] is not None]
             known.sort(key=lambda r: r[sort], reverse=(order != "asc"))
             rows = known + [r for r in rows if r[sort] is None]
