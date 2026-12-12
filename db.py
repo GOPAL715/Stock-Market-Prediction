@@ -115,6 +115,13 @@ CREATE TABLE IF NOT EXISTS analyst_target_state (
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (user_id, symbol)
 );
+CREATE TABLE IF NOT EXISTS prediction_state (
+    user_id INTEGER NOT NULL DEFAULT 0,
+    symbol TEXT NOT NULL,
+    change_pct REAL NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, symbol)
+);
 CREATE TABLE IF NOT EXISTS alert_templates (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL DEFAULT 0,
@@ -333,7 +340,7 @@ class Store:
             for table in ("watchlist_groups", "watchlist", "holdings", "alerts",
                           "notifications", "pending_digest", "screener_presets",
                           "user_settings", "signal_state", "api_keys",
-                          "analyst_target_state",
+                          "analyst_target_state", "prediction_state",
                           "prediction_log", "digest_snapshots", "audit_log"):
                 conn.execute(f"DELETE FROM {table} WHERE user_id = ?", (user_id,))
             conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
@@ -867,6 +874,22 @@ class Store:
                 "above_target = excluded.above_target, "
                 "updated_at = CURRENT_TIMESTAMP",
                 (user_id, symbol, 1 if above else 0))
+
+    # -- prediction-shift state ---------------------------------------------------
+    def pred_state(self, user_id):
+        with self._connect() as conn:
+            return {r["symbol"]: r["change_pct"] for r in conn.execute(
+                "SELECT symbol, change_pct FROM prediction_state WHERE user_id = ?",
+                (user_id,))}
+
+    def set_pred_state(self, user_id, symbol, change_pct):
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO prediction_state (user_id, symbol, change_pct) "
+                "VALUES (?, ?, ?) ON CONFLICT(user_id, symbol) DO UPDATE SET "
+                "change_pct = excluded.change_pct, "
+                "updated_at = CURRENT_TIMESTAMP",
+                (user_id, symbol, change_pct))
 
     def alert_reactivate(self, alert_id):
         with self._connect() as conn:

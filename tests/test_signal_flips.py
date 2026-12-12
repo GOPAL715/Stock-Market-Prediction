@@ -35,5 +35,23 @@ class TestSignalFlips(unittest.TestCase):
                               if n["kind"] == "signal_flip"]), 1)
 
 
+    def test_prediction_shift_notifies(self):
+        self.client.post("/api/watchlist", json={"symbol": "AAPL"})
+        fn = self.app.config["CHECK_SIGNAL_FLIPS"]
+        store = Store(self.db_path)
+        fn(force=True)  # seeds signal + prediction state, no notifications
+        current = self.client.get("/api/stocks/AAPL/prediction").get_json()
+        cur30 = next(e["change_pct"] for e in current["predictions"]
+                     if e["horizon_days"] == 30)
+        store.set_pred_state(0, "AAPL", cur30 + 10)  # pretend it was 10pts higher
+        fn(force=True)
+        shifts = [n for n in store.notifications(0) if n["kind"] == "prediction_shift"]
+        self.assertEqual(len(shifts), 1)
+        self.assertIn("AAPL", shifts[0]["title"])
+        fn(force=True)  # state updated -> no duplicate
+        self.assertEqual(len([n for n in store.notifications(0)
+                              if n["kind"] == "prediction_shift"]), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

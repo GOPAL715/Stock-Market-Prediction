@@ -541,15 +541,20 @@ def create_app(db_path=None, market=None, start_live=True,
                     if not watched:
                         continue
                     state = store.signal_state(uid)
+                    pred_state = store.pred_state(uid)
                     for sym in watched:
                         try:
                             p = get_prediction(sym)
                         except Exception:
                             continue
                         new = p["signals"]["30"]
+                        cur30 = next((e["change_pct"] for e in p["predictions"]
+                                      if e["horizon_days"] == 30), None)
                         old = state.get(sym)
                         if old is None:
                             store.set_signal_state(uid, sym, new)
+                            if cur30 is not None:
+                                store.set_pred_state(uid, sym, cur30)
                             continue
                         if old != new and (old in ("Bullish", "Bearish")
                                            or new in ("Bullish", "Bearish")):
@@ -559,6 +564,18 @@ def create_app(db_path=None, market=None, start_live=True,
                                 f"30d forecast signal changed on {sym}.",
                                 link=f"/stock/{sym}")
                         store.set_signal_state(uid, sym, new)
+                        if cur30 is not None:
+                            prev_change = pred_state.get(sym)
+                            if prev_change is not None \
+                                    and abs(cur30 - prev_change) >= 5:
+                                notify_user(
+                                    uid, "prediction_shift",
+                                    f"{sym} 30d forecast shifted "
+                                    f"{prev_change:+.1f}% → {cur30:+.1f}%",
+                                    f"30d predicted change moved by "
+                                    f"{cur30 - prev_change:+.1f} points on {sym}.",
+                                    link=f"/stock/{sym}")
+                            store.set_pred_state(uid, sym, cur30)
             except Exception:
                 pass
             finally:
