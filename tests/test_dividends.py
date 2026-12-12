@@ -52,5 +52,27 @@ class TestDividends(unittest.TestCase):
         self.assertFalse(fn())  # all fresh now
 
 
+    def test_screener_dividend_filters(self):
+        def fake_fund(sc):
+            yields = {"AAPL": 0.5, "TCS": 1.8, "RELIANCE": 0.4}
+            return {s: {"market_cap": 1e11, "pe_ratio": 15.0,
+                        "dividend_yield": yields[s]}
+                    for s in sc if s in yields}
+
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        client = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                            auth_required=False, dividends_fetcher=fake_dividends,
+                            fundamentals_fetcher=fake_fund).test_client()
+        client.post("/api/dividends/refresh?market=ALL")
+        client.post("/api/fundamentals/refresh?market=ALL")
+        rows = client.get("/api/screener?min_dividend_yield=1").get_json()["results"]
+        self.assertEqual([r["symbol"] for r in rows], ["TCS"])
+        rows = client.get("/api/screener?ex_dividend_within_days=30").get_json()["results"]
+        self.assertEqual([r["symbol"] for r in rows], ["AAPL"])
+        self.assertEqual(client.get(
+            "/api/screener?min_dividend_yield=-1").status_code, 400)
+
+
 if __name__ == "__main__":
     unittest.main()

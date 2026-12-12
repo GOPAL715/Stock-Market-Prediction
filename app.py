@@ -1259,6 +1259,8 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             min_cap, max_cap = num("min_market_cap"), num("max_market_cap")
             min_pe, max_pe = num("min_pe"), num("max_pe")
             earn_within = num("earnings_within_days")
+            min_yield = num("min_dividend_yield")
+            ex_within = num("ex_dividend_within_days")
         except ValueError as exc:
             return jsonify(error=str(exc)), 400
         market_filter = request.args.get("market", "ALL").upper()
@@ -1305,6 +1307,10 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             return jsonify(error="min_pe must not exceed max_pe"), 400
         if earn_within is not None and earn_within < 0:
             return jsonify(error="earnings_within_days must be >= 0"), 400
+        if min_yield is not None and min_yield < 0:
+            return jsonify(error="min_dividend_yield must be >= 0"), 400
+        if ex_within is not None and ex_within < 0:
+            return jsonify(error="ex_dividend_within_days must be >= 0"), 400
 
         rows = []
         for quote in market.list_all(market=market_filter):
@@ -1352,6 +1358,20 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             earn_row, earn_days = earnings_days(quote["symbol"])
             if earn_within is not None and (earn_days is None or earn_days > earn_within):
                 continue
+            if min_yield is not None and (fund.get("dividend_yield") is None
+                                          or fund["dividend_yield"] < min_yield):
+                continue
+            div_row = dividends_data.get(quote["symbol"]) or {}
+            div_days = None
+            if div_row.get("ex_date"):
+                try:
+                    div_days = (datetime.strptime(div_row["ex_date"], "%Y-%m-%d").date()
+                                - datetime.now().date()).days
+                except ValueError:
+                    div_days = None
+            if ex_within is not None and (div_days is None or div_days < 0
+                                           or div_days > ex_within):
+                continue
             rows.append({
                 "symbol": quote["symbol"], "name": quote["name"],
                 "sector": quote["sector"],
@@ -1376,6 +1396,9 @@ def create_app(db_path="stock.db", market=None, start_live=True,
                 "sector_relative_signal": rel["signal"] if rel else None,
                 "next_earnings_date": (earn_row or {}).get("next_earnings_date"),
                 "days_to_earnings": earn_days,
+                "dividend_rate": div_row.get("dividend_rate"),
+                "ex_dividend_date": div_row.get("ex_date"),
+                "days_to_ex_dividend": div_days,
                 "data_source": quote["data_source"], "real": quote["real"],
             })
         if sort in {"market_cap", "pe_ratio", "sector_relative_change_pct"}:  # unknowns last
