@@ -24,10 +24,10 @@ from datetime import datetime
 
 HORIZONS = (1, 7, 30, 90)
 MAX_HORIZON = max(HORIZONS)
-MODEL_VERSION = "v2-horizon-weights"
+MODEL_VERSION = "v3-momentum-horizon-weights"
 WINDOW = 252          # training window (trading days ≈ 1 year)
 BACKTEST_HORIZON = 30
-MODEL_NAMES = ("drift", "linear", "holt", "ar1")
+MODEL_NAMES = ("drift", "linear", "holt", "ar1", "momentum")
 
 
 # ----------------------------------------------------------------- helpers
@@ -110,6 +110,14 @@ def _model_paths(closes, horizon=MAX_HORIZON):
         acc += r_prev
         path.append(last_log + acc)
     paths["ar1"] = path
+
+    # momentum: recent 20d mean log-return, decaying 5%/day into the future
+    mu20 = _mean(rets[-20:])
+    path, acc = [], 0.0
+    for h in range(1, horizon + 1):
+        acc += mu20 * (0.95 ** (h - 1))
+        path.append(last_log + acc)
+    paths["momentum"] = path
 
     return {
         name: [math.exp(v) for v in _clamp_path(path, last_log, sigma, horizon)]
@@ -295,8 +303,8 @@ def predict_symbol(symbol, closes, current_price=None, quote=None):
             "volatility_30d_annualized_pct": round(vol30 * math.sqrt(252) * 100, 1),
             "trend": trend,
         },
-        "method": "Ensemble of drift, linear-trend, Holt smoothing and AR(1) "
-                  "on daily log-prices; per-horizon weights from a walk-forward "
+        "method": "Ensemble of drift, linear-trend, Holt smoothing, AR(1) and "
+                  "decaying 20d momentum on daily log-prices; per-horizon weights from a walk-forward "
                   f"backtest (inverse-RMSE). Model {MODEL_VERSION}.",
         "disclaimer": "Statistical forecast on historical data — not financial advice.",
     }

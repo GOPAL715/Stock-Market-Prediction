@@ -712,8 +712,11 @@ def create_app(db_path="stock.db", market=None, start_live=True,
 
 
 # Honours STOCK_MARKET_MODE so WSGI servers (gunicorn app:app) serve the
-# configured mode; plain `python app.py` defaults to "auto" below.
-app = create_app(market_mode=os.environ.get("STOCK_MARKET_MODE", "simulated"))
+# configured mode with the live thread running. When the env var is unset
+# (imports by tests/tools), stay cold: no thread, no background logging.
+_env_mode = os.environ.get("STOCK_MARKET_MODE")
+app = create_app(market_mode=_env_mode or "simulated",
+                 start_live=bool(_env_mode))
 
 
 if __name__ == "__main__":
