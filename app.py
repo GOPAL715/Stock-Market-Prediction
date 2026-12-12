@@ -130,6 +130,49 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             "img-src 'self' data:")
         return resp
 
+    def notify_user(user_id, kind, title, body="", link=""):
+        """Deliver by the user's digest_frequency setting: immediate ->
+        notification now; daily -> pending queue (flushed once/day);
+        off -> dropped (the triggering event itself still happened)."""
+        pref = store.get_setting(user_id, "digest_frequency", "immediate")
+        if pref == "daily":
+            store.add_pending(user_id, kind, title, body, link)
+        elif pref != "off":
+            store.add_notification(user_id, kind, title, body, link)
+
+    def flush_pending(user_id):
+        rows = store.pending(user_id)
+        for r in rows:
+            store.add_notification(user_id, r["kind"], r["title"], r["body"], r["link"])
+        if rows:
+            store.clear_pending(user_id)
+        return len(rows)
+
+    _daily_state = {"at": 0.0}
+
+    def maybe_daily_digest(force=False):
+        """Once/day: collapse each daily-pref user's pending queue into a
+        single digest notification."""
+        now = time.time()
+        if not force and now - _daily_state["at"] < 3600:
+            return False
+        _daily_state["at"] = now
+        created = False
+        user_ids = {u["id"] for u in store.users()} | set(store.pending_user_ids())
+        for uid in user_ids:
+            if store.get_setting(uid, "digest_frequency", "immediate") != "daily":
+                continue
+            rows = store.pending(uid)
+            if not rows:
+                continue
+            body = "\n".join(f"• {r['title']}" for r in rows)
+            store.add_notification(uid, "daily_digest",
+                                   f"Daily digest: {len(rows)} event(s)", body,
+                                   link="/notifications")
+            store.clear_pending(uid)
+            created = True
+        return created
+
     def evaluate_alerts_now():
         """Fire every active alert whose condition currently holds."""
         fired = []
@@ -138,7 +181,7 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             if quote and condition_met(alert["condition"], quote["price"],
                                        alert["target_price"]):
                 store.alert_mark_triggered(alert["id"], quote["price"])
-                store.add_notification(
+                notify_user(
                     alert["user_id"], "price_alert",
                     f"Price alert triggered: {alert['symbol']}",
                     f"{alert['condition']} {alert['target_price']} — now {quote['price']}",
@@ -435,7 +478,7 @@ def create_app(db_path="stock.db", market=None, start_live=True,
                             continue
                         if old != new and (old in ("Bullish", "Bearish")
                                            or new in ("Bullish", "Bearish")):
-                            store.add_notification(
+                            notify_user(
                                 uid, "signal_flip",
                                 f"Signal flip: {sym} {old} → {new} (30d)",
                                 f"30d forecast signal changed on {sym}.",
@@ -462,6 +505,7 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         maybe_snapshot_digest()
         maybe_precompute_relative(threaded=True)
         maybe_check_signal_flips(threaded=True)
+        maybe_daily_digest()
 
     market.on_tick = _on_tick
     app.config["EVALUATE_ALERTS"] = evaluate_alerts_now
@@ -1611,6 +1655,7 @@ def create_app(db_path="stock.db", market=None, start_live=True,
 
     app.config["PRECOMPUTE_RELATIVE"] = maybe_precompute_relative
     app.config["CHECK_SIGNAL_FLIPS"] = maybe_check_signal_flips
+    app.config["DAILY_DIGEST"] = maybe_daily_digest
 
     _earn_cov_cache = {}
 
@@ -2192,6 +2237,8 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         uid = current_user_id()
         for key, value in data.items():
             store.set_setting(uid, key, value)
+        if data.get("digest_frequency") == "immediate":
+            flush_pending(uid)  # switching to immediate releases queued events
         return jsonify(store.settings(uid))
 
     @app.get("/settings")

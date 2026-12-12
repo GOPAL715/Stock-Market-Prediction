@@ -96,6 +96,15 @@ CREATE TABLE IF NOT EXISTS user_settings (
     value TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (user_id, key)
 );
+CREATE TABLE IF NOT EXISTS pending_digest (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL DEFAULT 0,
+    kind TEXT NOT NULL DEFAULT 'info',
+    title TEXT NOT NULL,
+    body TEXT NOT NULL DEFAULT '',
+    link TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 CREATE TABLE IF NOT EXISTS screener_presets (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL DEFAULT 0,
@@ -625,6 +634,28 @@ class Store:
                 "INSERT INTO user_settings (user_id, key, value) VALUES (?, ?, ?) "
                 "ON CONFLICT(user_id, key) DO UPDATE SET value = excluded.value",
                 (user_id, key, str(value)))
+
+    # -- pending digest queue -----------------------------------------------------
+    def add_pending(self, user_id, kind, title, body="", link=""):
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO pending_digest (user_id, kind, title, body, link) "
+                "VALUES (?, ?, ?, ?, ?)", (user_id, kind, title, body, link))
+
+    def pending(self, user_id):
+        with self._connect() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT id, kind, title, body, link, created_at FROM pending_digest "
+                "WHERE user_id = ? ORDER BY id", (user_id,))]
+
+    def pending_user_ids(self):
+        with self._connect() as conn:
+            return [r[0] for r in conn.execute(
+                "SELECT DISTINCT user_id FROM pending_digest")]
+
+    def clear_pending(self, user_id):
+        with self._connect() as conn:
+            conn.execute("DELETE FROM pending_digest WHERE user_id = ?", (user_id,))
 
     def alert_reactivate(self, alert_id):
         with self._connect() as conn:
