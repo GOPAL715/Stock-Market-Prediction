@@ -493,6 +493,8 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         symbol = request.args.get("symbol", "").upper()
         if symbol and not market.has(symbol):
             return jsonify(error="Unknown symbol"), 400
+        if request.args.get("force") in ("1", "true", "yes"):
+            store.clear_backfill()  # re-score history with the current model
         before = store.prediction_log_count()
         attempted = backfill_predictions(market, store,
                                          [symbol] if symbol else None)

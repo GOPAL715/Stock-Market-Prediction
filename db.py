@@ -157,6 +157,12 @@ class Store:
                 "predicted_price, signal, confidence, source "
                 "FROM prediction_log ORDER BY as_of_date, symbol, horizon_days")]
 
+    def clear_backfill(self):
+        """Delete backfilled rows (live rows are kept) — used to re-score
+        history after a model change."""
+        with self._connect() as conn:
+            conn.execute("DELETE FROM prediction_log WHERE source = 'backfill'")
+
     def prediction_log_count(self):
         with self._connect() as conn:
             return conn.execute("SELECT COUNT(*) FROM prediction_log").fetchone()[0]

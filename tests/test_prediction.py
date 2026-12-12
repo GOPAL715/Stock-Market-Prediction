@@ -44,6 +44,18 @@ class TestPrediction(unittest.TestCase):
         self.assertEqual(a["predictions"], b["predictions"])
         self.assertEqual(a["forecast_path"], b["forecast_path"])
 
+    def test_horizon_weights_and_bias_correction(self):
+        p = self.predict("AAPL")
+        self.assertTrue(p["model_version"].startswith("v2"))
+        wbh = p["backtest"]["weights_by_horizon"]
+        self.assertEqual(set(wbh), {"1", "7", "30", "90"})
+        for w in wbh.values():
+            self.assertAlmostEqual(sum(w.values()), 1.0, places=2)
+        self.assertEqual(set(p["backtest"]["ensemble_by_horizon"]),
+                         {"1", "7", "30", "90"})
+        self.assertEqual(set(p["backtest"]["bias_pct_by_horizon"]),
+                         {"1", "7", "30", "90"})
+
     def test_insufficient_history_rejected(self):
         with self.assertRaises(ValueError):
             predict_symbol("AAPL", [100.0] * 50)

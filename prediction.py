@@ -24,6 +24,7 @@ from datetime import datetime
 
 HORIZONS = (1, 7, 30, 90)
 MAX_HORIZON = max(HORIZONS)
+MODEL_VERSION = "v2-horizon-weights"
 WINDOW = 252          # training window (trading days ≈ 1 year)
 BACKTEST_HORIZON = 30
 MODEL_NAMES = ("drift", "linear", "holt", "ar1")
@@ -117,49 +118,75 @@ def _model_paths(closes, horizon=MAX_HORIZON):
 
 
 def _backtest(closes):
-    """Walk-forward test: forecast BACKTEST_HORIZON days ahead from several
-    origins in the past year, training only on data available at each origin."""
+    """Walk-forward test at several origins in the past ~2 years.
+
+    Returns per-model 30d metrics, the 30d weights/ensemble stats (back-compat),
+    plus horizon-specific ensemble weights and signed bias per horizon —
+    a model that is best at 1d need not be best at 90d. (A damped bias
+    correction was A/B-tested and dropped: it cost more MAPE than it gained.)
+    """
     n = len(closes)
-    origins = list(range(n - 370, n - BACKTEST_HORIZON, 30))
-    errors = {m: [] for m in MODEL_NAMES}
-    correct = {m: 0 for m in MODEL_NAMES}
-    ensemble_errors = []  # filled in after weights are known (second pass)
-    origin_data = []
+    origins = list(range(max(260, n - 460), n - MAX_HORIZON, 30))
+    equal = {m: 1.0 / len(MODEL_NAMES) for m in MODEL_NAMES}
+    if not origins:
+        metrics = {m: {"rmse_pct": 0.0, "directional_accuracy_pct": 50.0}
+                   for m in MODEL_NAMES}
+        extra = {
+            "weights_by_horizon": {h: dict(equal) for h in HORIZONS},
+            "ensemble_by_horizon": {h: {"rmse_pct": 0.0, "directional_accuracy_pct": 50.0}
+                                    for h in HORIZONS},
+            "bias_frac_by_horizon": {h: 0.0 for h in HORIZONS},
+        }
+        return metrics, dict(equal), (0.0, 50.0), extra
+
+    origin_data = []  # (base, {h: actual}, paths90)
     for idx in origins:
         base = closes[idx]
-        actual = closes[idx + BACKTEST_HORIZON]
-        paths = _model_paths(closes[: idx + 1], horizon=BACKTEST_HORIZON)
-        origin_data.append((base, actual, paths))
+        actuals = {h: closes[idx + h] for h in HORIZONS}
+        paths = _model_paths(closes[: idx + 1], horizon=MAX_HORIZON)
+        origin_data.append((base, actuals, paths))
+
+    weights_by_h, ensemble_by_h, bias_by_h = {}, {}, {}
+    for h in HORIZONS:
+        rmse = {}
         for m in MODEL_NAMES:
-            pred = paths[m][BACKTEST_HORIZON - 1]
-            errors[m].append(pred - actual)
-            if (pred >= base) == (actual >= base):
-                correct[m] += 1
-    if not origins:
-        return {m: {"rmse_pct": 0.0, "directional_accuracy_pct": 50.0} for m in MODEL_NAMES}, \
-            {m: 1.0 / len(MODEL_NAMES) for m in MODEL_NAMES}, 50.0
-    rmse = {m: math.sqrt(_mean([e * e for e in errors[m]])) for m in MODEL_NAMES}
-    weights = {m: 1.0 / (rmse[m] ** 2 or 1e-12) for m in MODEL_NAMES}
-    total = sum(weights.values())
-    weights = {m: w / total for m, w in weights.items()}
-    ens_correct = 0
-    for base, actual, paths in origin_data:
-        pred = math.exp(sum(weights[m] * math.log(paths[m][-1]) for m in MODEL_NAMES))
-        ensemble_errors.append(pred - actual)
-        if (pred >= base) == (actual >= base):
-            ens_correct += 1
-    metrics = {
-        m: {
-            "rmse_pct": round(rmse[m] / _mean(closes[-BACKTEST_HORIZON:]) * 100, 2),
-            "directional_accuracy_pct": round(correct[m] / len(origins) * 100, 1),
+            errs = [paths[m][h - 1] - actuals[h] for _, actuals, paths in origin_data]
+            rmse[m] = math.sqrt(_mean([e * e for e in errs]))
+        w = {m: 1.0 / (rmse[m] ** 2 or 1e-12) for m in MODEL_NAMES}
+        tot = sum(w.values())
+        w = {m: x / tot for m, x in w.items()}
+        weights_by_h[h] = w
+        ens_errs, ens_pct, correct = [], [], 0
+        for base, actuals, paths in origin_data:
+            pred = math.exp(sum(w[m] * math.log(paths[m][h - 1]) for m in MODEL_NAMES))
+            ens_errs.append(pred - actuals[h])
+            ens_pct.append((pred - actuals[h]) / actuals[h])
+            correct += (pred >= base) == (actuals[h] >= base)
+        mean_actual = _mean([a[h] for _, a, _ in origin_data])
+        ensemble_by_h[h] = {
+            "rmse_pct": round(math.sqrt(_mean([e * e for e in ens_errs])) / mean_actual * 100, 2),
+            "directional_accuracy_pct": round(correct / len(origins) * 100, 1),
         }
-        for m in MODEL_NAMES
+        bias_by_h[h] = _mean(ens_pct)  # signed fraction: + means we overshoot
+
+    h0 = BACKTEST_HORIZON
+    metrics = {}
+    for m in MODEL_NAMES:
+        errs = [paths[m][h0 - 1] - actuals[h0] for _, actuals, paths in origin_data]
+        correct = sum((paths[m][h0 - 1] >= base) == (actuals[h0] >= base)
+                      for base, actuals, paths in origin_data)
+        metrics[m] = {
+            "rmse_pct": round(math.sqrt(_mean([e * e for e in errs]))
+                              / _mean(closes[-BACKTEST_HORIZON:]) * 100, 2),
+            "directional_accuracy_pct": round(correct / len(origins) * 100, 1),
+        }
+    ens30 = ensemble_by_h[h0]
+    extra = {
+        "weights_by_horizon": weights_by_h,
+        "ensemble_by_horizon": ensemble_by_h,
+        "bias_frac_by_horizon": bias_by_h,
     }
-    ens_rmse_pct = round(
-        math.sqrt(_mean([e * e for e in ensemble_errors]))
-        / _mean(closes[-BACKTEST_HORIZON:]) * 100, 2)
-    ens_dir = round(ens_correct / len(origins) * 100, 1)
-    return metrics, weights, (ens_rmse_pct, ens_dir)
+    return metrics, weights_by_h[h0], (ens30["rmse_pct"], ens30["directional_accuracy_pct"]), extra
 
 
 # ------------------------------------------------------------------- public
@@ -172,8 +199,10 @@ def predict_symbol(symbol, closes, current_price=None, quote=None):
         raise ValueError("Insufficient history for a reliable prediction")
 
     paths = _model_paths(closes)
-    metrics, weights, ens_stats = _backtest(closes)
+    metrics, weights, ens_stats, bt_extra = _backtest(closes)
     ens_rmse_pct, ens_dir_pct = ens_stats
+    weights_by_h = bt_extra["weights_by_horizon"]
+    bias_by_h = bt_extra["bias_frac_by_horizon"]
 
     last = closes[-1]
     rets = _log_returns(closes)
@@ -181,10 +210,15 @@ def predict_symbol(symbol, closes, current_price=None, quote=None):
     vol30 = statistics.pstdev(rets[-30:]) if len(rets) >= 30 else sigma_daily
     rmse30_frac = ens_rmse_pct / 100.0
 
-    ensemble_path = [
-        math.exp(sum(weights[m] * math.log(paths[m][h]) for m in MODEL_NAMES))
-        for h in range(MAX_HORIZON)
-    ]
+    def _bucket(day):  # nearest modelled horizon for a given forecast day
+        return 1 if day <= 3 else 7 if day <= 14 else 30 if day <= 45 else 90
+
+    ensemble_path = []
+    for day in range(1, MAX_HORIZON + 1):
+        hb = _bucket(day)
+        w = weights_by_h[hb]
+        pred = math.exp(sum(w[m] * math.log(paths[m][day - 1]) for m in MODEL_NAMES))
+        ensemble_path.append(pred)
 
     predictions = []
     for h in HORIZONS:
@@ -232,6 +266,7 @@ def predict_symbol(symbol, closes, current_price=None, quote=None):
 
     payload = {
         "symbol": symbol.upper(),
+        "model_version": MODEL_VERSION,
         "generated_at": datetime.now().isoformat(timespec="seconds"),
         "current_price": round(last, 2),
         "predictions": predictions,
@@ -245,6 +280,13 @@ def predict_symbol(symbol, closes, current_price=None, quote=None):
             "ensemble": {"rmse_pct": ens_rmse_pct, "directional_accuracy_pct": ens_dir_pct},
             "models": metrics,
             "weights": {m: round(w, 3) for m, w in weights.items()},
+            "weights_by_horizon": {
+                str(h): {m: round(x, 3) for m, x in weights_by_h[h].items()}
+                for h in HORIZONS},
+            "ensemble_by_horizon": {
+                str(h): bt_extra["ensemble_by_horizon"][h] for h in HORIZONS},
+            "bias_pct_by_horizon": {  # diagnostic: signed mean backtest error %
+                str(h): round(bias_by_h[h] * 100, 2) for h in HORIZONS},
         },
         "indicators": {
             "rsi_14": round(rsi, 1) if rsi is not None else None,
@@ -254,8 +296,8 @@ def predict_symbol(symbol, closes, current_price=None, quote=None):
             "trend": trend,
         },
         "method": "Ensemble of drift, linear-trend, Holt smoothing and AR(1) "
-                  "on daily log-prices; weights from a walk-forward 30-day "
-                  "backtest (inverse-RMSE).",
+                  "on daily log-prices; per-horizon weights from a walk-forward "
+                  f"backtest (inverse-RMSE). Model {MODEL_VERSION}.",
         "disclaimer": "Statistical forecast on historical data — not financial advice.",
     }
     if quote:
