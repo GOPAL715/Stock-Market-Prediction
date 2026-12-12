@@ -43,6 +43,7 @@ from tracking import backfill as backfill_predictions
 from tracking import evaluate as evaluate_log
 from tracking import (compare_series, compare_snapshots, correlation_matrix,
                       dividend_income, diversification_benefit, earnings_coverage,
+                      earnings_move,
                       portfolio_optimize,
                       earnings_reactions,
                       interval_calibration,
@@ -83,6 +84,8 @@ def create_app(db_path=None, market=None, start_live=True,
     app.config["FUNDAMENTALS"] = fund_data
     earnings_data = fundamentals_cache.load_all_earnings()
     app.config["EARNINGS"] = earnings_data
+    earnings_histories_data = fundamentals_cache.load_all_earnings_history()
+    app.config["EARNINGS_HISTORY"] = earnings_histories_data
     dividends_data = fundamentals_cache.load_all_dividends()
     app.config["DIVIDENDS"] = dividends_data
     news_data = fundamentals_cache.load_all_news()
@@ -820,13 +823,14 @@ def create_app(db_path=None, market=None, start_live=True,
         last_d = _parse(row.get("last_earnings_date"))
         days_to = (next_d - today).days if next_d else None
         days_since = (today - last_d).days if last_d else None
+        # Expected earnings-day move from cached history (no fetching here).
+        hist_dates = earnings_histories_data.get(symbol.upper())
+        payload["earnings_move"] = (earnings_move(market, symbol, hist_dates)
+                                     if hist_dates else None)
         if days_to is None and days_since is None:
             payload["earnings"] = None
             return payload
         post_window = days_since is not None and days_since <= 7
-        # Calibrate widening to this stock's historical surprise magnitude:
-        # ±5% avg surprise -> 1.5x (the previous flat factor), ±2% -> 1.25x,
-        # ±10%+ -> 2x. No surprise history -> default 1.5x.
         sur = row.get("avg_abs_surprise_pct")
         factor = widening_factor(sur)
         payload["earnings"] = {
@@ -2086,7 +2090,7 @@ def create_app(db_path=None, market=None, start_live=True,
     _earn_cov_cache = {}
 
     def ensure_earnings_histories(symbols):
-        histories = fundamentals_cache.load_all_earnings_history()
+        histories = earnings_histories_data
         missing = [s for s in symbols if s not in histories]
         if missing:
             fetcher = earnings_history_fetcher or _fetch_earnings_history_yahoo

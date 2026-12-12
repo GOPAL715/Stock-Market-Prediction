@@ -896,6 +896,36 @@ def portfolio_optimize(engine, holdings, fee_pct=0.1):
     return {"by_currency": out}
 
 
+def earnings_move(engine, symbol, earn_dates):
+    """Historical average absolute earnings-day reaction (%) for a symbol
+    and the implied currency move at the current price."""
+    import bisect as _bisect
+
+    dated = engine.dated_closes(symbol)
+    if not dated or not earn_dates:
+        return None
+    dates = [d for d, _ in dated]
+    closes = [c for _, c in dated]
+    reactions = []
+    for ed in sorted(earn_dates):
+        ti = _bisect.bisect_left(dates, ed)
+        if ti == 0 or ti >= len(closes):
+            continue
+        reactions.append(abs(closes[ti] / closes[ti - 1] - 1) * 100)
+    if not reactions:
+        return None
+    avg_pct = round(sum(reactions) / len(reactions), 2)
+    price = closes[-1]
+    move = price * avg_pct / 100
+    return {
+        "avg_abs_reaction_pct": avg_pct,
+        "events": len(reactions),
+        "expected_move": round(move, 2),
+        "range_low": round(price - move, 2),
+        "range_high": round(price + move, 2),
+    }
+
+
 def _aggregate(items):
     """items: list of dicts with correct(bool), ape, err — summarise."""
     matured = len(items)

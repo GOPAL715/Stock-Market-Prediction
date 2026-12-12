@@ -152,5 +152,20 @@ class TestEarnings(unittest.TestCase):
         self.assertIn("earnUpcomingRows", body)
 
 
+    def test_earnings_move_estimate(self):
+        from tracking import earnings_move
+
+        hist = [d for d, _ in self.market.dated_closes("AAPL")[::63]]
+        move = earnings_move(self.market, "AAPL", hist)
+        self.assertIsNotNone(move)
+        self.assertGreater(move["avg_abs_reaction_pct"], 0)
+        self.assertLess(move["range_low"], move["range_high"])
+        # Payload carries it once histories are cached (via coverage call).
+        self.client.get("/api/earnings-coverage?market=US")
+        p = self.client.get("/api/stocks/AAPL/prediction").get_json()
+        self.assertIsNotNone(p["earnings_move"])
+        self.assertGreater(p["earnings_move"]["expected_move"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()
