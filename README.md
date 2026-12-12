@@ -27,6 +27,9 @@ falling back to simulated prices per symbol if a fetch fails. Set
   cached in SQLite; shown on stock pages with a manual refresh button.
 - **Accounts** — register/login required; watchlist, portfolio, alerts and
   live prediction logs are per-user (first account claims pre-auth data).
+- **Weekly digest** — printable page combining watchlist, portfolio forecast
+  and model accuracy; snapshots auto-save weekly and week-over-week deltas
+  are shown on the Digest page.
 - **Reports** — one-click CSV downloads (portfolio, forecasts, alerts,
   accuracy) from the respective pages; endpoints under `/api/reports/`.
 - **Forecast accuracy** — every live prediction is logged; historical
