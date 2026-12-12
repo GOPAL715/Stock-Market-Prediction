@@ -82,6 +82,27 @@ class TestRealMode(unittest.TestCase):
         self.assertEqual(bars[-1]["close"], rows[-1]["close"])
         self.assertEqual(bars[-1]["volume"], rows[-1]["volume"])
 
+    def test_intraday_real_bars(self):
+        def fake_intraday(sc):
+            return {"AAPL": [
+                {"date": "2026-12-11T09:30:00", "open": 200.0, "high": 201.0,
+                 "low": 199.0, "close": 200.5, "volume": 1000},
+                {"date": "2026-12-11T09:35:00", "open": 200.5, "high": 202.0,
+                 "low": 200.0, "close": 201.5, "volume": 1200},
+            ]}
+
+        market = MarketEngine(mode="auto", fetcher=fake_fetcher,
+                              intraday_fetcher=fake_intraday)
+        bars = market.ohlc("AAPL", "1D")
+        self.assertEqual(len(bars), 2)
+        self.assertEqual(bars[0]["date"], "09:30")
+        self.assertEqual(bars[-1]["close"], 201.5)
+        points = market.history("AAPL", "1D")
+        self.assertEqual(points[-1]["close"], 201.5)
+        # Simulated engine ignores intraday fetcher (78 synthetic bars).
+        sim = MarketEngine(intraday_fetcher=fake_intraday)
+        self.assertEqual(len(sim.ohlc("AAPL", "1D")), 78)
+
     def test_fetcher_failure_in_auto_mode_falls_back(self):
         def boom(_):
             raise RuntimeError("network down")

@@ -43,7 +43,7 @@ def create_app(db_path="stock.db", market=None, start_live=True,
                market_mode="simulated", fetcher=None, auth_required=True,
                fundamentals_fetcher=None, earnings_fetcher=None,
                earnings_history_fetcher=None, dividends_fetcher=None,
-               indices_fetcher=None):
+               indices_fetcher=None, intraday_fetcher=None):
     app = Flask(__name__)
     # Sessions sign cookies with this — set STOCK_SECRET_KEY in production.
     app.secret_key = os.environ.get("STOCK_SECRET_KEY", "dev-only-change-me-in-production")
@@ -58,7 +58,8 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             from realdata import PriceCache
 
             cache = PriceCache(db_path)  # shares stock.db with the Store
-        market = MarketEngine(mode=market_mode, fetcher=fetcher, cache=cache)
+        market = MarketEngine(mode=market_mode, fetcher=fetcher, cache=cache,
+                              intraday_fetcher=intraday_fetcher)
     store = Store(db_path)
     app.config["MARKET"] = market
     app.config["STORE"] = store

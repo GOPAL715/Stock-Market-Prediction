@@ -163,6 +163,43 @@ def _rows_from_frame(frame):
     return rows
 
 
+def fetch_intraday(symbol_currency):
+    """5-minute bars for today (last session in the 5d window).
+    Returns {symbol: [{date: 'YYYY-MM-DDTHH:MM:SS', open, high, low, close, volume}]}."""
+    import yfinance as yf  # lazy
+
+    out = {}
+    for symbol, currency in symbol_currency.items():
+        ticker = yahoo_symbol(symbol, currency)
+        try:
+            frame = yf.Ticker(ticker).history(period="5d", interval="5m",
+                                               auto_adjust=False)
+        except Exception:
+            continue
+        if frame is None or len(frame) == 0:
+            continue
+        frame = frame.dropna(subset=["Close"])
+        if len(frame) == 0:
+            continue
+        last_day = frame.index[-1].strftime("%Y-%m-%d")
+        rows = []
+        for idx, row in frame.iterrows():
+            if idx.strftime("%Y-%m-%d") != last_day:
+                continue
+            close = _num(row, "Close", None)
+            if close is None:
+                continue
+            rows.append({
+                "date": idx.strftime("%Y-%m-%dT%H:%M:%S"),
+                "open": _num(row, "Open", close), "high": _num(row, "High", close),
+                "low": _num(row, "Low", close), "close": close,
+                "volume": int(_num(row, "Volume", 0) or 0),
+            })
+        if rows:
+            out[symbol.upper()] = rows
+    return out
+
+
 def fetch_all_daily(symbol_currency, period=PERIOD):
     """Batch-download daily OHLCV for {symbol: currency}.
 

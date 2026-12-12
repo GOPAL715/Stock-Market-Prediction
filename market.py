@@ -110,7 +110,7 @@ class MarketEngine:
     REAL_MIN_HISTORY = 340
 
     def __init__(self, tick_interval=3.0, mode="simulated", fetcher=None,
-                 cache=None, cache_hours=12, on_tick=None):
+                 cache=None, cache_hours=12, on_tick=None, intraday_fetcher=None):
         """mode: "simulated" (default), "auto" (real data where available,
         simulated fallback per symbol), or "real" (raise if unavailable).
         fetcher: optional callable {symbol: currency} -> {symbol: rows}
@@ -122,6 +122,9 @@ class MarketEngine:
         self.mode = mode
         self.on_tick = on_tick  # optional callable run after each tick/refresh
         self._fetcher = fetcher
+        self._intraday_fetcher = intraday_fetcher
+        self._intraday_cache = {}
+        self._intraday_at = {}
         self._cache = cache
         self._cache_hours = cache_hours
         self._real_symbols = set()
@@ -393,6 +396,29 @@ class MarketEngine:
         rows.sort(key=lambda r: r[key], reverse=reverse)
         return rows
 
+    def intraday_bars(self, symbol):
+        """Today's 5m bars for real-mode symbols (60s cache), else None."""
+        import time as _time
+
+        symbol = symbol.upper()
+        if symbol not in self._real_symbols:
+            return None
+        now = _time.time()
+        if symbol in self._intraday_cache and now - self._intraday_at.get(symbol, 0) < 60:
+            return self._intraday_cache[symbol]
+        from realdata import fetch_intraday
+
+        fetcher = self._intraday_fetcher or fetch_intraday
+        try:
+            data = fetcher({symbol: UNIVERSE[symbol][2]}) or {}
+        except Exception:
+            return self._intraday_cache.get(symbol)
+        rows = data.get(symbol)
+        if rows:
+            self._intraday_cache[symbol] = rows
+            self._intraday_at[symbol] = now
+        return rows
+
     def history(self, symbol, range_name="1M"):
         """Series of {date, close} for a range: 1D, 1W, 1M, 6M, 1Y, 5Y."""
         symbol = symbol.upper()
@@ -403,6 +429,10 @@ class MarketEngine:
             range_name = "1M"
         quote = self.get(symbol)
         if range_name == "1D":
+            bars = self.intraday_bars(symbol)
+            if bars:
+                return [{"date": b["date"][11:16], "close": round(float(b["close"]), 2)}
+                        for b in bars]
             rng = random.Random(_seed(symbol) ^ int(quote["updated_at"][:10].replace("-", "")))
             points, price = [], quote["open"]
             steps = 78  # 5-minute bars, 6.5h session
@@ -442,6 +472,16 @@ class MarketEngine:
         if range_name not in RANGES:
             range_name = "1M"
         if range_name == "1D":
+            bars = self.intraday_bars(symbol)
+            if bars:
+                return [{
+                    "date": b["date"][11:16],
+                    "open": round(float(b["open"]), 2),
+                    "high": round(float(b["high"]), 2),
+                    "low": round(float(b["low"]), 2),
+                    "close": round(float(b["close"]), 2),
+                    "volume": int(b.get("volume") or 0),
+                } for b in bars]
             points = self.history(symbol, "1D")
             q = self.get(symbol)
             prev = q["open"]
