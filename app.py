@@ -220,6 +220,14 @@ def create_app(db_path=None, market=None, start_live=True,
             store.add_notification(uid, "daily_digest",
                                    f"Daily digest: {len(rows)} event(s)", body,
                                    link="/notifications")
+            _fire_webhook(uid, {
+                "kind": "daily_digest",
+                "title": f"Daily digest: {len(rows)} event(s)",
+                "body": body, "link": "/notifications", "user_id": uid,
+                "events": [{"kind": r["kind"], "title": r["title"],
+                            "body": r["body"], "link": r["link"]} for r in rows],
+                "occurred_at": datetime.now().isoformat(timespec="seconds"),
+            })
             store.clear_pending(uid)
             created = True
         return created

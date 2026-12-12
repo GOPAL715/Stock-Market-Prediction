@@ -61,5 +61,26 @@ class TestWebhooks(unittest.TestCase):
         self.assertEqual(headers.get("X-Webhook-Signature"), expected)
 
 
+    def test_daily_digest_webhook(self):
+        import time as _time
+
+        url = f"http://127.0.0.1:{self.port}/hook"
+        self.client.put("/api/account/settings",
+                        json={"webhook_url": url, "digest_frequency": "daily"})
+        price = self.market.get("AAPL")["price"]
+        self.client.post("/api/alerts", json={
+            "symbol": "AAPL", "condition": "below", "target_price": round(price * 2, 2)})
+        self.assertEqual(self.received, [])  # batched, not immediate
+        self.client.application.config["DAILY_DIGEST"](force=True)
+        for _ in range(50):
+            if self.received:
+                break
+            _time.sleep(0.1)
+        self.assertEqual(len(self.received), 1)
+        payload = json.loads(self.received[0][1])
+        self.assertEqual(payload["kind"], "daily_digest")
+        self.assertEqual(payload["events"][0]["kind"], "price_alert")
+
+
 if __name__ == "__main__":
     unittest.main()
