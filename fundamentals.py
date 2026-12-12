@@ -70,12 +70,25 @@ def fetch_earnings(symbol_currency):
                 sur = row.get("Surprise(%)")
                 sur = float(sur) if sur is not None and math.isfinite(float(sur)) else None
                 best_prev = (d, sur)
+        surprises = []
+        for idx, row in frame.iterrows():
+            try:
+                d = idx.date()
+            except Exception:
+                continue
+            sur = row.get("Surprise(%)")
+            if sur is not None and math.isfinite(float(sur)):
+                surprises.append((d, abs(float(sur))))
+        surprises.sort(reverse=True)
+        avg_sur = (round(sum(v for _, v in surprises[:8]) / len(surprises[:8]), 2)
+                   if surprises else None)
         if best_next or best_prev:
             out[symbol.upper()] = {
                 "next_earnings_date": best_next[0].isoformat() if best_next else None,
                 "eps_estimate": best_next[1] if best_next else None,
                 "last_earnings_date": best_prev[0].isoformat() if best_prev else None,
                 "last_surprise_pct": best_prev[1] if best_prev else None,
+                "avg_abs_surprise_pct": avg_sur,
             }
     return out
 
@@ -93,7 +106,8 @@ class FundamentalsCache:
                 "CREATE TABLE IF NOT EXISTS earnings_cache ("
                 "symbol TEXT PRIMARY KEY, next_earnings_date TEXT, "
                 "eps_estimate REAL, last_earnings_date TEXT, "
-                "last_surprise_pct REAL, fetched_at TEXT NOT NULL);")
+                "last_surprise_pct REAL, avg_abs_surprise_pct REAL, "
+                "fetched_at TEXT NOT NULL);")
             cols = [r[1] for r in conn.execute("PRAGMA table_info(earnings_cache)")]
             if "last_earnings_date" not in cols:
                 conn.execute(
@@ -101,6 +115,9 @@ class FundamentalsCache:
             if "last_surprise_pct" not in cols:
                 conn.execute(
                     "ALTER TABLE earnings_cache ADD COLUMN last_surprise_pct REAL")
+            if "avg_abs_surprise_pct" not in cols:
+                conn.execute(
+                    "ALTER TABLE earnings_cache ADD COLUMN avg_abs_surprise_pct REAL")
 
     def _connect(self):
         conn = sqlite3.connect(self.path)
@@ -127,26 +144,28 @@ class FundamentalsCache:
             conn.execute(
                 "INSERT OR REPLACE INTO earnings_cache "
                 "(symbol, next_earnings_date, eps_estimate, last_earnings_date, "
-                "last_surprise_pct, fetched_at) VALUES (?, ?, ?, ?, ?, ?)",
+                "last_surprise_pct, avg_abs_surprise_pct, fetched_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (symbol.upper(), row.get("next_earnings_date"),
                  row.get("eps_estimate"), row.get("last_earnings_date"),
-                 row.get("last_surprise_pct"), now))
+                 row.get("last_surprise_pct"), row.get("avg_abs_surprise_pct"), now))
         return self.earnings(symbol)
 
     def earnings(self, symbol):
         with self._connect() as conn:
             row = conn.execute(
                 "SELECT symbol, next_earnings_date, eps_estimate, "
-                "last_earnings_date, last_surprise_pct, fetched_at "
-                "FROM earnings_cache WHERE symbol = ?", (symbol.upper(),)).fetchone()
+                "last_earnings_date, last_surprise_pct, avg_abs_surprise_pct, "
+                "fetched_at FROM earnings_cache WHERE symbol = ?",
+                (symbol.upper(),)).fetchone()
         return dict(row) if row else None
 
     def load_all_earnings(self):
         with self._connect() as conn:
             return {r["symbol"]: dict(r) for r in conn.execute(
                 "SELECT symbol, next_earnings_date, eps_estimate, "
-                "last_earnings_date, last_surprise_pct, fetched_at "
-                "FROM earnings_cache")}
+                "last_earnings_date, last_surprise_pct, avg_abs_surprise_pct, "
+                "fetched_at FROM earnings_cache")}
 
     def save(self, symbol, row):
         now = datetime.now().isoformat(timespec="seconds")

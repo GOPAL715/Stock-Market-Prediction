@@ -13,7 +13,7 @@ def fake_earnings(symbol_currency):
             out[sym] = {"next_earnings_date": (date.today() + timedelta(days=10)).isoformat(),
                         "eps_estimate": 1.5,
                         "last_earnings_date": (date.today() - timedelta(days=80)).isoformat(),
-                        "last_surprise_pct": 4.0}
+                        "last_surprise_pct": 4.0, "avg_abs_surprise_pct": 6.5}
         elif sym == "RELIANCE":
             out[sym] = {"next_earnings_date": (date.today() + timedelta(days=60)).isoformat(),
                         "eps_estimate": 30.0,
@@ -45,6 +45,7 @@ class TestEarnings(unittest.TestCase):
         p = self.client.get("/api/stocks/AAPL/prediction").get_json()
         self.assertEqual(p["earnings"]["days_to"], 10)
         self.assertEqual(p["earnings"]["eps_estimate"], 1.5)
+        self.assertEqual(p["earnings"]["avg_abs_surprise_pct"], 6.5)
         self.assertTrue(p["earnings"]["crosses_horizon"]["30"])
         self.assertFalse(p["earnings"]["crosses_horizon"]["7"])
 
