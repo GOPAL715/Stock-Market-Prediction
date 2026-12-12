@@ -486,6 +486,10 @@ def create_app(db_path="stock.db", market=None, start_live=True,
     def alerts_page():
         return render_template("alerts.html")
 
+    @app.get("/notifications")
+    def notifications_page():
+        return render_template("notifications.html")
+
     @app.get("/screener")
     def screener_page():
         return render_template("screener.html")
@@ -1440,6 +1444,36 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         return csv_response(f"earnings_coverage_{market_filter}.csv",
                             ["horizon_days", "n", "coverage_raw_pct",
                              "coverage_widened_pct"], rows)
+
+    # -- API: notification center ------------------------------------------------------
+    @app.get("/api/notifications")
+    def api_notifications():
+        uid = current_user_id()
+        unread_only = request.args.get("unread") in ("1", "true", "yes")
+        try:
+            limit = int(request.args.get("limit", 50))
+            offset = int(request.args.get("offset", 0))
+        except ValueError:
+            return jsonify(error="limit/offset must be numbers"), 400
+        limit = max(1, min(limit, 200))
+        offset = max(0, offset)
+        return jsonify(
+            notifications=store.notifications(uid, unread_only=unread_only,
+                                              limit=limit, offset=offset),
+            unread_count=store.unread_notification_count(uid))
+
+    @app.post("/api/notifications/<int:nid>/read")
+    def api_notification_read(nid):
+        note = store.notification(nid)
+        if note is None or note["user_id"] != current_user_id():
+            return jsonify(error="Unknown notification"), 404
+        store.mark_notification_read(nid, current_user_id())
+        return jsonify(store.notification(nid))
+
+    @app.post("/api/notifications/read-all")
+    def api_notifications_read_all():
+        store.mark_all_notifications_read(current_user_id())
+        return jsonify(unread_count=0)
 
     @app.errorhandler(404)
     def not_found(_err):

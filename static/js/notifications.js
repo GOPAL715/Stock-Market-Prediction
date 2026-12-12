@@ -52,6 +52,16 @@
     const badge = document.querySelector("#alertBadge");
     if (badge) { badge.hidden = !watching; badge.textContent = watching || ""; }
 
+    const nbadge = document.querySelector("#notifBadge");
+    if (nbadge) {
+      try {
+        const nd = await (await fetch("/api/notifications?unread=1&limit=1")).json();
+        const unread = nd.unread_count || 0;
+        nbadge.hidden = !unread;
+        nbadge.textContent = unread || "";
+      } catch { /* badge is best-effort */ }
+    }
+
     let changed = false;
     for (const a of alerts) {
       if (a.status !== "triggered" || seen.has(a.id)) continue;
