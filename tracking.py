@@ -871,6 +871,31 @@ def diversification_benefit(engine, holdings):
     return {"by_currency": out}
 
 
+def portfolio_optimize(engine, holdings, fee_pct=0.1):
+    """Split-half SMA grid search per currency group on reconstructed
+    constant-quantity portfolio value series."""
+    from backtest import optimize_sma
+
+    groups = {}
+    for h in holdings:
+        groups.setdefault(h["currency"], []).append(h)
+    out = {}
+    for currency, rows in groups.items():
+        maps = []
+        for h in rows:
+            dated = engine.dated_closes(h["symbol"])
+            if dated:
+                maps.append((h["qty"], dict(dated)))
+        if not maps:
+            continue
+        common = sorted(set.intersection(*[set(m) for _, m in maps]))
+        if len(common) <= 402:
+            continue
+        series = [(d, sum(q * m[d] for q, m in maps)) for d in common]
+        out[currency] = optimize_sma(series, fee_pct=fee_pct)
+    return {"by_currency": out}
+
+
 def _aggregate(items):
     """items: list of dicts with correct(bool), ape, err — summarise."""
     matured = len(items)

@@ -31,7 +31,9 @@
   <label>Slow <input name="slow" type="number" min="3" max="250" value="50"></label>
   <label>Fee % <input name="fee" type="number" step="any" min="0" max="5" value="0.1"></label>
   <button type="submit">Run portfolio backtest</button>
+  <button type="button" id="portOptBtn">Optimize grid (split-half)</button>
 </form>
+<div id="portOptResults"></div>
 <div class="cards" id="portBacktestStats"></div>
 <canvas id="portBacktestChart" width="1000" height="260"></canvas>
 

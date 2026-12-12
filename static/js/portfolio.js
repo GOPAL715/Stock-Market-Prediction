@@ -180,6 +180,21 @@ async function loadPortBacktest() {
 document.querySelector("#portBacktestForm").addEventListener("submit", (e) => {
   e.preventDefault(); loadPortBacktest();
 });
+document.querySelector("#portOptBtn").addEventListener("click", async () => {
+  const fee = document.querySelector("#portBacktestForm [name=fee]").value;
+  const out = document.querySelector("#portOptResults");
+  out.innerHTML = `<p class="muted">Searching grid…</p>`;
+  const d = await (await fetch(`/api/portfolio/backtest/optimize?fee=${fee}`)).json();
+  if (d.error) { out.innerHTML = `<p class="down">${d.error}</p>`; return; }
+  out.innerHTML = Object.entries(d.by_currency || {}).map(([cur, g]) => `
+    <h3>${cur} — top by train half</h3>
+    <table class="stocks"><thead><tr><th>Fast</th><th>Slow</th><th>Train %</th><th>Test %</th><th>Full %</th></tr></thead>
+    <tbody>${(g.top || []).map((r) => `<tr><td>${r.fast}</td><td>${r.slow}</td>
+      <td class="${r.train_return_pct >= 0 ? "up" : "down"}">${sign(r.train_return_pct)}%</td>
+      <td class="${r.test_return_pct >= 0 ? "up" : "down"}">${sign(r.test_return_pct)}%</td>
+      <td class="${r.full_return_pct >= 0 ? "up" : "down"}">${sign(r.full_return_pct)}%</td></tr>`).join("")}</tbody></table>
+    <p class="muted">${g.warning}</p>`).join("") || "<p class='muted'>No holdings long enough to optimize.</p>";
+});
 
 async function loadRisk() {
   try {

@@ -43,6 +43,7 @@ from tracking import backfill as backfill_predictions
 from tracking import evaluate as evaluate_log
 from tracking import (compare_series, compare_snapshots, correlation_matrix,
                       dividend_income, diversification_benefit, earnings_coverage,
+                      portfolio_optimize,
                       earnings_reactions,
                       interval_calibration,
                       log_live_predictions, market_breadth, model_accuracy,
@@ -1488,6 +1489,17 @@ def create_app(db_path=None, market=None, start_live=True,
         summary = portfolio_summary()
         return jsonify(**diversification_benefit(market, summary["holdings"]))
 
+    @app.get("/api/portfolio/backtest/optimize")
+    def api_portfolio_backtest_optimize():
+        try:
+            fee = float(request.args.get("fee", 0.1))
+        except ValueError:
+            return jsonify(error="fee must be a number"), 400
+        if not 0 <= fee <= 5:
+            return jsonify(error="fee must be between 0 and 5 (%)"), 400
+        summary = portfolio_summary()
+        return jsonify(**portfolio_optimize(market, summary["holdings"], fee_pct=fee))
+
     @app.post("/api/portfolio")
     def api_holding_add():
         data = request.get_json(silent=True) or {}
@@ -2816,6 +2828,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Portfolio", "GET", "/api/portfolio/sector-allocation", "Sector weights per currency (+combined USD)"),
         ("Portfolio", "GET", "/api/portfolio/risk", "Volatility/drawdown/beta + equity curve"),
         ("Portfolio", "GET", "/api/portfolio/backtest?fast=&slow=&fee=", "SMA backtest on the whole portfolio"),
+        ("Portfolio", "GET", "/api/portfolio/backtest/optimize", "Split-half SMA grid search on portfolio series"),
         ("Portfolio", "GET", "/api/portfolio/tax-buckets", "≤365d vs >365d unrealised gains"),
         ("Alerts", "GET/POST", "/api/alerts", "List / create price alerts"),
         ("Alerts", "PATCH/DELETE", "/api/alerts/<int:alert_id>", "Reactivate/deactivate / delete alert"),
