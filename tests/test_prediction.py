@@ -46,7 +46,7 @@ class TestPrediction(unittest.TestCase):
 
     def test_horizon_weights_and_bias_correction(self):
         p = self.predict("AAPL")
-        self.assertTrue(p["model_version"].startswith("v3"))
+        self.assertTrue(p["model_version"].startswith("v4"))
         wbh = p["backtest"]["weights_by_horizon"]
         self.assertEqual(set(wbh), {"1", "7", "30", "90"})
         for w in wbh.values():

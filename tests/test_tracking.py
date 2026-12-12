@@ -112,7 +112,7 @@ class TestAccuracyApi(unittest.TestCase):
     def test_model_accuracy_endpoint(self):
         data = self.client.get("/api/model-accuracy?market=IN").get_json()
         self.assertEqual(set(data["models"]),
-                         {"drift", "linear", "holt", "ar1", "momentum"})
+                         {"drift", "linear", "ar1", "momentum"})
         for md in data["models"].values():
             self.assertEqual(set(md["by_horizon"]), {"1", "7", "30", "90"})
             self.assertGreater(md["overall"]["matured"], 0)

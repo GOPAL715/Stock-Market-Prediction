@@ -120,7 +120,7 @@ curl localhost:5000/api/portfolio
 ```
 app.py            Flask app factory, pages + JSON API
 market.py         Ticker universe (US + India), seeded history, live ticks
-prediction.py     Forecast ensemble (drift/linear/Holt/AR1) + backtest + RSI/SMA
+prediction.py     Forecast ensemble (drift/linear/AR1/momentum, per-horizon weights) + backtest + RSI/SMA
 realdata.py       Yahoo Finance (yfinance) fetch + SQLite price cache (price_history)
 db.py             SQLite store (watchlist + holdings + alerts)
 alerts.py         Alert condition/distance/status evaluation logic
