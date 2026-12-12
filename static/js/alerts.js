@@ -20,7 +20,9 @@ async function load() {
       : a.status === "watching" ? `<span class="up">Watching</span>` : a.status;
     tr.innerHTML = `
       <td><a href="/stock/${a.symbol}">${a.symbol}</a></td>
-      <td>${a.condition === "above" ? "Above" : "Below"} ${fmt(a.target_price, a.currency)}</td>
+      <td>${a.condition === "trailing"
+        ? `Trailing −${a.trailing_pct}% (peak ${fmt(a.peak_price, a.currency)})`
+        : `${a.condition === "above" ? "Above" : "Below"} ${fmt(a.target_price, a.currency)}`}</td>
       <td>${fmt(a.current_price, a.currency)}</td>
       <td class="${a.distance_pct >= 0 ? "up" : "down"}">${sign(a.distance_pct)}%</td>
       <td>${status}</td><td>${a.note || ""}</td>
@@ -43,6 +45,9 @@ document.querySelector("#alertForm").addEventListener("submit", async (e) => {
   const data = Object.fromEntries(new FormData(e.target));
   data.symbol = data.symbol.toUpperCase();
   data.target_price = parseFloat(data.target_price);
+  data.trailing_pct = parseFloat(data.trailing_pct);
+  if (Number.isNaN(data.trailing_pct)) delete data.trailing_pct;
+  if (Number.isNaN(data.target_price)) delete data.target_price;
   const res = await fetch("/api/alerts", { method: "POST",
     headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
   const body = await res.json();

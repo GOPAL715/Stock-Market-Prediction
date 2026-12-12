@@ -1,15 +1,22 @@
 """Price-alert evaluation logic (pure functions, easily testable)."""
 
-CONDITIONS = ("above", "below")
+CONDITIONS = ("above", "below", "trailing")
 
 
 def condition_met(condition, price, target_price):
-    """above: fires when price >= target; below: when price <= target."""
+    """above: fires when price >= target; below: when price <= target.
+    (trailing is evaluated against the tracked peak in the app layer.)"""
     if condition == "above":
         return price >= target_price
     if condition == "below":
         return price <= target_price
     raise ValueError(f"Unknown condition: {condition!r}")
+
+
+def trailing_trigger_level(alert, price):
+    peak = alert.get("peak_price") or price
+    pct = alert.get("trailing_pct") or 0
+    return peak * (1 - pct / 100)
 
 
 def distance_pct(price, target_price):
@@ -25,15 +32,22 @@ def enrich(alert, quote):
                    currency=None, country=None, name=None)
         return out
     price = quote["price"]
+    if alert["condition"] == "trailing":
+        level = trailing_trigger_level(alert, price)
+        met = price <= level
+        dist = distance_pct(price, level) if level else 0.0
+    else:
+        met = condition_met(alert["condition"], price, alert["target_price"])
+        dist = distance_pct(price, alert["target_price"])
     if alert.get("triggered_at"):
         status = "triggered"
-    elif condition_met(alert["condition"], price, alert["target_price"]):
+    elif met:
         status = "met"  # condition holds now; caller persists the trigger
     else:
         status = "watching"
     out.update({
         "current_price": price,
-        "distance_pct": distance_pct(price, alert["target_price"]),
+        "distance_pct": dist,
         "status": status,
         "currency": quote["currency"],
         "country": quote["country"],

@@ -253,6 +253,9 @@ document.querySelector("#alertForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const data = Object.fromEntries(new FormData(e.target));
   data.symbol = symbol; data.target_price = parseFloat(data.target_price);
+  data.trailing_pct = parseFloat(data.trailing_pct);
+  if (Number.isNaN(data.trailing_pct)) delete data.trailing_pct;
+  if (Number.isNaN(data.target_price)) delete data.target_price;
   const res = await fetch("/api/alerts", { method: "POST",
     headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
   const body = await res.json();

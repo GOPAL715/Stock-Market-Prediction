@@ -215,17 +215,33 @@ def create_app(db_path=None, market=None, start_live=True,
         return created
 
     def evaluate_alerts_now():
-        """Fire every active alert whose condition currently holds."""
+        """Fire every active alert whose condition currently holds.
+        Trailing alerts first ratchet their stored peak up to the current
+        price, then fire when price falls trailing_pct below that peak."""
         fired = []
         for alert in store.alerts(active_only=True):
             quote = market.get(alert["symbol"])
-            if quote and condition_met(alert["condition"], quote["price"],
-                                       alert["target_price"]):
-                store.alert_mark_triggered(alert["id"], quote["price"])
+            if not quote:
+                continue
+            price = quote["price"]
+            if alert["condition"] == "trailing":
+                peak = max(alert.get("peak_price") or price, price)
+                if alert.get("peak_price") is None or peak != alert["peak_price"]:
+                    store.alert_update_peak(alert["id"], peak)
+                level = peak * (1 - (alert.get("trailing_pct") or 0) / 100)
+                triggered = price <= level
+                detail = (f"trailing -{alert.get('trailing_pct')}% from peak {peak} "
+                          f"(level {round(level, 2)}) — now {price}")
+            else:
+                triggered = condition_met(alert["condition"], price,
+                                          alert["target_price"])
+                detail = f"{alert['condition']} {alert['target_price']} — now {price}"
+            if triggered:
+                store.alert_mark_triggered(alert["id"], price)
                 notify_user(
                     alert["user_id"], "price_alert",
                     f"Price alert triggered: {alert['symbol']}",
-                    f"{alert['condition']} {alert['target_price']} — now {quote['price']}",
+                    detail,
                     link=f"/stock/{alert['symbol']}")
                 fired.append(alert["id"])
         return fired
@@ -1389,15 +1405,27 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error="Unknown symbol"), 400
         if condition not in CONDITIONS:
             return jsonify(error=f"condition must be one of {list(CONDITIONS)}"), 400
-        try:
-            target = float(data["target_price"])
-        except (KeyError, TypeError, ValueError):
-            return jsonify(error="target_price (number) is required"), 400
-        if target <= 0:
-            return jsonify(error="target_price must be positive"), 400
-        alert = store.alert_add(symbol, condition, target,
-                                str(data.get("note", ""))[:200],
-                                user_id=current_user_id())
+        note = str(data.get("note", ""))[:200]
+        if condition == "trailing":
+            try:
+                trailing_pct = float(data["trailing_pct"])
+            except (KeyError, TypeError, ValueError):
+                return jsonify(error="trailing_pct (number) is required for trailing alerts"), 400
+            if not 0 < trailing_pct < 90:
+                return jsonify(error="trailing_pct must be between 0 and 90"), 400
+            current = market.get(symbol)["price"]
+            alert = store.alert_add(symbol, condition, current, note,
+                                    user_id=current_user_id(),
+                                    trailing_pct=trailing_pct, peak_price=current)
+        else:
+            try:
+                target = float(data["target_price"])
+            except (KeyError, TypeError, ValueError):
+                return jsonify(error="target_price (number) is required"), 400
+            if target <= 0:
+                return jsonify(error="target_price must be positive"), 400
+            alert = store.alert_add(symbol, condition, target, note,
+                                    user_id=current_user_id())
         evaluate_alerts_now()  # fires immediately if the condition already holds
         return jsonify(enrich_alert(store.alert(alert["id"]),
                                     market.get(symbol))), 201
@@ -1411,6 +1439,11 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error="active (boolean) is required"), 400
         if data["active"]:
             store.alert_reactivate(alert_id)
+            _a = store.alert(alert_id)
+            if _a and _a["condition"] == "trailing":
+                _q = market.get(_a["symbol"])
+                if _q:
+                    store.alert_update_peak(alert_id, _q["price"])  # reset peak
             evaluate_alerts_now()
         else:
             store.alert_deactivate(alert_id)

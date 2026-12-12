@@ -49,6 +49,32 @@ class TestAlertStore(unittest.TestCase):
         self.assertIsNone(self.store.alert(a["id"]))
 
 
+class TestTrailingMigration(unittest.TestCase):
+    def test_old_alerts_table_upgraded(self):
+        import sqlite3
+
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        conn = sqlite3.connect(f.name)
+        conn.execute(
+            "CREATE TABLE alerts (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "symbol TEXT NOT NULL, condition TEXT NOT NULL "
+            "CHECK (condition IN ('above', 'below')), "
+            "target_price REAL NOT NULL, note TEXT NOT NULL DEFAULT '', "
+            "user_id INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, "
+            "triggered_at TEXT, triggered_price REAL, "
+            "created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
+        conn.execute("INSERT INTO alerts (symbol, condition, target_price) "
+                     "VALUES ('AAPL', 'above', 300)")
+        conn.commit(); conn.close()
+        store = Store(f.name)  # migrates: trailing constraint + columns
+        self.assertEqual(store.alerts()[0]["symbol"], "AAPL")  # preserved
+        created = store.alert_add("AAPL", "trailing", 200, "", trailing_pct=10,
+                                  peak_price=200)
+        self.assertEqual(created["condition"], "trailing")
+        self.assertEqual(created["trailing_pct"], 10)
+
+
 class TestAlertApi(unittest.TestCase):
     def setUp(self):
         f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
@@ -113,6 +139,26 @@ class TestAlertApi(unittest.TestCase):
         out = self.client.patch(f"/api/alerts/{a['id']}",
                                 json={"active": True}).get_json()
         self.assertEqual(out["status"], "triggered")
+
+    def test_trailing_stop_ratchets_peak_then_fires(self):
+        res = self.client.post("/api/alerts", json={
+            "symbol": "AAPL", "condition": "trailing", "trailing_pct": 10})
+        self.assertEqual(res.status_code, 201, res.get_json())
+        self.assertEqual(res.get_json()["peak_price"], self.price)
+        # Price rises 20%: peak ratchets up on evaluation (via GET list).
+        self.market._quotes["AAPL"]["price"] = round(self.price * 1.2, 2)
+        alerts = self.client.get("/api/alerts").get_json()
+        self.assertEqual(alerts[0]["status"], "watching")
+        self.assertEqual(alerts[0]["peak_price"], round(self.price * 1.2, 2))
+        # Price falls 15% from the new peak -> fires (below -10% level).
+        self.market._quotes["AAPL"]["price"] = round(self.price * 1.2 * 0.85, 2)
+        alerts = self.client.get("/api/alerts").get_json()
+        self.assertEqual(alerts[0]["status"], "triggered")
+        # Validation: trailing_pct required and sane.
+        self.assertEqual(self.client.post("/api/alerts", json={
+            "symbol": "AAPL", "condition": "trailing"}).status_code, 400)
+        self.assertEqual(self.client.post("/api/alerts", json={
+            "symbol": "AAPL", "condition": "trailing", "trailing_pct": 95}).status_code, 400)
 
     def test_alerts_page_loads(self):
         self.assertEqual(self.client.get("/alerts").status_code, 200)

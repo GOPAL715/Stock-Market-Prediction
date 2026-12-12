@@ -30,10 +30,12 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS alerts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     symbol TEXT NOT NULL,
-    condition TEXT NOT NULL CHECK (condition IN ('above', 'below')),
+    condition TEXT NOT NULL CHECK (condition IN ('above', 'below', 'trailing')),
     target_price REAL NOT NULL CHECK (target_price > 0),
     note TEXT NOT NULL DEFAULT '',
     user_id INTEGER NOT NULL DEFAULT 0,
+    trailing_pct REAL,
+    peak_price REAL,
     active INTEGER NOT NULL DEFAULT 1,
     triggered_at TEXT,
     triggered_price REAL,
@@ -192,6 +194,34 @@ class Store:
         if "user_id" not in cols("alerts"):
             conn.execute(
                 "ALTER TABLE alerts ADD COLUMN user_id INTEGER NOT NULL DEFAULT 0")
+        _alert_sql = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='alerts'"
+        ).fetchone()
+        if _alert_sql and "'trailing'" not in (_alert_sql[0] or ""):
+            # Recreate with the wider CHECK constraint, preserving rows.
+            _old_cols = [c for c in (
+                "id", "symbol", "condition", "target_price", "note", "user_id",
+                "active", "triggered_at", "triggered_price", "created_at")
+                if c in cols("alerts")]
+            conn.execute("ALTER TABLE alerts RENAME TO alerts_old")
+            conn.execute(
+                "CREATE TABLE alerts (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                "symbol TEXT NOT NULL, "
+                "condition TEXT NOT NULL CHECK (condition IN ('above', 'below', 'trailing')), "
+                "target_price REAL NOT NULL CHECK (target_price > 0), "
+                "note TEXT NOT NULL DEFAULT '', user_id INTEGER NOT NULL DEFAULT 0, "
+                "trailing_pct REAL, peak_price REAL, "
+                "active INTEGER NOT NULL DEFAULT 1, triggered_at TEXT, "
+                "triggered_price REAL, "
+                "created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
+            collist = ", ".join(_old_cols)
+            conn.execute(
+                f"INSERT OR IGNORE INTO alerts ({collist}) "
+                f"SELECT {collist} FROM alerts_old")
+            conn.execute("DROP TABLE alerts_old")
+        elif "trailing_pct" not in cols("alerts"):
+            conn.execute("ALTER TABLE alerts ADD COLUMN trailing_pct REAL")
+            conn.execute("ALTER TABLE alerts ADD COLUMN peak_price REAL")
         if "user_id" not in cols("prediction_log"):
             had_rel = "relative_change_pct" in cols("prediction_log")
             conn.execute("ALTER TABLE prediction_log RENAME TO prediction_log_old")
@@ -343,7 +373,8 @@ class Store:
                 (user_id, symbol))
 
     # -- alerts ------------------------------------------------------------
-    _ALERT_COLS = ("id, symbol, condition, target_price, note, user_id, active, "
+    _ALERT_COLS = ("id, symbol, condition, target_price, note, user_id, "
+                   "trailing_pct, peak_price, active, "
                    "triggered_at, triggered_price, created_at")
 
     def alerts(self, active_only=False, user_id=None):
@@ -363,14 +394,22 @@ class Store:
             r["active"] = bool(r["active"])
         return rows
 
-    def alert_add(self, symbol, condition, target_price, note="", user_id=0):
+    def alert_add(self, symbol, condition, target_price, note="", user_id=0,
+                  trailing_pct=None, peak_price=None):
         with self._connect() as conn:
             cur = conn.execute(
-                "INSERT INTO alerts (symbol, condition, target_price, note, user_id) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (symbol, condition, target_price, note, user_id))
+                "INSERT INTO alerts (symbol, condition, target_price, note, user_id, "
+                "trailing_pct, peak_price) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (symbol, condition, target_price, note, user_id,
+                 trailing_pct, peak_price))
             alert_id = cur.lastrowid
         return self.alert(alert_id)
+
+    def alert_update_peak(self, alert_id, peak_price):
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE alerts SET peak_price = ? WHERE id = ?",
+                (peak_price, alert_id))
 
     def alert(self, alert_id):
         with self._connect() as conn:

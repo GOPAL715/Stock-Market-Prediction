@@ -63,8 +63,10 @@
   <select name="condition">
     <option value="above">Price above</option>
     <option value="below">Price below</option>
+    <option value="trailing">Trailing stop (drop % from peak)</option>
   </select>
-  <label>Target <input name="target_price" type="number" step="any" min="0" required></label>
+  <label>Target <input name="target_price" type="number" step="any" min="0"></label>
+  <label>Trailing % <input name="trailing_pct" type="number" step="any" min="0" max="90" placeholder="e.g. 10"></label>
   <input name="note" placeholder="Note (optional)" maxlength="200">
   <button type="submit">Create alert</button>
 </form>
