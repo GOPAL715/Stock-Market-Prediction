@@ -1867,11 +1867,12 @@ def create_app(db_path=None, market=None, start_live=True,
                                  "Underperform, Neutral or Inconclusive"), 400
         if sort not in {"change_pct", "price", "rsi_14", "day_change_pct",
                         "market_cap", "pe_ratio", "sector_relative_change_pct",
-                        "trend_strength", "target_upside_pct"}:
+                        "trend_strength", "target_upside_pct",
+                        "pct_from_52w_high"}:
             return jsonify(error="sort must be change_pct, price, rsi_14, "
                                  "day_change_pct, market_cap, pe_ratio, "
-                                 "sector_relative_change_pct, trend_strength or "
-                                 "target_upside_pct"), 400
+                                 "sector_relative_change_pct, trend_strength, "
+                                 "target_upside_pct or pct_from_52w_high"), 400
         if min_rsi is not None and not 0 <= min_rsi <= 100:
             return jsonify(error="min_rsi must be between 0 and 100"), 400
         if max_rsi is not None and not 0 <= max_rsi <= 100:
@@ -1973,6 +1974,8 @@ def create_app(db_path=None, market=None, start_live=True,
                 "volatility_percentile": ind["volatility_percentile"],
                 "trend_strength": ind["trend_strength"],
                 "trend_strength_label": ind["trend_strength_label"],
+                "high_52w": ind["high_52w"], "low_52w": ind["low_52w"],
+                "pct_from_52w_high": ind["pct_from_52w_high"],
                 "market_cap": fund.get("market_cap"),
                 "pe_ratio": fund.get("pe_ratio"),
                 "dividend_yield": fund.get("dividend_yield"),

@@ -166,7 +166,8 @@ async function loadPrediction() {
       <td>${p.signals[String(r.horizon_days)]}</td></tr>`).join("")}</tbody></table>
     <p class="muted">RSI(14): ${ind.rsi_14} · SMA50: ${fmt(ind.sma_50, p.currency)} ·
        SMA200: ${fmt(ind.sma_200, p.currency)} · Volatility (ann.): ${ind.volatility_30d_annualized_pct}% ·
-       Trend: ${ind.trend} (strength ${ind.trend_strength} — ${ind.trend_strength_label}) · Vol regime: ${ind.volatility_regime} (${ind.volatility_percentile}th pctile)</p>
+       Trend: ${ind.trend} (strength ${ind.trend_strength} — ${ind.trend_strength_label}) · Vol regime: ${ind.volatility_regime} (${ind.volatility_percentile}th pctile)
+       · 52w range ${fmt(ind.low_52w, p.currency)}…${fmt(ind.high_52w, p.currency)} (${sign(ind.pct_from_52w_high)}% from high)</p>
     ${p.sector_relative ? `<p class="muted">Vs ${p.sector_relative.sector} peers (30d): <strong class="${p.sector_relative.by_horizon["30"].relative_change_pct >= 0 ? "up" : "down"}">${sign(p.sector_relative.by_horizon["30"].relative_change_pct)}%</strong> (${p.sector_relative.signal_30d} vs basket of ${p.sector_relative.peers.length})</p>` : ""}
     ${p.earnings?.post_earnings_window ? `<p class="down">Post-earnings window: reported ${p.earnings.last_date} (${p.earnings.days_since}d ago${p.earnings.last_surprise_pct != null ? ", surprise " + sign(p.earnings.last_surprise_pct) + "%" : ""}) — intervals widened ${p.earnings.widening_factor}× for earnings risk</p>` : ""}
     ${p.earnings?.next_date ? `<p class="${p.earnings.days_to <= 30 ? "down" : "muted"}">Next earnings ${p.earnings.next_date} (in ${p.earnings.days_to}d${p.earnings.eps_estimate != null ? ", EPS est " + p.earnings.eps_estimate : ""})${p.earnings.avg_abs_surprise_pct != null ? ` · hist. avg surprise ±${p.earnings.avg_abs_surprise_pct}%` : ""}${p.earnings.crosses_horizon["30"] ? " — inside the 30d horizon, intervals widened" : ""}</p>` : ""}

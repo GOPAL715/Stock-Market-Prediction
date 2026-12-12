@@ -436,6 +436,9 @@ def _predict_symbol_uncached(symbol, closes, current_price=None, quote=None):
             "trend": trend,
             "trend_strength": trend_strength,
             "trend_strength_label": trend_strength_label,
+            "high_52w": round(max(closes[-252:]), 2),
+            "low_52w": round(min(closes[-252:]), 2),
+            "pct_from_52w_high": round((last / max(closes[-252:]) - 1) * 100, 2),
         },
         "method": "Ensemble of drift, linear-trend, AR(1) and decaying 20d/5d "
                   "momentum on daily log-prices; per-horizon weights from a walk-forward "

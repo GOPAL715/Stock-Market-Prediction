@@ -78,6 +78,11 @@ class TestPrediction(unittest.TestCase):
             self.assertLessEqual(row["p50"], row["p90"])
         self.assertGreater(fan[-1]["p90"], fan[-1]["p10"])
 
+    def test_52w_range_indicators(self):
+        ind = self.predict("AAPL")["indicators"]
+        self.assertGreaterEqual(ind["high_52w"], ind["low_52w"])
+        self.assertLessEqual(ind["pct_from_52w_high"], 0)
+
     def test_insufficient_history_rejected(self):
         with self.assertRaises(ValueError):
             predict_symbol("AAPL", [100.0] * 50)
