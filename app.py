@@ -2516,6 +2516,90 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         _peer_cache[sym] = (time.time() + 300, payload)
         return jsonify(payload)
 
+    # -- API: self-hosted docs -------------------------------------------------------------
+    ENDPOINTS = [
+        ("Market", "GET", "/api/health", "Mode, real/simulated/cached symbol counts"),
+        ("Market", "GET", "/api/stocks?q=&sort=&order=&market=", "All quotes (market=ALL|US|IN)"),
+        ("Market", "GET", "/api/stocks/<symbol>", "Single quote incl. data source"),
+        ("Market", "GET", "/api/stocks/<symbol>/history?range=&format=&agg=", "Close or OHLC series (agg=week|month)"),
+        ("Market", "GET", "/api/indices", "Headline indices + USD/INR (cached 5m)"),
+        ("Market", "GET", "/api/market-breadth?market=", "Breadth stats overall + by sector"),
+        ("Market", "GET", "/api/correlations?market=&lookback=", "Pairwise return correlations"),
+        ("Market", "GET", "/api/leaderboards?market=", "Top/laggard movers 1/7/30/90d"),
+        ("Predictions", "GET", "/api/stocks/<symbol>/prediction?horizon=", "Full forecast: horizons, sector-relative, earnings, MC fan"),
+        ("Predictions", "GET", "/api/predictions?market=&horizon=", "Forecasts for all stocks"),
+        ("Predictions", "GET", "/api/screener?...", "Filter by signal/RSI/sector/fundamentals/earnings"),
+        ("Predictions", "GET", "/api/stocks/<symbol>/backtest?fast=&slow=&fee=", "SMA-crossover backtest"),
+        ("Predictions", "GET", "/api/stocks/<symbol>/backtest/optimize", "Split-half SMA parameter search"),
+        ("Accuracy", "GET", "/api/prediction-accuracy?market=&source=&horizon=", "Score logged forecasts vs actuals"),
+        ("Accuracy", "GET", "/api/model-accuracy?market=", "Per-model accuracy at backfill origins"),
+        ("Accuracy", "GET", "/api/relative-accuracy?market=", "Sector-relative signal accuracy"),
+        ("Accuracy", "GET", "/api/relative-buckets?market=", "What happened after Out/Neutral/Underperform calls"),
+        ("Accuracy", "GET", "/api/interval-calibration?market=", "80% interval coverage by horizon/confidence"),
+        ("Accuracy", "POST", "/api/prediction-accuracy/backfill?symbol=&force=", "Seed/re-score walk-forward log"),
+        ("Watchlist", "GET/POST", "/api/watchlist", "List / add watched symbols"),
+        ("Watchlist", "DELETE", "/api/watchlist/<symbol>", "Remove from watchlist"),
+        ("Watchlist", "GET", "/api/watchlist/groups", "Named watchlist groups"),
+        ("Watchlist", "POST", "/api/watchlist/groups", "Create group"),
+        ("Watchlist", "POST/DELETE", "/api/watchlist/groups/<id>/members[/<symbol>]", "Group membership"),
+        ("Watchlist", "GET", "/api/watchlist/digest", "Watchlist quotes + 30d forecasts + nearest alerts"),
+        ("Portfolio", "GET", "/api/portfolio", "Holdings, totals, FX-converted combined totals"),
+        ("Portfolio", "POST", "/api/portfolio", "Add/average a holding"),
+        ("Portfolio", "DELETE", "/api/portfolio/<symbol>", "Remove holding"),
+        ("Portfolio", "GET", "/api/portfolio/forecast?horizon=", "Forecast value per holding + per-currency totals"),
+        ("Portfolio", "GET", "/api/portfolio/drift", "Equal-weight drift + suggested trades"),
+        ("Portfolio", "GET", "/api/portfolio/sector-allocation", "Sector weights per currency (+combined USD)"),
+        ("Portfolio", "GET", "/api/portfolio/risk", "Volatility/drawdown/beta + equity curve"),
+        ("Portfolio", "GET", "/api/portfolio/backtest?fast=&slow=&fee=", "SMA backtest on the whole portfolio"),
+        ("Portfolio", "GET", "/api/portfolio/tax-buckets", "≤365d vs >365d unrealised gains"),
+        ("Alerts", "GET/POST", "/api/alerts", "List / create price alerts"),
+        ("Alerts", "PATCH/DELETE", "/api/alerts/<id>", "Reactivate/deactivate / delete alert"),
+        ("Notifications", "GET", "/api/notifications?unread=&limit=&offset=", "Notification center feed"),
+        ("Notifications", "POST", "/api/notifications/<id>/read", "Mark one read"),
+        ("Notifications", "POST", "/api/notifications/read-all", "Mark all read"),
+        ("Reports", "GET", "/api/reports/portfolio.csv", "Holdings CSV"),
+        ("Reports", "GET", "/api/reports/predictions.csv?market=&horizon=", "Forecasts CSV"),
+        ("Reports", "GET", "/api/reports/alerts.csv", "Alerts CSV"),
+        ("Reports", "GET", "/api/reports/accuracy.csv", "Accuracy by symbol CSV"),
+        ("Reports", "GET", "/api/reports/model-accuracy.csv", "Per-model accuracy CSV"),
+        ("Reports", "GET", "/api/reports/relative-accuracy.csv", "Relative-signal accuracy CSV"),
+        ("Reports", "GET", "/api/reports/earnings-coverage.csv", "Earnings interval coverage CSV"),
+        ("Digest", "GET", "/api/digest?horizon=", "Combined watchlist+forecast+accuracy+leaders"),
+        ("Digest", "POST", "/api/digests/snapshot", "Save a digest snapshot now"),
+        ("Digest", "GET", "/api/digests/snapshots?limit=", "Past snapshots"),
+        ("Digest", "GET", "/api/digests/compare", "Week-over-week deltas between latest snapshots"),
+        ("Fundamentals", "GET", "/api/stocks/<symbol>/fundamentals", "Market cap/P/E/yield/analyst targets (cached)"),
+        ("Fundamentals", "POST", "/api/stocks/<symbol>/fundamentals/refresh", "Refresh from Yahoo"),
+        ("Fundamentals", "POST", "/api/fundamentals/refresh?market=", "Bulk refresh"),
+        ("Earnings", "GET", "/api/stocks/<symbol>/earnings", "Next/last earnings, surprise stats (cached)"),
+        ("Earnings", "POST", "/api/stocks/<symbol>/earnings/refresh", "Refresh earnings for one symbol"),
+        ("Earnings", "POST", "/api/earnings/refresh?market=", "Bulk earnings refresh"),
+        ("Earnings", "GET", "/api/earnings-coverage?market=", "Raw vs widened interval coverage at earnings"),
+        ("Earnings", "GET", "/api/earnings-reactions?market=", "Avg earnings-day moves + 5d drift"),
+        ("Dividends", "GET", "/api/stocks/<symbol>/dividend", "Next ex-dividend date (cached)"),
+        ("Dividends", "POST", "/api/stocks/<symbol>/dividend/refresh", "Refresh dividend for one symbol"),
+        ("Dividends", "POST", "/api/dividends/refresh?market=", "Bulk dividend refresh"),
+        ("Dividends", "GET", "/api/dividends/upcoming?days=", "Upcoming ex-dates calendar"),
+        ("News", "GET", "/api/stocks/<symbol>/news", "Cached headlines + keyword sentiment"),
+        ("News", "POST", "/api/stocks/<symbol>/news/refresh", "Refresh headlines"),
+        ("Account", "GET", "/api/account/settings", "User settings"),
+        ("Account", "PUT", "/api/account/settings", "Update settings (validated)"),
+        ("Account", "GET/POST", "/api/account/api-keys", "List / create API keys (plain key shown once)"),
+        ("Account", "DELETE", "/api/account/api-keys/<id>", "Revoke API key"),
+        ("Account", "GET", "/api/export", "Download all your data as JSON"),
+        ("Account", "POST", "/api/import", "Import exported JSON (invalid entries skipped)"),
+        ("Account", "GET", "/api/data-quality", "Per-symbol source/history/cache freshness"),
+    ]
+
+    @app.get("/api/docs.json")
+    def api_docs_json():
+        return jsonify([{"group": g, "method": m, "path": p, "description": d}
+                        for g, m, p, d in ENDPOINTS])
+
+    @app.get("/api-docs")
+    def api_docs_page():
+        return render_template("api_docs.html")
+
     @app.errorhandler(404)
     def not_found(_err):
         if request.path.startswith("/api/"):

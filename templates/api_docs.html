@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}API Docs — Stock Tracker{% endblock %}
+{% block content %}
+<h1>API Documentation</h1>
+<p class="muted">All endpoints require login (session cookie) or an <code>X-API-Key</code> header
+(created on the Account page). Self-hosted — no external docs assets.</p>
+<div class="toolbar">
+  <input id="filter" type="search" placeholder="Filter endpoints…">
+  <span id="count" class="muted"></span>
+</div>
+<div id="docs"><p class="muted">Loading…</p></div>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/api_docs.js') }}"></script>{% endblock %}
