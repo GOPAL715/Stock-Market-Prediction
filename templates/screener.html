@@ -21,6 +21,12 @@ change and trend. Runs on the same ensemble forecasts as the Predictions page.</
     <option value="bearish">Bearish</option>
     <option value="neutral">Neutral</option>
   </select>
+  <select name="sector">
+    <option value="any">Any sector</option>
+    <option>Technology</option><option>Finance</option><option>Consumer</option>
+    <option>Energy</option><option>Automotive</option><option>Healthcare</option>
+    <option>Conglomerate</option>
+  </select>
   <select name="confidence">
     <option value="any">Any confidence</option>
     <option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option>
@@ -58,10 +64,10 @@ change and trend. Runs on the same ensemble forecasts as the Predictions page.</
 
 <table class="stocks">
   <thead><tr>
-    <th>Symbol</th><th>Company</th><th>Market</th><th>Price</th><th>Day %</th>
+    <th>Symbol</th><th>Company</th><th>Sector</th><th>Market</th><th>Price</th><th>Day %</th>
     <th>Predicted %</th><th>Signal</th><th>RSI</th><th>Trend</th><th>Confidence</th><th>Mkt cap</th><th>P/E</th>
   </tr></thead>
-  <tbody id="rows"><tr><td colspan="12">Running screener…</td></tr></tbody>
+  <tbody id="rows"><tr><td colspan="13">Running screener…</td></tr></tbody>
 </table>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='js/screener.js') }}"></script>{% endblock %}

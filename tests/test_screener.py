@@ -50,6 +50,15 @@ class TestScreenerApi(unittest.TestCase):
                    "min_change_pct=5&max_change_pct=-5", "min_rsi=abc"):
             self.assertEqual(self.get(qs).status_code, 400, qs)
 
+    def test_sector_filter(self):
+        data = self.get("sector=Technology").get_json()
+        self.assertEqual(data["count"], 11)
+        self.assertTrue(all(r["sector"] == "Technology" for r in data["results"]))
+        india_fin = self.get("sector=Finance&market=IN").get_json()
+        self.assertTrue(all(r["country"] == "IN" and r["sector"] == "Finance"
+                            for r in india_fin["results"]))
+        self.assertEqual(self.get("sector=Wizardry").status_code, 400)
+
     def test_screener_page_loads(self):
         self.assertEqual(self.client.get("/screener").status_code, 200)
 

@@ -18,11 +18,11 @@ async function run() {
   document.querySelector("#count").textContent =
     `${data.count} match${data.count === 1 ? "" : "es"} · ${data.horizon_days}d horizon`;
   const rows = document.querySelector("#rows");
-  rows.innerHTML = data.results.length ? "" : "<tr><td colspan='12'>No stocks match these filters.</td></tr>";
+  rows.innerHTML = data.results.length ? "" : "<tr><td colspan='13'>No stocks match these filters.</td></tr>";
   for (const r of data.results) {
     const tr = document.createElement("tr");
     tr.innerHTML = `
-      <td><a href="/stock/${r.symbol}">${r.symbol}</a></td><td>${r.name}</td>
+      <td><a href="/stock/${r.symbol}">${r.symbol}</a></td><td>${r.name}</td><td>${r.sector}</td>
       <td>${r.country === "IN" ? "India" : "US"}</td><td>${fmt(r.price, r.currency)} → ${fmt(r.predicted_price, r.currency)}</td>
       <td class="${r.day_change_pct >= 0 ? "up" : "down"}">${sign(r.day_change_pct)}%</td>
       <td class="${r.change_pct >= 0 ? "up" : "down"}">${sign(r.change_pct)}%</td>

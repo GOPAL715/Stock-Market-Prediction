@@ -277,6 +277,10 @@ class MarketEngine:
     def symbols():
         return list(UNIVERSE)
 
+    @staticmethod
+    def sectors():
+        return sorted({v[1] for v in UNIVERSE.values()})
+
     def has(self, symbol):
         return symbol in UNIVERSE
 

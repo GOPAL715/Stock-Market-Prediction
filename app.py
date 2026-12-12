@@ -646,6 +646,7 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         signal = request.args.get("signal", "any").lower()
         confidence = request.args.get("confidence", "any").lower()
         trend = request.args.get("trend", "any").lower()
+        sector = request.args.get("sector", "any").lower()
         sort = request.args.get("sort", "change_pct")
         order = request.args.get("order", "desc")
         if horizon not in HORIZONS:
@@ -656,6 +657,8 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             return jsonify(error="signal must be any, Bullish, Bearish or Neutral"), 400
         if confidence not in {"any", "high", "medium", "low"}:
             return jsonify(error="confidence must be any, High, Medium or Low"), 400
+        if sector != "any" and sector not in {s.lower() for s in market.sectors()}:
+            return jsonify(error=f"sector must be any or one of {market.sectors()}"), 400
         if sort not in {"change_pct", "price", "rsi_14", "day_change_pct",
                         "market_cap", "pe_ratio"}:
             return jsonify(error="sort must be change_pct, price, rsi_14, "
@@ -688,6 +691,8 @@ def create_app(db_path="stock.db", market=None, start_live=True,
                 continue
             if trend != "any" and ind["trend"].lower() != trend:
                 continue
+            if sector != "any" and quote["sector"].lower() != sector:
+                continue
             if min_rsi is not None and ind["rsi_14"] < min_rsi:
                 continue
             if max_rsi is not None and ind["rsi_14"] > max_rsi:
@@ -711,6 +716,7 @@ def create_app(db_path="stock.db", market=None, start_live=True,
                 continue
             rows.append({
                 "symbol": quote["symbol"], "name": quote["name"],
+                "sector": quote["sector"],
                 "country": quote["country"], "market": quote["market"],
                 "currency": quote["currency"], "price": quote["price"],
                 "day_change_pct": quote["change_pct"],
