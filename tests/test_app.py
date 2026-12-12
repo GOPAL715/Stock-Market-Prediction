@@ -173,6 +173,23 @@ class TestApp(unittest.TestCase):
         inr = data["by_currency"]["INR"]["holdings"][0]
         self.assertEqual(inr["drift_pct"], 0.0)
 
+    def test_currency_conversion(self):
+        f2 = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f2.close()
+        fake_idx = lambda: [{"name": "USD/INR", "symbol": "USDINR=X",
+                             "price": 88.0, "change_pct": 0.0}]
+        client = create_app(db_path=f2.name, market=MarketEngine(), start_live=False,
+                            auth_required=False, indices_fetcher=fake_idx).test_client()
+        client.get("/api/indices")  # warm the FX cache
+        client.post("/api/portfolio", json={"symbol": "AAPL", "qty": 1, "buy_price": 100})
+        client.post("/api/portfolio", json={"symbol": "RELIANCE", "qty": 1, "buy_price": 100})
+        data = client.get("/api/portfolio").get_json()
+        self.assertEqual(data["fx_rate_usdinr"], 88.0)
+        usd = next(h["value"] for h in data["holdings"] if h["currency"] == "USD")
+        inr = next(h["value"] for h in data["holdings"] if h["currency"] == "INR")
+        self.assertAlmostEqual(data["total_value_inr"], inr + usd * 88.0, delta=0.1)
+        self.assertAlmostEqual(data["total_value_usd"], usd + inr / 88.0, delta=0.1)
+
     def test_portfolio_validation(self):
         self.assertEqual(self.client.post("/api/portfolio",
                          json={"symbol": "NOPE", "qty": 1}).status_code, 400)

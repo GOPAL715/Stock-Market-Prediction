@@ -9,6 +9,8 @@ async function load() {
   document.querySelector("#summary").innerHTML = [
     ["Total value", fmt(p.total_value, cur)], ["Total cost", fmt(p.total_cost, cur)],
     ["P&L", `<span class="${p.total_pnl >= 0 ? "up" : "down"}">${sign(p.total_pnl)} (${sign(p.total_pnl_pct)}%)</span>`],
+    ...(p.total_value_inr != null ? [["Combined (INR)", fmt(p.total_value_inr, "INR")],
+                                    ["Combined (USD)", fmt(p.total_value_usd, "USD")]] : []),
   ].map(([k, v]) => `<div class="card"><h3>${k}</h3><div class="value">${v}</div></div>`).join("");
   const rows = document.querySelector("#rows");
   rows.innerHTML = p.holdings.length ? "" : "<tr><td colspan='8'>No holdings yet — add one below.</td></tr>";

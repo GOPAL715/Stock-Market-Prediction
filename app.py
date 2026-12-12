@@ -853,6 +853,13 @@ def create_app(db_path="stock.db", market=None, start_live=True,
                 rows.append((h, quote))
         return rows
 
+    def usdinr_rate():
+        """Cached USDINR rate from the indices snapshot (None until warmed)."""
+        for row in _index_cache.get("data", []):
+            if row.get("symbol") == "USDINR=X":
+                return row.get("price")
+        return None
+
     def portfolio_summary():
         holdings, total_value, total_cost = [], 0.0, 0.0
         for h, quote in portfolio_rows():
@@ -872,12 +879,18 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         for h in holdings:
             h["weight_pct"] = round(h["value"] / total_value * 100, 2) if total_value else 0.0
         pnl = total_value - total_cost
+        rate = usdinr_rate()
+        usd_value = sum(h["value"] for h in holdings if h["currency"] == "USD")
+        inr_value = sum(h["value"] for h in holdings if h["currency"] == "INR")
         return {
             "holdings": holdings,
             "total_value": round(total_value, 2),
             "total_cost": round(total_cost, 2),
             "total_pnl": round(pnl, 2),
             "total_pnl_pct": round(pnl / total_cost * 100, 2) if total_cost else 0.0,
+            "fx_rate_usdinr": rate,
+            "total_value_inr": round(inr_value + usd_value * rate, 2) if rate else None,
+            "total_value_usd": round(usd_value + inr_value / rate, 2) if rate else None,
         }
 
     @app.get("/api/portfolio")
@@ -938,8 +951,18 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             bucket["confidence_weighted_change_pct"] = round(
                 conf_wchange.get(cur, 0.0) / conf_wsum[cur], 2) if conf_wsum.get(cur) else 0.0
         holdings.sort(key=lambda r: r["predicted_value"], reverse=True)
+        rate = usdinr_rate()
+        combined = None
+        if rate:
+            usd_pred = by_currency.get("USD", {}).get("predicted_value", 0.0)
+            inr_pred = by_currency.get("INR", {}).get("predicted_value", 0.0)
+            combined = {
+                "INR": round(inr_pred + usd_pred * rate, 2),
+                "USD": round(usd_pred + inr_pred / rate, 2),
+            }
         return {"horizon_days": horizon, "holdings": holdings,
                 "by_currency": by_currency,
+                "fx_rate_usdinr": rate, "combined_predicted": combined,
                 "disclaimer": "Statistical forecast — not financial advice."}
 
     @app.get("/api/portfolio/forecast")
