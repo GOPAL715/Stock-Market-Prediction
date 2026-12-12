@@ -1232,6 +1232,38 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         return jsonify(generated_at=datetime.now().isoformat(timespec="seconds"),
                        **portfolio_risk(market, summary["holdings"]))
 
+    @app.get("/api/portfolio/tax-buckets")
+    def api_tax_buckets():
+        """Unrealised gains split ≤365d vs >365d holding period, per currency.
+        Holding-period buckets are indicative only — not tax advice."""
+        today = datetime.now().date()
+        rows, groups = [], {}
+        for h, quote in portfolio_rows():
+            bought = (h.get("bought_at") or "")[:10]
+            try:
+                days = (today - datetime.strptime(bought, "%Y-%m-%d").date()).days \
+                    if bought else None
+            except ValueError:
+                days = None
+            bucket = "long (>365d)" if days is not None and days > 365 else "short (≤365d)"
+            value = round(quote["price"] * h["qty"], 2)
+            cost = round(h["avg_buy_price"] * h["qty"], 2)
+            gain = round(value - cost, 2)
+            rows.append({
+                "symbol": h["symbol"], "name": quote["name"],
+                "country": quote["country"], "currency": quote["currency"],
+                "bought_at": bought or None, "holding_days": days,
+                "bucket": bucket, "cost": cost, "value": value, "gain": gain,
+            })
+            g = groups.setdefault(quote["currency"], {}).setdefault(
+                bucket, {"cost": 0.0, "value": 0.0, "gain": 0.0, "holdings": 0})
+            g["cost"] = round(g["cost"] + cost, 2)
+            g["value"] = round(g["value"] + value, 2)
+            g["gain"] = round(g["gain"] + gain, 2)
+            g["holdings"] += 1
+        return jsonify(by_currency=groups, holdings=rows,
+                       disclaimer="Holding-period buckets are indicative only — not tax advice.")
+
     @app.post("/api/portfolio")
     def api_holding_add():
         data = request.get_json(silent=True) or {}

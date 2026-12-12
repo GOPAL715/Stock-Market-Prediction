@@ -208,6 +208,23 @@ class TestApp(unittest.TestCase):
         self.assertGreater(len(usd["curve"]), 10)
         self.assertIn("INR", data["by_currency"])
 
+    def test_tax_buckets(self):
+        import sqlite3
+        from datetime import date, timedelta
+
+        self.client.post("/api/portfolio", json={"symbol": "AAPL", "qty": 2, "buy_price": 100})
+        self.client.post("/api/portfolio", json={"symbol": "RELIANCE", "qty": 2, "buy_price": 100})
+        # Backdate RELIANCE purchase by 800 days directly in the DB.
+        conn = sqlite3.connect(self.client.application.config["STORE"].path)
+        old = (date.today() - timedelta(days=800)).isoformat()
+        conn.execute("UPDATE holdings SET bought_at = ? WHERE symbol = 'RELIANCE'", (old,))
+        conn.commit(); conn.close()
+        data = self.client.get("/api/portfolio/tax-buckets").get_json()
+        by_sym = {r["symbol"]: r for r in data["holdings"]}
+        self.assertEqual(by_sym["AAPL"]["bucket"], "short (≤365d)")
+        self.assertEqual(by_sym["RELIANCE"]["bucket"], "long (>365d)")
+        self.assertIn("long (>365d)", data["by_currency"]["INR"])
+
     def test_portfolio_validation(self):
         self.assertEqual(self.client.post("/api/portfolio",
                          json={"symbol": "NOPE", "qty": 1}).status_code, 400)

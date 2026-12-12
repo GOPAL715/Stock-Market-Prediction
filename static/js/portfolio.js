@@ -171,7 +171,20 @@ async function loadRisk() {
   } catch { /* risk is best-effort */ }
 }
 
+async function loadTax() {
+  try {
+    const d = await (await fetch("/api/portfolio/tax-buckets")).json();
+    document.querySelector("#taxRows").innerHTML = (d.holdings || []).length
+      ? d.holdings.map((r) => `<tr><td><a href="/stock/${r.symbol}">${r.symbol}</a></td>
+          <td>${r.bucket}</td><td>${r.bought_at ?? "unknown"}</td>
+          <td>${fmt(r.cost, r.currency)}</td><td>${fmt(r.value, r.currency)}</td>
+          <td class="${r.gain >= 0 ? "up" : "down"}">${sign(r.gain)}</td></tr>`).join("")
+      : "<tr><td colspan='6'>No holdings.</td></tr>";
+  } catch { /* tax table is best-effort */ }
+}
+
 loadRisk();
+loadTax();
 load();
 loadDrift();
 loadSectorAllocation();

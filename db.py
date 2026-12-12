@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+from datetime import date
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS watchlist (
@@ -16,6 +17,7 @@ CREATE TABLE IF NOT EXISTS holdings (
     qty REAL NOT NULL CHECK (qty > 0),
     avg_buy_price REAL NOT NULL CHECK (avg_buy_price > 0),
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    bought_at TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (user_id, symbol)
 );
 CREATE TABLE IF NOT EXISTS users (
@@ -168,6 +170,9 @@ class Store:
                 "INSERT OR IGNORE INTO holdings (user_id, symbol, qty, avg_buy_price, updated_at) "
                 "SELECT 0, symbol, qty, avg_buy_price, updated_at FROM holdings_old")
             conn.execute("DROP TABLE holdings_old")
+        if "bought_at" not in cols("holdings"):
+            conn.execute(
+                "ALTER TABLE holdings ADD COLUMN bought_at TEXT NOT NULL DEFAULT ''")
         if "user_id" not in cols("alerts"):
             conn.execute(
                 "ALTER TABLE alerts ADD COLUMN user_id INTEGER NOT NULL DEFAULT 0")
@@ -265,7 +270,7 @@ class Store:
     def holdings(self, user_id=0):
         with self._connect() as conn:
             return [dict(r) for r in conn.execute(
-                "SELECT symbol, qty, avg_buy_price FROM holdings "
+                "SELECT symbol, qty, avg_buy_price, bought_at FROM holdings "
                 "WHERE user_id = ? ORDER BY symbol", (user_id,))]
 
     def holding_add(self, symbol, qty, buy_price, user_id=0):
@@ -276,8 +281,9 @@ class Store:
                 "WHERE user_id = ? AND symbol = ?", (user_id, symbol)).fetchone()
             if row is None:
                 conn.execute(
-                    "INSERT INTO holdings (user_id, symbol, qty, avg_buy_price) "
-                    "VALUES (?, ?, ?, ?)", (user_id, symbol, qty, buy_price))
+                    "INSERT INTO holdings (user_id, symbol, qty, avg_buy_price, bought_at) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (user_id, symbol, qty, buy_price, date.today().isoformat()))
             else:
                 total_qty = row["qty"] + qty
                 avg = (row["qty"] * row["avg_buy_price"] + qty * buy_price) / total_qty
