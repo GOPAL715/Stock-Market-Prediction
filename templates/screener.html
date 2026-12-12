@@ -51,6 +51,7 @@ change and trend. Runs on the same ensemble forecasts as the Predictions page.</
   <label>Mkt cap ≤ <input name="max_market_cap" type="number" step="any" placeholder="local ccy"></label>
   <label>P/E min <input name="min_pe" type="number" step="any" placeholder="any"></label>
   <label>P/E max <input name="max_pe" type="number" step="any" placeholder="any"></label>
+  <label>Earnings within <input name="earnings_within_days" type="number" step="1" min="0" placeholder="days"></label>
   <label>Sort
     <select name="sort">
       <option value="change_pct">Predicted %</option>
@@ -72,9 +73,9 @@ change and trend. Runs on the same ensemble forecasts as the Predictions page.</
 <table class="stocks">
   <thead><tr>
     <th>Symbol</th><th>Company</th><th>Sector</th><th>Market</th><th>Price</th><th>Day %</th>
-    <th>Predicted %</th><th>Signal</th><th>RSI</th><th>Trend</th><th>Confidence</th><th>Mkt cap</th><th>P/E</th><th>Vs sector</th>
+    <th>Predicted %</th><th>Signal</th><th>RSI</th><th>Trend</th><th>Confidence</th><th>Mkt cap</th><th>P/E</th><th>Vs sector</th><th>Earnings</th>
   </tr></thead>
-  <tbody id="rows"><tr><td colspan="14">Running screener…</td></tr></tbody>
+  <tbody id="rows"><tr><td colspan="15">Running screener…</td></tr></tbody>
 </table>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='js/screener.js') }}"></script>{% endblock %}

@@ -20,7 +20,8 @@ from flask import (Flask, Response, jsonify, redirect, render_template,
 from alerts import CONDITIONS, condition_met, enrich as enrich_alert
 from auth import hash_password, verify_password
 from db import Store
-from fundamentals import FundamentalsCache, fetch_fundamentals as _fetch_fundamentals_yahoo
+from fundamentals import (FundamentalsCache, fetch_earnings as _fetch_earnings_yahoo,
+                          fetch_fundamentals as _fetch_fundamentals_yahoo)
 from market import MarketEngine
 from prediction import HORIZONS, predict_symbol
 from tracking import backfill as backfill_predictions
@@ -31,7 +32,7 @@ from tracking import (compare_snapshots, log_live_predictions, model_accuracy,
 
 def create_app(db_path="stock.db", market=None, start_live=True,
                market_mode="simulated", fetcher=None, auth_required=True,
-               fundamentals_fetcher=None):
+               fundamentals_fetcher=None, earnings_fetcher=None):
     app = Flask(__name__)
     # Sessions sign cookies with this — set STOCK_SECRET_KEY in production.
     app.secret_key = os.environ.get("STOCK_SECRET_KEY", "dev-only-change-me-in-production")
@@ -54,6 +55,8 @@ def create_app(db_path="stock.db", market=None, start_live=True,
     fundamentals_cache = FundamentalsCache(db_path)
     fund_data = fundamentals_cache.load_all()
     app.config["FUNDAMENTALS"] = fund_data
+    earnings_data = fundamentals_cache.load_all_earnings()
+    app.config["EARNINGS"] = earnings_data
 
     def refresh_fundamentals(symbol):
         fetcher = fundamentals_fetcher or _fetch_fundamentals_yahoo
@@ -118,6 +121,7 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         return True
 
     _fund_state = {"running": False}
+    _earn_state = {"running": False}
 
     def fundamentals_due(max_age_hours=24):
         cutoff = datetime.now() - timedelta(hours=max_age_hours)
@@ -205,16 +209,80 @@ def create_app(db_path="stock.db", market=None, start_live=True,
                 created = True
         return created
 
+    def earnings_days(symbol):
+        """(row, days_to_earnings|None) for a symbol from the cache."""
+        row = earnings_data.get(symbol.upper())
+        if not row or not row.get("next_earnings_date"):
+            return row, None
+        try:
+            d = datetime.strptime(row["next_earnings_date"], "%Y-%m-%d").date()
+        except ValueError:
+            return row, None
+        return row, (d - datetime.now().date()).days
+
+    def refresh_earnings(symbol):
+        fetcher = earnings_fetcher or _fetch_earnings_yahoo
+        data = fetcher({symbol: market.get(symbol)["currency"]}) or {}
+        row = data.get(symbol.upper())
+        if not row:
+            return None
+        saved = fundamentals_cache.save_earnings(symbol, row)
+        earnings_data[symbol.upper()] = saved
+        return saved
+
+    def maybe_refresh_earnings(force=False, threaded=False):
+        """Refresh earnings dates when missing or >7 days old."""
+        if _fund_state["running"] or _earn_state["running"]:
+            return False
+        cutoff = datetime.now() - timedelta(days=7)
+        due = force
+        if not due:
+            for symbol in market.symbols():
+                row = earnings_data.get(symbol)
+                if not row or not row.get("fetched_at"):
+                    due = True
+                    break
+                try:
+                    if datetime.fromisoformat(row["fetched_at"]) < cutoff:
+                        due = True
+                        break
+                except ValueError:
+                    due = True
+                    break
+        if not due:
+            return False
+
+        def work():
+            try:
+                fetcher = earnings_fetcher or _fetch_earnings_yahoo
+                quotes = market.list_all()
+                data = fetcher({q["symbol"]: q["currency"] for q in quotes}) or {}
+                for sym, row in data.items():
+                    earnings_data[sym.upper()] = fundamentals_cache.save_earnings(sym, row)
+            except Exception:
+                pass
+            finally:
+                _earn_state["running"] = False
+
+        if threaded:
+            _earn_state["running"] = True
+            threading.Thread(target=work, daemon=True).start()
+        else:
+            work()
+        return True
+
     def _on_tick():
         evaluate_alerts_now()
         maybe_log_live_predictions()
         maybe_refresh_fundamentals(threaded=True)
+        maybe_refresh_earnings(threaded=True)
         maybe_snapshot_digest()
 
     market.on_tick = _on_tick
     app.config["EVALUATE_ALERTS"] = evaluate_alerts_now
     app.config["LOG_LIVE_PREDICTIONS"] = maybe_log_live_predictions
     app.config["REFRESH_FUNDAMENTALS"] = maybe_refresh_fundamentals
+    app.config["REFRESH_EARNINGS"] = maybe_refresh_earnings
     app.config["SNAPSHOT_DIGEST"] = maybe_snapshot_digest
     if start_live:
         market.start()
@@ -260,6 +328,20 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             payload["sector_relative"] = None
         return payload
 
+    def enrich_earnings(symbol, payload):
+        """Add 'earnings': next results date and which horizons cross it."""
+        row, days = earnings_days(symbol)
+        if not row or days is None:
+            payload["earnings"] = None
+            return payload
+        payload["earnings"] = {
+            "next_date": row.get("next_earnings_date"),
+            "days_to": days,
+            "eps_estimate": row.get("eps_estimate"),
+            "crosses_horizon": {str(h): days <= h for h in HORIZONS},
+        }
+        return payload
+
     def get_prediction(symbol):
         hit = _pred_cache.get(symbol)
         if hit and hit[0] > time.time():
@@ -268,6 +350,7 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         payload = predict_symbol(symbol, market.closes(symbol),
                                  quote["price"], quote=quote)
         payload = enrich_sector_relative(symbol, payload, quote)
+        payload = enrich_earnings(symbol, payload)
         try:  # log the live forecast for later accuracy scoring (best-effort)
             dated = market.dated_closes(symbol)
             if dated:
@@ -469,6 +552,8 @@ def create_app(db_path="stock.db", market=None, start_live=True,
                 "sector_relative_signal": (
                     ((p.get("sector_relative") or {}).get("by_horizon") or {})
                     .get(str(horizon), {}).get("signal")),
+                "next_earnings_date": (p.get("earnings") or {}).get("next_date"),
+                "days_to_earnings": (p.get("earnings") or {}).get("days_to"),
                 "directional_accuracy_pct":
                     p["backtest"]["ensemble"]["directional_accuracy_pct"],
             })
@@ -777,6 +862,45 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             updated += 1
         return jsonify(market=market_filter, updated=updated, symbols=len(quotes))
 
+    def earnings_payload(symbol):
+        row, days = earnings_days(symbol)
+        return {
+            "symbol": symbol,
+            "next_earnings_date": (row or {}).get("next_earnings_date"),
+            "eps_estimate": (row or {}).get("eps_estimate"),
+            "days_to": days,
+            "fetched_at": (row or {}).get("fetched_at"),
+            "cached": bool(row),
+        }
+
+    @app.get("/api/stocks/<symbol>/earnings")
+    def api_earnings(symbol):
+        if not market.has(symbol.upper()):
+            return jsonify(error="Unknown symbol"), 404
+        return jsonify(earnings_payload(symbol.upper()))
+
+    @app.post("/api/stocks/<symbol>/earnings/refresh")
+    def api_earnings_refresh(symbol):
+        if not market.has(symbol.upper()):
+            return jsonify(error="Unknown symbol"), 404
+        if refresh_earnings(symbol.upper()) is None:
+            return jsonify(error="Earnings data unavailable from provider"), 502
+        return jsonify(earnings_payload(symbol.upper()))
+
+    @app.post("/api/earnings/refresh")
+    def api_earnings_refresh_bulk():
+        market_filter = request.args.get("market", "ALL").upper()
+        if market_filter not in {"ALL", "US", "IN"}:
+            return jsonify(error="market must be ALL, US or IN"), 400
+        fetcher = earnings_fetcher or _fetch_earnings_yahoo
+        quotes = market.list_all(market=market_filter)
+        data = fetcher({q["symbol"]: q["currency"] for q in quotes}) or {}
+        updated = 0
+        for sym, row in data.items():
+            earnings_data[sym.upper()] = fundamentals_cache.save_earnings(sym, row)
+            updated += 1
+        return jsonify(market=market_filter, updated=updated, symbols=len(quotes))
+
     # -- API: screener ---------------------------------------------------------
     @app.get("/api/screener")
     def api_screener():
@@ -795,6 +919,7 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             min_change, max_change = num("min_change_pct"), num("max_change_pct")
             min_cap, max_cap = num("min_market_cap"), num("max_market_cap")
             min_pe, max_pe = num("min_pe"), num("max_pe")
+            earn_within = num("earnings_within_days")
         except ValueError as exc:
             return jsonify(error=str(exc)), 400
         market_filter = request.args.get("market", "ALL").upper()
@@ -835,6 +960,8 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             return jsonify(error="min_market_cap must not exceed max_market_cap"), 400
         if min_pe is not None and max_pe is not None and min_pe > max_pe:
             return jsonify(error="min_pe must not exceed max_pe"), 400
+        if earn_within is not None and earn_within < 0:
+            return jsonify(error="earnings_within_days must be >= 0"), 400
 
         rows = []
         for quote in market.list_all(market=market_filter):
@@ -877,6 +1004,9 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             if max_pe is not None and (fund.get("pe_ratio") is None
                                        or fund["pe_ratio"] > max_pe):
                 continue
+            earn_row, earn_days = earnings_days(quote["symbol"])
+            if earn_within is not None and (earn_days is None or earn_days > earn_within):
+                continue
             rows.append({
                 "symbol": quote["symbol"], "name": quote["name"],
                 "sector": quote["sector"],
@@ -895,6 +1025,8 @@ def create_app(db_path="stock.db", market=None, start_live=True,
                 "dividend_yield": fund.get("dividend_yield"),
                 "sector_relative_change_pct": rel["relative_change_pct"] if rel else None,
                 "sector_relative_signal": rel["signal"] if rel else None,
+                "next_earnings_date": (earn_row or {}).get("next_earnings_date"),
+                "days_to_earnings": earn_days,
                 "data_source": quote["data_source"], "real": quote["real"],
             })
         if sort in {"market_cap", "pe_ratio", "sector_relative_change_pct"}:  # unknowns last
@@ -1066,7 +1198,8 @@ def create_app(db_path="stock.db", market=None, start_live=True,
                              "predicted_price", "change_pct", "low", "high",
                              "signal", "confidence", "directional_accuracy_pct",
                              "sector_relative_change_pct",
-                             "sector_relative_signal", "data_source"], rows)
+                             "sector_relative_signal", "next_earnings_date",
+                             "days_to_earnings", "data_source"], rows)
 
     @app.get("/api/reports/alerts.csv")
     def report_alerts():

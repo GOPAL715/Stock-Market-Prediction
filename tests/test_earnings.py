@@ -1,0 +1,66 @@
+import tempfile
+import unittest
+from datetime import date, timedelta
+
+from app import create_app
+from market import MarketEngine
+
+
+def fake_earnings(symbol_currency):
+    out = {}
+    for sym in symbol_currency:
+        if sym == "AAPL":
+            out[sym] = {"next_earnings_date": (date.today() + timedelta(days=10)).isoformat(),
+                        "eps_estimate": 1.5}
+        elif sym == "RELIANCE":
+            out[sym] = {"next_earnings_date": (date.today() + timedelta(days=60)).isoformat(),
+                        "eps_estimate": 30.0}
+    return out
+
+
+class TestEarnings(unittest.TestCase):
+    def setUp(self):
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        self.app = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                              auth_required=False, earnings_fetcher=fake_earnings)
+        self.client = self.app.test_client()
+
+    def test_refresh_and_get(self):
+        before = self.client.get("/api/stocks/AAPL/earnings").get_json()
+        self.assertFalse(before["cached"])
+        res = self.client.post("/api/stocks/AAPL/earnings/refresh")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.get_json()["days_to"], 10)
+        self.assertEqual(self.client.post(
+            "/api/stocks/NOPE/earnings/refresh").status_code, 404)
+
+    def test_prediction_payload_earnings(self):
+        self.client.post("/api/stocks/AAPL/earnings/refresh")
+        p = self.client.get("/api/stocks/AAPL/prediction").get_json()
+        self.assertEqual(p["earnings"]["days_to"], 10)
+        self.assertEqual(p["earnings"]["eps_estimate"], 1.5)
+        self.assertTrue(p["earnings"]["crosses_horizon"]["30"])
+        self.assertFalse(p["earnings"]["crosses_horizon"]["7"])
+
+    def test_bulk_and_screener_filter(self):
+        res = self.client.post("/api/earnings/refresh?market=ALL").get_json()
+        self.assertEqual(res["updated"], 2)  # fake provider knows AAPL+RELIANCE only
+        rows = self.client.get("/api/screener?earnings_within_days=30").get_json()["results"]
+        self.assertEqual([r["symbol"] for r in rows], ["AAPL"])
+        self.assertEqual(self.client.get(
+            "/api/screener?earnings_within_days=-1").status_code, 400)
+
+    def test_scheduler_due_logic(self):
+        fn = self.app.config["REFRESH_EARNINGS"]
+        self.assertTrue(fn())   # nothing cached -> due (refresh runs sync here)
+        # Fake provider only covers 2 symbols; mark the rest fresh manually.
+        data = self.app.config["EARNINGS"]
+        from datetime import datetime
+        for sym in MarketEngine().symbols():
+            data.setdefault(sym, {"fetched_at": datetime.now().isoformat()})
+        self.assertFalse(fn())  # all fresh -> not due
+
+
+if __name__ == "__main__":
+    unittest.main()

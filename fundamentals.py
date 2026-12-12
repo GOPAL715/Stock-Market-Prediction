@@ -6,8 +6,9 @@ Values are in each symbol's listing currency (USD for US, INR for India);
 dividend_yield is a percentage (e.g. 1.81 means 1.81%).
 """
 
+import math
 import sqlite3
-from datetime import datetime
+from datetime import date, datetime
 
 
 def fetch_fundamentals(symbol_currency):
@@ -40,16 +41,50 @@ def fetch_fundamentals(symbol_currency):
     return out
 
 
+def fetch_earnings(symbol_currency):
+    """{symbol: currency} -> {symbol: {next_earnings_date, eps_estimate}}."""
+    import yfinance as yf  # lazy: only needed when refreshing
+
+    from realdata import yahoo_symbol
+
+    today = date.today()
+    out = {}
+    for symbol, currency in symbol_currency.items():
+        try:
+            frame = yf.Ticker(yahoo_symbol(symbol, currency)).earnings_dates
+        except Exception:
+            continue
+        if frame is None or len(frame) == 0:
+            continue
+        best = None
+        for idx, row in frame.iterrows():
+            try:
+                d = idx.date()
+            except Exception:
+                continue
+            if d >= today and (best is None or d < best[0]):
+                eps = row.get("EPS Estimate")
+                eps = float(eps) if eps is not None and math.isfinite(float(eps)) else None
+                best = (d, eps)
+        if best:
+            out[symbol.upper()] = {"next_earnings_date": best[0].isoformat(),
+                                   "eps_estimate": best[1]}
+    return out
+
+
 class FundamentalsCache:
     """SQLite-backed fundamentals cache (shares the app DB file)."""
 
     def __init__(self, path="stock.db"):
         self.path = str(path)
         with self._connect() as conn:
-            conn.execute(
+            conn.executescript(
                 "CREATE TABLE IF NOT EXISTS fundamentals ("
                 "symbol TEXT PRIMARY KEY, market_cap REAL, pe_ratio REAL, "
-                "dividend_yield REAL, fetched_at TEXT NOT NULL)")
+                "dividend_yield REAL, fetched_at TEXT NOT NULL);"
+                "CREATE TABLE IF NOT EXISTS earnings_cache ("
+                "symbol TEXT PRIMARY KEY, next_earnings_date TEXT, "
+                "eps_estimate REAL, fetched_at TEXT NOT NULL);")
 
     def _connect(self):
         conn = sqlite3.connect(self.path)
@@ -68,6 +103,31 @@ class FundamentalsCache:
                 "SELECT symbol, market_cap, pe_ratio, dividend_yield, fetched_at "
                 "FROM fundamentals WHERE symbol = ?", (symbol.upper(),)).fetchone()
         return dict(row) if row else None
+
+    # -- earnings ----------------------------------------------------------
+    def save_earnings(self, symbol, row):
+        now = datetime.now().isoformat(timespec="seconds")
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO earnings_cache "
+                "(symbol, next_earnings_date, eps_estimate, fetched_at) "
+                "VALUES (?, ?, ?, ?)",
+                (symbol.upper(), row.get("next_earnings_date"),
+                 row.get("eps_estimate"), now))
+        return self.earnings(symbol)
+
+    def earnings(self, symbol):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT symbol, next_earnings_date, eps_estimate, fetched_at "
+                "FROM earnings_cache WHERE symbol = ?", (symbol.upper(),)).fetchone()
+        return dict(row) if row else None
+
+    def load_all_earnings(self):
+        with self._connect() as conn:
+            return {r["symbol"]: dict(r) for r in conn.execute(
+                "SELECT symbol, next_earnings_date, eps_estimate, fetched_at "
+                "FROM earnings_cache")}
 
     def save(self, symbol, row):
         now = datetime.now().isoformat(timespec="seconds")
