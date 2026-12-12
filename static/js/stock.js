@@ -4,14 +4,46 @@ const fmt = (n, cur) =>
   new Intl.NumberFormat("en", { style: "currency", currency: cur || "USD", maximumFractionDigits: 2 }).format(n);
 const sign = (n) => (n >= 0 ? "+" : "") + n.toFixed(2);
 let range = "1M", quote = null, forecastPath = [];
+let chartType = "line";
+
+function smaValues(closes, period) {
+  return closes.map((_, i) => {
+    if (i + 1 < period) return null;
+    let s = 0;
+    for (let j = i - period + 1; j <= i; j++) s += closes[j];
+    return s / period;
+  });
+}
 
 async function loadChart() {
-  const { series } = await (await fetch(`/api/stocks/${symbol}/history?range=${range}`)).json();
-  const fc = range === "1D" ? null : forecastPath.slice(0, 30);
-  drawChart(document.querySelector("#chart"), series,
-    (p) => { document.querySelector("#tooltip").textContent =
-      p ? `${p.date} — ${fmt(p.close, quote.currency)}` : ""; }, fc);
+  const format = chartType === "candles" ? "&format=ohlc" : "";
+  const { series } = await (await fetch(`/api/stocks/${symbol}/history?range=${range}${format}`)).json();
+  const closes = series.map((p) => p.close);
+  const smaLines = [];
+  if (document.querySelector("#sma50Toggle")?.checked)
+    smaLines.push({ values: smaValues(closes, 50), color: "#388bfd", label: "SMA50" });
+  if (document.querySelector("#sma200Toggle")?.checked)
+    smaLines.push({ values: smaValues(closes, 200), color: "#d29922", label: "SMA200" });
+  const hover = (p) => { document.querySelector("#tooltip").textContent = !p ? "" :
+    p.open !== undefined
+      ? `${p.date} — O ${fmt(p.open, quote.currency)} H ${fmt(p.high, quote.currency)} L ${fmt(p.low, quote.currency)} C ${fmt(p.close, quote.currency)}`
+      : `${p.date} — ${fmt(p.close, quote.currency)}`; };
+  const canvas = document.querySelector("#chart");
+  if (chartType === "candles") {
+    drawCandles(canvas, series, hover, smaLines);
+  } else {
+    const fc = range === "1D" ? null : forecastPath.slice(0, 30);
+    drawChart(canvas, series, hover, fc, smaLines);
+  }
 }
+document.querySelectorAll("[data-chart]").forEach((b) => b.addEventListener("click", () => {
+  chartType = b.dataset.chart;
+  document.querySelectorAll("[data-chart]").forEach((x) =>
+    x.classList.toggle("active", x === b));
+  loadChart();
+}));
+document.querySelector("#sma50Toggle").addEventListener("change", loadChart);
+document.querySelector("#sma200Toggle").addEventListener("change", loadChart);
 async function loadPrediction() {
   const p = await (await fetch(`/api/stocks/${symbol}/prediction`)).json();
   forecastPath = p.forecast_path || [];

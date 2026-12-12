@@ -11,6 +11,13 @@
   <button data-range="{{ r }}" class="{{ 'active' if r == '1M' }}">{{ r }}</button>
   {% endfor %}
 </div>
+<div class="toolbar">
+  <span>Chart:</span>
+  <button type="button" data-chart="line" class="active">Line</button>
+  <button type="button" data-chart="candles">Candles</button>
+  <label><input type="checkbox" id="sma50Toggle" checked> SMA 50</label>
+  <label><input type="checkbox" id="sma200Toggle"> SMA 200</label>
+</div>
 <canvas id="chart" width="1000" height="380"></canvas>
 <p id="tooltip" class="muted"></p>
 

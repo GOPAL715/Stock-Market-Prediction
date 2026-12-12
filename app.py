@@ -312,10 +312,16 @@ def create_app(db_path="stock.db", market=None, start_live=True,
 
     @app.get("/api/stocks/<symbol>/history")
     def api_history(symbol):
-        series = market.history(symbol, request.args.get("range", "1M"))
+        fmt = request.args.get("format", "close").lower()
+        if fmt not in {"close", "ohlc"}:
+            return jsonify(error="format must be close or ohlc"), 400
+        if fmt == "ohlc":
+            series = market.ohlc(symbol, request.args.get("range", "1M"))
+        else:
+            series = market.history(symbol, request.args.get("range", "1M"))
         if series is None:
             return jsonify(error="Unknown symbol"), 404
-        return jsonify(series=series)
+        return jsonify(series=series, format=fmt)
 
     # -- API: predictions -----------------------------------------------------
     @app.get("/api/stocks/<symbol>/prediction")

@@ -95,6 +95,7 @@ class MarketEngine:
         self._cache_hours = cache_hours
         self._real_symbols = set()
         self._dates = {s: None for s in UNIVERSE}
+        self._ohlc = {s: None for s in UNIVERSE}  # real OHLC rows when available
         self._tick_count = 0
         self.tick_interval = tick_interval
         self._lock = threading.Lock()
@@ -165,21 +166,38 @@ class MarketEngine:
                 symbol = str(symbol).upper()
                 if symbol not in UNIVERSE or not rows:
                     continue
+                def norm(r):
+                    c = round(float(r["close"]), 2)
+                    return {
+                        "date": r["date"],
+                        "open": round(float(r.get("open") or c), 2),
+                        "high": round(float(r.get("high") or c), 2),
+                        "low": round(float(r.get("low") or c), 2),
+                        "close": c,
+                    }
+
                 if merge and symbol in self._real_symbols and self._dates.get(symbol):
                     by_date = dict(zip(self._dates[symbol], self._closes[symbol]))
+                    by_ohlc = {r["date"]: r for r in (self._ohlc[symbol] or [])}
                     for r in rows:
                         by_date[r["date"]] = round(float(r["close"]), 2)
+                        by_ohlc[r["date"]] = norm(r)
                     dates = sorted(by_date)
                     closes = [by_date[d] for d in dates]
+                    ohlc_rows = [by_ohlc.get(
+                        d, {"date": d, "open": by_date[d], "high": by_date[d],
+                            "low": by_date[d], "close": by_date[d]}) for d in dates]
                     last, last_is_new = rows[-1], rows[-1]["date"] >= dates[-1]
                 else:
                     if len(rows) < self.REAL_MIN_HISTORY:
                         continue
                     closes = [round(float(r["close"]), 2) for r in rows]
                     dates = [r["date"] for r in rows]
+                    ohlc_rows = [norm(r) for r in rows]
                     last, last_is_new = rows[-1], True
                 self._closes[symbol] = closes
                 self._dates[symbol] = dates
+                self._ohlc[symbol] = ohlc_rows
                 if last_is_new:
                     q = self._quotes[symbol]
                     q.update({
@@ -339,3 +357,48 @@ class MarketEngine:
              "close": round(c, 2)}
             for i, c in enumerate(closes)
         ]
+
+    def ohlc(self, symbol, range_name="1M"):
+        """OHLC bars [{date, open, high, low, close}] for a range.
+        Real symbols return their actual daily bars; simulated symbols get
+        deterministic bars derived from the closes (open = prior close,
+        seeded high/low spread)."""
+        symbol = symbol.upper()
+        if symbol not in UNIVERSE:
+            return None
+        range_name = (range_name or "1M").upper()
+        if range_name not in RANGES:
+            range_name = "1M"
+        if range_name == "1D":
+            points = self.history(symbol, "1D")
+            prev = self.get(symbol)["open"]
+            bars = []
+            for p in points:
+                o, c = prev, p["close"]
+                bars.append({
+                    "date": p["date"], "open": round(o, 2),
+                    "high": round(max(o, c) * 1.0008, 2),
+                    "low": round(min(o, c) * 0.9992, 2), "close": c,
+                })
+                prev = c
+            return bars
+        days = RANGES[range_name]
+        with self._lock:
+            stored = list(self._ohlc[symbol]) if self._ohlc.get(symbol) else None
+        if stored:
+            return [dict(r) for r in stored[-days:]]
+        dated = self.dated_closes(symbol)
+        closes = [c for _, c in dated]
+        vol = UNIVERSE[symbol][4] * 0.7
+        bars = []
+        for i in range(max(0, len(closes) - days), len(closes)):
+            o = closes[i - 1] if i > 0 else round(closes[i] * 0.999, 2)
+            c = closes[i]
+            rng = random.Random(_seed(symbol) ^ i)
+            bars.append({
+                "date": dated[i][0], "open": round(o, 2),
+                "high": round(max(o, c) * (1 + rng.random() * vol), 2),
+                "low": round(min(o, c) * (1 - rng.random() * vol), 2),
+                "close": round(c, 2),
+            })
+        return bars

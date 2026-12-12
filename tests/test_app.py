@@ -53,6 +53,21 @@ class TestApp(unittest.TestCase):
         self.assertEqual(changes, sorted(changes, reverse=True))
         self.assertEqual(self.client.get("/api/predictions?market=XX").status_code, 400)
 
+    def test_ohlc_api(self):
+        data = self.client.get("/api/stocks/AAPL/history?range=1M&format=ohlc").get_json()
+        self.assertEqual(data["format"], "ohlc")
+        self.assertEqual(len(data["series"]), 30)
+        for bar in data["series"]:
+            self.assertGreaterEqual(bar["high"], max(bar["open"], bar["close"]))
+            self.assertLessEqual(bar["low"], min(bar["open"], bar["close"]))
+        closes = self.client.get("/api/stocks/AAPL/history?range=1M").get_json()["series"]
+        self.assertEqual([b["close"] for b in data["series"]],
+                         [p["close"] for p in closes])
+        self.assertEqual(self.client.get(
+            "/api/stocks/AAPL/history?format=banana").status_code, 400)
+        self.assertEqual(self.client.get(
+            "/api/stocks/NOPE/history?format=ohlc").status_code, 404)
+
     def test_history_api(self):
         series = self.client.get("/api/stocks/AAPL/history?range=1W").get_json()["series"]
         self.assertEqual(len(series), 7)

@@ -71,6 +71,16 @@ class TestRealMode(unittest.TestCase):
         self.assertEqual(hist[-1]["date"], fake_rows(200.0)[-1]["date"])
         self.assertEqual(hist[-1]["close"], fake_rows(200.0)[-1]["close"])
 
+    def test_ohlc_preserves_real_bars(self):
+        bars = self.market.ohlc("AAPL", "1M")
+        rows = fake_rows(200.0)
+        self.assertEqual(len(bars), 30)
+        self.assertEqual(bars[-1]["date"], rows[-1]["date"])
+        self.assertEqual(bars[-1]["open"], rows[-1]["open"])
+        self.assertEqual(bars[-1]["high"], rows[-1]["high"])
+        self.assertEqual(bars[-1]["low"], rows[-1]["low"])
+        self.assertEqual(bars[-1]["close"], rows[-1]["close"])
+
     def test_fetcher_failure_in_auto_mode_falls_back(self):
         def boom(_):
             raise RuntimeError("network down")
