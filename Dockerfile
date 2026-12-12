@@ -2,7 +2,9 @@ FROM python:3.12-slim
 
 WORKDIR /app
 ENV PYTHONUNBUFFERED=1 \
-    STOCK_MARKET_MODE=auto
+    STOCK_MARKET_MODE=auto \
+    STOCK_DB_PATH=/data/stock.db
+VOLUME ["/data"]
 
 COPY requirements.txt requirements-prod.txt ./
 RUN pip install --no-cache-dir -r requirements.txt -r requirements-prod.txt

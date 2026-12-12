@@ -44,5 +44,17 @@ class TestSmokeScript(unittest.TestCase):
         self.assertIn("SMOKE OK", res.stdout)
 
 
+class TestDeploymentFiles(unittest.TestCase):
+    def test_ci_and_compose_present(self):
+        wf = (ROOT / ".github" / "workflows" / "tests.yml").read_text()
+        self.assertIn("unittest discover", wf)
+        compose = (ROOT / "docker-compose.yml").read_text()
+        self.assertIn("stock-tracker", compose)
+        self.assertIn("STOCK_DB_PATH", compose)
+        self.assertIn("stock-data", compose)
+        dockerfile = (ROOT / "Dockerfile").read_text()
+        self.assertIn("STOCK_DB_PATH=/data/stock.db", dockerfile)
+
+
 if __name__ == "__main__":
     unittest.main()

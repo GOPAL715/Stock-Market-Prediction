@@ -45,11 +45,12 @@ from tracking import (compare_snapshots, correlation_matrix, earnings_coverage,
                       relative_bucket_accuracy, rows_from_payload)
 
 
-def create_app(db_path="stock.db", market=None, start_live=True,
+def create_app(db_path=None, market=None, start_live=True,
                market_mode="simulated", fetcher=None, auth_required=True,
                fundamentals_fetcher=None, earnings_fetcher=None,
                earnings_history_fetcher=None, dividends_fetcher=None,
                indices_fetcher=None, intraday_fetcher=None, news_fetcher=None):
+    db_path = db_path or os.environ.get("STOCK_DB_PATH", "stock.db")
     app = Flask(__name__)
     # Sessions sign cookies with this — set STOCK_SECRET_KEY in production.
     app.secret_key = os.environ.get("STOCK_SECRET_KEY", "dev-only-change-me-in-production")
