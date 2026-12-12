@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Data Quality — Stock Tracker{% endblock %}
+{% block content %}
+<h1>Data Quality</h1>
+<p class="muted" id="generated"></p>
+<div class="cards" id="summary"></div>
+<table class="stocks">
+  <thead><tr><th>Symbol</th><th>Company</th><th>Market</th><th>Sector</th><th>Source</th><th>History (days)</th><th>Last date</th><th>Price cache</th><th>Fundamentals</th><th>Earnings</th></tr></thead>
+  <tbody id="rows"><tr><td colspan="10">Loading…</td></tr></tbody>
+</table>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/data_quality.js') }}"></script>{% endblock %}

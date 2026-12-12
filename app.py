@@ -503,6 +503,10 @@ def create_app(db_path="stock.db", market=None, start_live=True,
     def digest_page():
         return render_template("digest.html")
 
+    @app.get("/data-quality")
+    def data_quality_page():
+        return render_template("data_quality.html")
+
     # -- auth --------------------------------------------------------------
     def _safe_next(target):
         if target and target.startswith("/") and not target.startswith("//"):
@@ -1548,6 +1552,46 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         except ValueError as exc:
             return jsonify(error=str(exc)), 400
         return jsonify(symbol=symbol.upper(), **result)
+
+    # -- API: data quality -------------------------------------------------------------
+    @app.get("/api/data-quality")
+    def api_data_quality():
+        rows = []
+        for quote in market.list_all():
+            sym = quote["symbol"]
+            dated = market.dated_closes(sym) or []
+            price_stamp = cache.fetched_at(sym) if cache else None
+            age_h = None
+            if price_stamp:
+                try:
+                    age_h = round((datetime.now()
+                                   - datetime.fromisoformat(price_stamp)).total_seconds() / 3600, 1)
+                except ValueError:
+                    age_h = None
+            rows.append({
+                "symbol": sym, "name": quote["name"], "country": quote["country"],
+                "sector": quote["sector"], "data_source": quote["data_source"],
+                "real": quote["real"],
+                "history_days": len(dated),
+                "last_date": dated[-1][0] if dated else None,
+                "price_cached": bool(price_stamp),
+                "price_cache_age_hours": age_h,
+                "fundamentals_cached": sym in fund_data,
+                "earnings_cached": sym in earnings_data,
+            })
+        return jsonify(
+            generated_at=datetime.now().isoformat(timespec="seconds"),
+            mode=market.mode,
+            summary={
+                "symbols": len(rows),
+                "real": sum(1 for r in rows if r["real"]),
+                "simulated": sum(1 for r in rows if not r["real"]),
+                "with_fundamentals": sum(1 for r in rows if r["fundamentals_cached"]),
+                "with_earnings": sum(1 for r in rows if r["earnings_cached"]),
+                "with_price_cache": sum(1 for r in rows if r["price_cached"]),
+                "avg_history_days": round(sum(r["history_days"] for r in rows) / len(rows), 1) if rows else 0,
+            },
+            rows=rows)
 
     @app.errorhandler(404)
     def not_found(_err):
