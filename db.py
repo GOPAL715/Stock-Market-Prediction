@@ -47,6 +47,8 @@ CREATE TABLE IF NOT EXISTS prediction_log (
     confidence TEXT NOT NULL DEFAULT '',
     source TEXT NOT NULL DEFAULT 'live',
     user_id INTEGER NOT NULL DEFAULT 0,
+    relative_change_pct REAL,
+    relative_signal TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE (user_id, symbol, as_of_date, horizon_days)
 );
@@ -136,6 +138,7 @@ class Store:
             conn.execute(
                 "ALTER TABLE alerts ADD COLUMN user_id INTEGER NOT NULL DEFAULT 0")
         if "user_id" not in cols("prediction_log"):
+            had_rel = "relative_change_pct" in cols("prediction_log")
             conn.execute("ALTER TABLE prediction_log RENAME TO prediction_log_old")
             conn.execute(
                 "CREATE TABLE prediction_log (id INTEGER PRIMARY KEY AUTOINCREMENT, "
@@ -143,14 +146,29 @@ class Store:
                 "base_price REAL NOT NULL, predicted_price REAL NOT NULL, "
                 "signal TEXT NOT NULL DEFAULT '', confidence TEXT NOT NULL DEFAULT '', "
                 "source TEXT NOT NULL DEFAULT 'live', user_id INTEGER NOT NULL DEFAULT 0, "
+                "relative_change_pct REAL, relative_signal TEXT, "
                 "created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, "
                 "UNIQUE (user_id, symbol, as_of_date, horizon_days))")
-            conn.execute(
-                "INSERT OR IGNORE INTO prediction_log (symbol, as_of_date, horizon_days, "
-                "base_price, predicted_price, signal, confidence, source, user_id, created_at) "
-                "SELECT symbol, as_of_date, horizon_days, base_price, predicted_price, "
-                "signal, confidence, source, 0, created_at FROM prediction_log_old")
+            if had_rel:
+                conn.execute(
+                    "INSERT OR IGNORE INTO prediction_log (symbol, as_of_date, horizon_days, "
+                    "base_price, predicted_price, signal, confidence, source, user_id, "
+                    "relative_change_pct, relative_signal, created_at) "
+                    "SELECT symbol, as_of_date, horizon_days, base_price, predicted_price, "
+                    "signal, confidence, source, 0, relative_change_pct, relative_signal, "
+                    "created_at FROM prediction_log_old")
+            else:
+                conn.execute(
+                    "INSERT OR IGNORE INTO prediction_log (symbol, as_of_date, horizon_days, "
+                    "base_price, predicted_price, signal, confidence, source, user_id, created_at) "
+                    "SELECT symbol, as_of_date, horizon_days, base_price, predicted_price, "
+                    "signal, confidence, source, 0, created_at FROM prediction_log_old")
             conn.execute("DROP TABLE prediction_log_old")
+        if "relative_change_pct" not in cols("prediction_log"):
+            conn.execute(
+                "ALTER TABLE prediction_log ADD COLUMN relative_change_pct REAL")
+            conn.execute(
+                "ALTER TABLE prediction_log ADD COLUMN relative_signal TEXT")
 
     def _connect(self):
         conn = sqlite3.connect(self.path)
@@ -297,20 +315,25 @@ class Store:
 
     # -- prediction log -----------------------------------------------------
     def log_predictions(self, rows):
-        rows = [{**r, "user_id": r.get("user_id", 0)} for r in rows]
+        rows = [{**r, "user_id": r.get("user_id", 0),
+                 "relative_change_pct": r.get("relative_change_pct"),
+                 "relative_signal": r.get("relative_signal")} for r in rows]
         with self._connect() as conn:
             conn.executemany(
                 "INSERT OR IGNORE INTO prediction_log "
                 "(symbol, as_of_date, horizon_days, base_price, predicted_price, "
-                "signal, confidence, source, user_id) VALUES "
+                "signal, confidence, source, user_id, relative_change_pct, "
+                "relative_signal) VALUES "
                 "(:symbol, :as_of_date, :horizon_days, :base_price, "
-                ":predicted_price, :signal, :confidence, :source, :user_id)", rows)
+                ":predicted_price, :signal, :confidence, :source, :user_id, "
+                ":relative_change_pct, :relative_signal)", rows)
 
     def prediction_log(self, user_id=None):
         """Rows visible to a user: own live rows plus legacy(0)/system(-1).
         user_id=None returns every row (internal/admin use)."""
         sql = ("SELECT symbol, as_of_date, horizon_days, base_price, "
-               "predicted_price, signal, confidence, source, user_id "
+               "predicted_price, signal, confidence, source, user_id, "
+               "relative_change_pct, relative_signal "
                "FROM prediction_log")
         params = ()
         if user_id is not None:

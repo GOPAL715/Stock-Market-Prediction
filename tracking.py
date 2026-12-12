@@ -22,10 +22,23 @@ LOOKBACK = 360   # trading days of origins to backfill
 STEP = 30        # one origin every 30 trading days (non-overlapping 30d windows)
 
 
-def rows_from_payload(symbol, payload, as_of_date, source, user_id=0):
+def rows_from_payload(symbol, payload, as_of_date, source, user_id=0,
+                      basket_payload=None):
     rows = []
+    sector_rel = (payload.get("sector_relative") or {}).get("by_horizon") or {}
     for e in payload["predictions"]:
         h = e["horizon_days"]
+        rel = sector_rel.get(str(h))
+        rel_pct = rel.get("relative_change_pct") if rel else None
+        rel_sig = rel.get("signal") if rel else None
+        if rel_pct is None and basket_payload is not None:
+            be = next((x for x in basket_payload["predictions"]
+                       if x["horizon_days"] == h), None)
+            if be is not None:
+                rel_pct = round(((1 + e["change_pct"] / 100)
+                                 / (1 + be["change_pct"] / 100) - 1) * 100, 2)
+                rel_sig = ("Outperform" if rel_pct > 1 else
+                           "Underperform" if rel_pct < -1 else "Neutral")
         rows.append({
             "symbol": symbol.upper(),
             "as_of_date": as_of_date,
@@ -36,6 +49,8 @@ def rows_from_payload(symbol, payload, as_of_date, source, user_id=0):
             "confidence": payload["confidence"],
             "source": source,
             "user_id": user_id,
+            "relative_change_pct": rel_pct,
+            "relative_signal": rel_sig,
         })
     return rows
 
@@ -54,6 +69,9 @@ def backfill(engine, store, symbols=None, user_id=-1):
             continue
         dates = [d for d, _ in dated]
         closes = [c for _, c in dated]
+        basket_dated, _peers = engine.peer_basket_dated(symbol)
+        basket_dates = [d for d, _ in basket_dated] if basket_dated else []
+        basket_closes = [c for _, c in basket_dated] if basket_dated else []
         start = max(MIN_TRAIN, len(closes) - LOOKBACK)
         stop = len(closes) - max(HORIZONS) - 1  # last origin whose 90d horizon exists
         for idx in range(start, stop + 1, STEP):
@@ -63,7 +81,17 @@ def backfill(engine, store, symbols=None, user_id=-1):
                 payload = predict_symbol(symbol, closes[: idx + 1])
             except ValueError:
                 continue
-            rows = rows_from_payload(symbol, payload, dates[idx], "backfill", user_id)
+            basket_payload = None
+            if basket_closes:
+                bidx = bisect.bisect_right(basket_dates, dates[idx]) - 1
+                if bidx >= MIN_TRAIN:
+                    try:
+                        basket_payload = predict_symbol(
+                            "SECTOR", basket_closes[: bidx + 1])
+                    except ValueError:
+                        basket_payload = None
+            rows = rows_from_payload(symbol, payload, dates[idx], "backfill",
+                                     user_id, basket_payload=basket_payload)
             store.log_predictions(rows)
             attempted += len(rows)
     return attempted
@@ -336,6 +364,53 @@ def interval_calibration(engine, symbols=None):
         "overall": summ([c for h in HORIZONS for c in by_h[h]]),
         "target_pct": 80,
     }
+
+
+def relative_bucket_accuracy(rows, dated_by_symbol, basket_by_symbol):
+    """For matured logged rows with a relative signal: what did the stock
+    actually do vs its peer basket, bucketed by the predicted bucket?"""
+    buckets = {"Outperform": [], "Neutral": [], "Underperform": [], "Inconclusive": []}
+    unlogged = 0
+    for r in rows:
+        if r.get("relative_change_pct") is None:
+            unlogged += 1
+            continue
+        dated = dated_by_symbol.get(r["symbol"])
+        basket = basket_by_symbol.get(r["symbol"])
+        if not dated or not basket:
+            continue
+        dates = [d for d, _ in dated]
+        bdates = [d for d, _ in basket]
+        try:
+            idx = dates.index(r["as_of_date"])
+            bidx = bdates.index(r["as_of_date"])
+        except ValueError:
+            continue
+        h = r["horizon_days"]
+        if idx + h >= len(dated) or bidx + h >= len(basket):
+            continue
+        actual_rel = (((dated[idx + h][1] / r["base_price"])
+                       / (basket[bidx + h][1] / basket[bidx][1])) - 1) * 100
+        bucket = r.get("relative_signal") or "Neutral"
+        buckets.setdefault(bucket, []).append(actual_rel)
+
+    out = {}
+    for name, vals in buckets.items():
+        if not vals:
+            out[name] = {"n": 0, "avg_actual_relative_pct": None, "hit_pct": None}
+            continue
+        if name == "Outperform":
+            hits = sum(1 for v in vals if v > 1)
+        elif name == "Underperform":
+            hits = sum(1 for v in vals if v < -1)
+        elif name == "Neutral":
+            hits = sum(1 for v in vals if -1 <= v <= 1)
+        else:  # Inconclusive: "hit" = actual was indeed within ±1 (no edge)
+            hits = sum(1 for v in vals if -1 <= v <= 1)
+        out[name] = {"n": len(vals),
+                     "avg_actual_relative_pct": round(sum(vals) / len(vals), 2),
+                     "hit_pct": round(hits / len(vals) * 100, 1)}
+    return {"buckets": out, "without_relative": unlogged}
 
 
 def _aggregate(items):

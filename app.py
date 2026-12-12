@@ -33,7 +33,8 @@ from tracking import backfill as backfill_predictions
 from tracking import evaluate as evaluate_log
 from tracking import (compare_snapshots, earnings_coverage,
                       interval_calibration, log_live_predictions, model_accuracy,
-                      relative_accuracy, rows_from_payload)
+                      relative_accuracy, relative_bucket_accuracy,
+                      rows_from_payload)
 
 
 def create_app(db_path="stock.db", market=None, start_live=True,
@@ -1787,6 +1788,25 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         if not 0 <= fee <= 5:
             return jsonify(error="fee must be between 0 and 5 (%)"), 400
         return jsonify(symbol=sym, **optimize_sma(market.dated_closes(sym), fee_pct=fee))
+
+    @app.get("/api/relative-buckets")
+    def api_relative_buckets():
+        market_filter = request.args.get("market", "ALL").upper()
+        if market_filter not in {"ALL", "US", "IN"}:
+            return jsonify(error="market must be ALL, US or IN"), 400
+        uid = current_user_id()
+        if store.prediction_log_count(user_id=uid) == 0:
+            backfill_predictions(market, store)
+        rows = store.prediction_log(user_id=uid)
+        symbols = {r["symbol"] for r in rows}
+        meta = {s: market.get(s) for s in symbols}
+        if market_filter != "ALL":
+            rows = [r for r in rows
+                    if (meta.get(r["symbol"]) or {}).get("country") == market_filter]
+        dated = {s: market.dated_closes(s) for s in symbols}
+        basket = {s: market.peer_basket_dated(s)[0] for s in symbols}
+        return jsonify(market=market_filter,
+                       **relative_bucket_accuracy(rows, dated, basket))
 
     @app.errorhandler(404)
     def not_found(_err):

@@ -166,6 +166,19 @@ class TestAccuracyApi(unittest.TestCase):
         self.assertEqual(self.client.get(
             "/api/interval-calibration?market=XX").status_code, 400)
 
+    def test_relative_buckets(self):
+        # Backfilled AAPL rows now carry relative signals (phase/07).
+        rows = [r for r in Store(self.db_path).prediction_log()
+                if r["symbol"] == "AAPL"]
+        self.assertTrue(rows)
+        self.assertTrue(any(r["relative_change_pct"] is not None for r in rows))
+        data = self.client.get("/api/relative-buckets?market=US").get_json()
+        self.assertIn("Outperform", data["buckets"])
+        total_n = sum(b["n"] for b in data["buckets"].values())
+        self.assertGreater(total_n, 0)
+        self.assertEqual(self.client.get(
+            "/api/relative-buckets?market=XX").status_code, 400)
+
     def test_accuracy_page_loads(self):
         self.assertEqual(self.client.get("/accuracy").status_code, 200)
 
