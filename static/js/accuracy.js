@@ -89,7 +89,17 @@ async function loadBuckets() {
       .join("") || "<tr><td colspan='4'>No data.</td></tr>";
   } catch { /* best-effort */ }
 }
-document.querySelector("#marketFilter").addEventListener("change", () => { load(); loadModels(); loadRelative(); loadEarnCov(); loadCal(); loadBuckets(); });
+async function loadEarnReact() {
+  const m = document.querySelector("#marketFilter").value;
+  try {
+    const d = await (await fetch(`/api/earnings-reactions?market=${m}`)).json();
+    const o = d.overall || {};
+    document.querySelector("#earnReactSummary").textContent = o.n
+      ? `Earnings-day reactions (n=${o.n}): avg |move| ${o.avg_abs_reaction_pct}%, median ${o.median_abs_reaction_pct}%, avg 5d drift after ${d.avg_5d_drift_pct}% (n=${d.drift_events}).`
+      : "No earnings-reaction data yet.";
+  } catch { /* best-effort */ }
+}
+document.querySelector("#marketFilter").addEventListener("change", () => { load(); loadModels(); loadRelative(); loadEarnCov(); loadCal(); loadBuckets(); loadEarnReact(); });
 document.querySelector("#sourceFilter").addEventListener("change", load);
 document.querySelector("#backfillBtn").addEventListener("click", async () => {
   document.querySelector("#status").textContent = "Backfilling from history…";
@@ -104,3 +114,4 @@ loadRelative();
 loadEarnCov();
 loadCal();
 loadBuckets();
+loadEarnReact();

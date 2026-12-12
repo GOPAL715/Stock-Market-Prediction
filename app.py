@@ -32,7 +32,7 @@ from market import MarketEngine
 from prediction import HORIZONS, monte_carlo_fan, predict_symbol
 from tracking import backfill as backfill_predictions
 from tracking import evaluate as evaluate_log
-from tracking import (compare_snapshots, earnings_coverage,
+from tracking import (compare_snapshots, earnings_coverage, earnings_reactions,
                       interval_calibration, log_live_predictions, model_accuracy,
                       relative_accuracy, relative_bucket_accuracy,
                       rows_from_payload)
@@ -1472,22 +1472,26 @@ def create_app(db_path="stock.db", market=None, start_live=True,
 
     _earn_cov_cache = {}
 
-    def cached_earnings_coverage(market_filter):
-        hit = _earn_cov_cache.get(market_filter)
-        if hit and hit[0] > time.time():
-            return hit[1]
-        quotes = market.list_all(market=market_filter)
+    def ensure_earnings_histories(symbols):
         histories = fundamentals_cache.load_all_earnings_history()
-        missing = [q for q in quotes if q["symbol"] not in histories]
+        missing = [s for s in symbols if s not in histories]
         if missing:
             fetcher = earnings_history_fetcher or _fetch_earnings_history_yahoo
             try:
-                fetched = fetcher({q["symbol"]: q["currency"] for q in missing}) or {}
+                fetched = fetcher({s: market.get(s)["currency"] for s in missing}) or {}
             except Exception:
                 fetched = {}
             for sym, dates in fetched.items():
                 fundamentals_cache.save_earnings_history(sym, dates)
             histories.update(fetched)
+        return histories
+
+    def cached_earnings_coverage(market_filter):
+        hit = _earn_cov_cache.get(market_filter)
+        if hit and hit[0] > time.time():
+            return hit[1]
+        quotes = market.list_all(market=market_filter)
+        histories = ensure_earnings_histories([q["symbol"] for q in quotes])
         surprises = {s: (earnings_data.get(s) or {}).get("avg_abs_surprise_pct")
                      for s in histories}
         payload = {"market": market_filter,
@@ -1516,6 +1520,23 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         payload = {"market": market_filter,
                    **interval_calibration(market, symbols)}
         _cal_cache[market_filter] = (time.time() + 300, payload)
+        return jsonify(payload)
+
+    _earn_react_cache = {}
+
+    @app.get("/api/earnings-reactions")
+    def api_earnings_reactions():
+        market_filter = request.args.get("market", "ALL").upper()
+        if market_filter not in {"ALL", "US", "IN"}:
+            return jsonify(error="market must be ALL, US or IN"), 400
+        hit = _earn_react_cache.get(market_filter)
+        if hit and hit[0] > time.time():
+            return jsonify(hit[1])
+        symbols = [q["symbol"] for q in market.list_all(market=market_filter)]
+        histories = ensure_earnings_histories(symbols)
+        payload = {"market": market_filter,
+                   **earnings_reactions(market, histories)}
+        _earn_react_cache[market_filter] = (time.time() + 300, payload)
         return jsonify(payload)
 
     @app.get("/api/relative-accuracy")

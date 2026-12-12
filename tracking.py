@@ -413,6 +413,49 @@ def relative_bucket_accuracy(rows, dated_by_symbol, basket_by_symbol):
     return {"buckets": out, "without_relative": unlogged}
 
 
+def earnings_reactions(engine, histories):
+    """Reaction stats around historical earnings dates: the close-to-close
+    move on the first trading day on/after each results date, and the
+    following 5-trading-day drift."""
+    import bisect as _bisect
+    import statistics as _stats
+
+    reactions, drifts = [], []
+    by_market = {}
+    for symbol, earn_dates in (histories or {}).items():
+        symbol = symbol.upper()
+        dated = engine.dated_closes(symbol)
+        if not dated or not earn_dates:
+            continue
+        dates = [d for d, _ in dated]
+        closes = [c for _, c in dated]
+        q = engine.get(symbol)
+        country = q["country"] if q else "?"
+        for ed in sorted(earn_dates):
+            ti = _bisect.bisect_left(dates, ed)
+            if ti == 0 or ti >= len(closes):
+                continue
+            reaction = (closes[ti] / closes[ti - 1] - 1) * 100
+            reactions.append(abs(reaction))
+            by_market.setdefault(country, []).append(abs(reaction))
+            if ti + 5 < len(closes):
+                drifts.append((closes[ti + 5] / closes[ti] - 1) * 100)
+
+    def _summ(vals):
+        return {
+            "n": len(vals),
+            "avg_abs_reaction_pct": round(sum(vals) / len(vals), 2) if vals else None,
+            "median_abs_reaction_pct": round(_stats.median(vals), 2) if vals else None,
+        }
+
+    return {
+        "overall": _summ(reactions),
+        "avg_5d_drift_pct": round(sum(drifts) / len(drifts), 2) if drifts else None,
+        "drift_events": len(drifts),
+        "by_market": {k: _summ(v) for k, v in sorted(by_market.items())},
+    }
+
+
 def _aggregate(items):
     """items: list of dicts with correct(bool), ape, err — summarise."""
     matured = len(items)

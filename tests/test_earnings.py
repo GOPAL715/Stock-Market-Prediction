@@ -121,5 +121,19 @@ class TestEarnings(unittest.TestCase):
         self.assertIn("coverage_widened_pct", body.splitlines()[0])
 
 
+    def test_earnings_reactions(self):
+        from tracking import earnings_reactions
+
+        hist = {s: [d for d, _ in self.market.dated_closes(s)[::63]]
+                for s in ("AAPL", "TCS")}
+        out = earnings_reactions(self.market, hist)
+        self.assertGreater(out["overall"]["n"], 0)
+        self.assertGreaterEqual(out["overall"]["avg_abs_reaction_pct"], 0)
+        data = self.client.get("/api/earnings-reactions?market=US").get_json()
+        self.assertGreater(data["overall"]["n"], 0)
+        self.assertEqual(self.client.get(
+            "/api/earnings-reactions?market=XX").status_code, 400)
+
+
 if __name__ == "__main__":
     unittest.main()
