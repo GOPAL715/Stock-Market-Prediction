@@ -107,6 +107,11 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             if quote and condition_met(alert["condition"], quote["price"],
                                        alert["target_price"]):
                 store.alert_mark_triggered(alert["id"], quote["price"])
+                store.add_notification(
+                    alert["user_id"], "price_alert",
+                    f"Price alert triggered: {alert['symbol']}",
+                    f"{alert['condition']} {alert['target_price']} — now {quote['price']}",
+                    link=f"/stock/{alert['symbol']}")
                 fired.append(alert["id"])
         return fired
 
@@ -213,8 +218,21 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         }
 
     def generate_snapshot(user_id, horizon=30):
+        prev_snaps = store.digest_snapshots(user_id, limit=1)
         payload = build_digest_payload(user_id, horizon)
-        return store.save_digest_snapshot(user_id, horizon, payload)
+        snap = store.save_digest_snapshot(user_id, horizon, payload)
+        if prev_snaps:  # notify on sector-leadership changes vs last week
+            comp = compare_snapshots(prev_snaps[0]["payload"], payload)
+            for lead in comp["sector_leaders"]:
+                if lead["prev_symbol"] and lead["curr_symbol"] \
+                        and lead["prev_symbol"] != lead["curr_symbol"]:
+                    store.add_notification(
+                        user_id, "sector_leader",
+                        f"Sector leader changed: {lead['sector']} ({lead['country']})",
+                        f"{lead['prev_symbol']} → {lead['curr_symbol']} "
+                        f"(vs peers {lead['curr_relative_change_pct']}%)",
+                        link=f"/stock/{lead['curr_symbol']}")
+        return snap
 
     _last_snapshot_check = {"at": 0.0}
 

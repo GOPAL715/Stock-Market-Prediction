@@ -50,6 +50,16 @@ CREATE TABLE IF NOT EXISTS prediction_log (
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE (user_id, symbol, as_of_date, horizon_days)
 );
+CREATE TABLE IF NOT EXISTS notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL DEFAULT 0,
+    kind TEXT NOT NULL DEFAULT 'info',
+    title TEXT NOT NULL,
+    body TEXT NOT NULL DEFAULT '',
+    link TEXT NOT NULL DEFAULT '',
+    read_at TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 CREATE TABLE IF NOT EXISTS digest_snapshots (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL DEFAULT 0,
@@ -328,6 +338,51 @@ class Store:
         for r in rows:
             r["payload"] = json.loads(r["payload"])
         return rows
+
+    # -- notifications ---------------------------------------------------------
+    def add_notification(self, user_id, kind, title, body="", link=""):
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO notifications (user_id, kind, title, body, link) "
+                "VALUES (?, ?, ?, ?, ?)", (user_id, kind, title, body, link))
+            nid = cur.lastrowid
+        return self.notification(nid)
+
+    def notification(self, nid):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT id, user_id, kind, title, body, link, read_at, created_at "
+                "FROM notifications WHERE id = ?", (nid,)).fetchone()
+        return dict(row) if row else None
+
+    def notifications(self, user_id, unread_only=False, limit=50, offset=0):
+        sql = ("SELECT id, kind, title, body, link, read_at, created_at "
+               "FROM notifications WHERE user_id = ?")
+        params = [user_id]
+        if unread_only:
+            sql += " AND read_at IS NULL"
+        sql += " ORDER BY id DESC LIMIT ? OFFSET ?"
+        params += [limit, offset]
+        with self._connect() as conn:
+            return [dict(r) for r in conn.execute(sql, params)]
+
+    def unread_notification_count(self, user_id):
+        with self._connect() as conn:
+            return conn.execute(
+                "SELECT COUNT(*) FROM notifications WHERE user_id = ? "
+                "AND read_at IS NULL", (user_id,)).fetchone()[0]
+
+    def mark_notification_read(self, nid, user_id):
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE notifications SET read_at = CURRENT_TIMESTAMP "
+                "WHERE id = ? AND user_id = ?", (nid, user_id))
+
+    def mark_all_notifications_read(self, user_id):
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE notifications SET read_at = CURRENT_TIMESTAMP "
+                "WHERE user_id = ? AND read_at IS NULL", (user_id,))
 
     def alert_reactivate(self, alert_id):
         with self._connect() as conn:

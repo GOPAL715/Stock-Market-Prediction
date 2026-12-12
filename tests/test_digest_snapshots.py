@@ -76,6 +76,25 @@ class TestDigestSnapshots(unittest.TestCase):
         self.assertEqual(row["symbol"], "AAPL")
         self.assertEqual(row["delta_pct_points"], 0.0)  # static simulated prices
 
+    def test_leader_change_creates_notification(self):
+        store = Store(self.db_path)
+        uid = store.get_user_by_name("alice")["id"]
+        fake_prev = {
+            "generated_at": "2026-01-01T00:00:00", "horizon_days": 30,
+            "watchlist": [], "portfolio_forecast": {"by_currency": {}},
+            "sector_leaders": [{"sector": "Technology", "country": "US",
+                                "symbol": "ZZZ", "relative_change_pct": 9.0}],
+            "accuracy": {"total": 0, "matured": 0, "pending": 0,
+                         "directional_accuracy_pct": None, "mape_pct": None},
+        }
+        store.save_digest_snapshot(uid, 30, fake_prev)
+        self.client.post("/api/digests/snapshot")  # current leaders differ from ZZZ
+        notes = store.notifications(uid)
+        leader_notes = [n for n in notes if n["kind"] == "sector_leader"
+                        and "Technology" in n["title"]]
+        self.assertEqual(len(leader_notes), 1)
+        self.assertIn("ZZZ", leader_notes[0]["body"])
+
     def test_scheduler_due_and_throttle(self):
         self.client.post("/api/digests/snapshot")
         conn = sqlite3.connect(self.db_path)
