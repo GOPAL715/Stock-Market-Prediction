@@ -16,6 +16,13 @@
       <a href="/accuracy">Accuracy</a>
       <a href="/alerts">Alerts <span id="alertBadge" class="badge" hidden></span></a>
       <a href="/portfolio">Portfolio</a>
+      {% if session.get('user_id') %}
+      <span class="muted">{{ session.get('username') }}</span>
+      <a href="/logout">Logout</a>
+      {% else %}
+      <a href="/login">Login</a>
+      <a href="/register">Register</a>
+      {% endif %}
     </nav>
   </header>
   <main>{% block content %}{% endblock %}</main>

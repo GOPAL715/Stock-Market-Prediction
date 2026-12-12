@@ -50,6 +50,31 @@ real trading dates), portfolio forecast, and all indicators run on the real
 history. `GET /api/health` reports how many symbols are real vs simulated
 and how many are cached.
 
+## Accounts & deployment
+
+Accounts are **required by default**: register at `/register` (the first
+account claims any pre-auth data in `stock.db`), then log in at `/login`.
+Watchlists, portfolios, alerts and live prediction logs are per-user;
+price history/forecasts/backfill are shared. Passwords use PBKDF2-HMAC.
+
+| Env var | Purpose |
+|---|---|
+| `STOCK_SECRET_KEY` | Session signing key — **set a long random value in production** |
+| `STOCK_MARKET_MODE` | `simulated` \| `auto` \| `real` (script default: `auto`) |
+
+Security headers (CSP `default-src 'self'`, `nosniff`, `DENY` framing,
+same-origin referrer) are sent on every response.
+
+Production (Linux/gunicorn, one worker because the live engine is
+in-process; the DB is SQLite — put it on a persistent volume):
+
+```bash
+pip install -r requirements.txt -r requirements-prod.txt
+STOCK_SECRET_KEY=... STOCK_MARKET_MODE=auto \
+  gunicorn --bind 0.0.0.0:5000 --workers 1 --threads 4 app:app
+# or:  docker build -t stock-market . && docker run -p 5000:5000 -e STOCK_SECRET_KEY=... stock-market
+```
+
 ## Test
 
 ```bash
@@ -92,7 +117,9 @@ realdata.py       Yahoo Finance (yfinance) fetch + SQLite price cache (price_his
 db.py             SQLite store (watchlist + holdings + alerts)
 alerts.py         Alert condition/distance/status evaluation logic
 tracking.py       Prediction logging, walk-forward backfill, accuracy scoring
-templates/        base / index / stock / portfolio / predictions / alerts / screener pages
+auth.py           PBKDF2 password hashing
+Dockerfile        Production image (gunicorn, 1 worker)
+templates/        base / index / stock / portfolio / predictions / alerts / screener / accuracy / login / register pages
 static/css|js/    Styles, market, predictions & screener tables, chart, stock & portfolio pages
 tests/            unittest suites for market engine, prediction model and API
 stock.db          Created on first run (git-ignored)

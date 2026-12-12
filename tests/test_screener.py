@@ -10,7 +10,7 @@ class TestScreenerApi(unittest.TestCase):
         f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
         f.close()
         self.client = create_app(db_path=f.name, market=MarketEngine(),
-                                 start_live=False).test_client()
+                                 start_live=False, auth_required=False).test_client()
 
     def get(self, qs=""):
         return self.client.get(f"/api/screener?{qs}")

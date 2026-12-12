@@ -4,14 +4,24 @@ import sqlite3
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS watchlist (
-    symbol TEXT PRIMARY KEY,
-    added_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    user_id INTEGER NOT NULL DEFAULT 0,
+    symbol TEXT NOT NULL,
+    added_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, symbol)
 );
 CREATE TABLE IF NOT EXISTS holdings (
-    symbol TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL DEFAULT 0,
+    symbol TEXT NOT NULL,
     qty REAL NOT NULL CHECK (qty > 0),
     avg_buy_price REAL NOT NULL CHECK (avg_buy_price > 0),
-    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, symbol)
+);
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS alerts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -19,6 +29,7 @@ CREATE TABLE IF NOT EXISTS alerts (
     condition TEXT NOT NULL CHECK (condition IN ('above', 'below')),
     target_price REAL NOT NULL CHECK (target_price > 0),
     note TEXT NOT NULL DEFAULT '',
+    user_id INTEGER NOT NULL DEFAULT 0,
     active INTEGER NOT NULL DEFAULT 1,
     triggered_at TEXT,
     triggered_price REAL,
@@ -34,8 +45,9 @@ CREATE TABLE IF NOT EXISTS prediction_log (
     signal TEXT NOT NULL DEFAULT '',
     confidence TEXT NOT NULL DEFAULT '',
     source TEXT NOT NULL DEFAULT 'live',
+    user_id INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE (symbol, as_of_date, horizon_days)
+    UNIQUE (user_id, symbol, as_of_date, horizon_days)
 );
 """
 
@@ -45,80 +57,174 @@ class Store:
         self.path = str(path)
         with self._connect() as conn:
             conn.executescript(SCHEMA)
+            self._migrate_user_columns(conn)
+
+    @staticmethod
+    def _migrate_user_columns(conn):
+        """Upgrade pre-auth databases in place (data preserved, owner = user 0
+        until the first registered user claims it in create_user)."""
+        def cols(table):
+            return [r[1] for r in conn.execute(f"PRAGMA table_info({table})")]
+
+        if "user_id" not in cols("watchlist"):
+            conn.execute("ALTER TABLE watchlist RENAME TO watchlist_old")
+            conn.execute(
+                "CREATE TABLE watchlist (user_id INTEGER NOT NULL DEFAULT 0, "
+                "symbol TEXT NOT NULL, added_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+                "PRIMARY KEY (user_id, symbol))")
+            conn.execute(
+                "INSERT OR IGNORE INTO watchlist (user_id, symbol, added_at) "
+                "SELECT 0, symbol, added_at FROM watchlist_old")
+            conn.execute("DROP TABLE watchlist_old")
+        if "user_id" not in cols("holdings"):
+            conn.execute("ALTER TABLE holdings RENAME TO holdings_old")
+            conn.execute(
+                "CREATE TABLE holdings (user_id INTEGER NOT NULL DEFAULT 0, "
+                "symbol TEXT NOT NULL, qty REAL NOT NULL CHECK (qty > 0), "
+                "avg_buy_price REAL NOT NULL CHECK (avg_buy_price > 0), "
+                "updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+                "PRIMARY KEY (user_id, symbol))")
+            conn.execute(
+                "INSERT OR IGNORE INTO holdings (user_id, symbol, qty, avg_buy_price, updated_at) "
+                "SELECT 0, symbol, qty, avg_buy_price, updated_at FROM holdings_old")
+            conn.execute("DROP TABLE holdings_old")
+        if "user_id" not in cols("alerts"):
+            conn.execute(
+                "ALTER TABLE alerts ADD COLUMN user_id INTEGER NOT NULL DEFAULT 0")
+        if "user_id" not in cols("prediction_log"):
+            conn.execute("ALTER TABLE prediction_log RENAME TO prediction_log_old")
+            conn.execute(
+                "CREATE TABLE prediction_log (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                "symbol TEXT NOT NULL, as_of_date TEXT NOT NULL, horizon_days INTEGER NOT NULL, "
+                "base_price REAL NOT NULL, predicted_price REAL NOT NULL, "
+                "signal TEXT NOT NULL DEFAULT '', confidence TEXT NOT NULL DEFAULT '', "
+                "source TEXT NOT NULL DEFAULT 'live', user_id INTEGER NOT NULL DEFAULT 0, "
+                "created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+                "UNIQUE (user_id, symbol, as_of_date, horizon_days))")
+            conn.execute(
+                "INSERT OR IGNORE INTO prediction_log (symbol, as_of_date, horizon_days, "
+                "base_price, predicted_price, signal, confidence, source, user_id, created_at) "
+                "SELECT symbol, as_of_date, horizon_days, base_price, predicted_price, "
+                "signal, confidence, source, 0, created_at FROM prediction_log_old")
+            conn.execute("DROP TABLE prediction_log_old")
 
     def _connect(self):
         conn = sqlite3.connect(self.path)
         conn.row_factory = sqlite3.Row
         return conn
 
+    # -- users ---------------------------------------------------------------
+    def create_user(self, username, password_hash):
+        """Create a user; the first user claims any legacy (user_id=0) data."""
+        with self._connect() as conn:
+            first = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0
+            cur = conn.execute(
+                "INSERT INTO users (username, password_hash) VALUES (?, ?)",
+                (username, password_hash))
+            uid = cur.lastrowid
+            if first:
+                for table in ("watchlist", "holdings", "alerts", "prediction_log"):
+                    conn.execute(
+                        f"UPDATE {table} SET user_id = ? WHERE user_id = 0", (uid,))
+        return uid
+
+    def get_user_by_name(self, username):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT id, username, password_hash FROM users WHERE username = ?",
+                (username,)).fetchone()
+        return dict(row) if row else None
+
+    def get_user(self, user_id):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT id, username FROM users WHERE id = ?", (user_id,)).fetchone()
+        return dict(row) if row else None
+
     # -- watchlist -------------------------------------------------------
-    def watchlist(self):
+    def watchlist(self, user_id=0):
         with self._connect() as conn:
             return [r["symbol"] for r in conn.execute(
-                "SELECT symbol FROM watchlist ORDER BY added_at, symbol")]
+                "SELECT symbol FROM watchlist WHERE user_id = ? "
+                "ORDER BY added_at, symbol", (user_id,))]
 
-    def watchlist_add(self, symbol):
+    def watchlist_add(self, symbol, user_id=0):
         with self._connect() as conn:
-            conn.execute("INSERT OR IGNORE INTO watchlist (symbol) VALUES (?)", (symbol,))
+            conn.execute(
+                "INSERT OR IGNORE INTO watchlist (user_id, symbol) VALUES (?, ?)",
+                (user_id, symbol))
 
-    def watchlist_remove(self, symbol):
+    def watchlist_remove(self, symbol, user_id=0):
         with self._connect() as conn:
-            conn.execute("DELETE FROM watchlist WHERE symbol = ?", (symbol,))
+            conn.execute(
+                "DELETE FROM watchlist WHERE user_id = ? AND symbol = ?",
+                (user_id, symbol))
 
     # -- portfolio ---------------------------------------------------------
-    def holdings(self):
+    def holdings(self, user_id=0):
         with self._connect() as conn:
             return [dict(r) for r in conn.execute(
-                "SELECT symbol, qty, avg_buy_price FROM holdings ORDER BY symbol")]
+                "SELECT symbol, qty, avg_buy_price FROM holdings "
+                "WHERE user_id = ? ORDER BY symbol", (user_id,))]
 
-    def holding_add(self, symbol, qty, buy_price):
+    def holding_add(self, symbol, qty, buy_price, user_id=0):
         """Insert a holding, or average it into an existing one."""
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT qty, avg_buy_price FROM holdings WHERE symbol = ?",
-                (symbol,)).fetchone()
+                "SELECT qty, avg_buy_price FROM holdings "
+                "WHERE user_id = ? AND symbol = ?", (user_id, symbol)).fetchone()
             if row is None:
                 conn.execute(
-                    "INSERT INTO holdings (symbol, qty, avg_buy_price) VALUES (?, ?, ?)",
-                    (symbol, qty, buy_price))
+                    "INSERT INTO holdings (user_id, symbol, qty, avg_buy_price) "
+                    "VALUES (?, ?, ?, ?)", (user_id, symbol, qty, buy_price))
             else:
                 total_qty = row["qty"] + qty
                 avg = (row["qty"] * row["avg_buy_price"] + qty * buy_price) / total_qty
                 conn.execute(
                     "UPDATE holdings SET qty = ?, avg_buy_price = ?, "
-                    "updated_at = CURRENT_TIMESTAMP WHERE symbol = ?",
-                    (total_qty, round(avg, 4), symbol))
+                    "updated_at = CURRENT_TIMESTAMP WHERE user_id = ? AND symbol = ?",
+                    (total_qty, round(avg, 4), user_id, symbol))
 
-    def holding_remove(self, symbol):
+    def holding_remove(self, symbol, user_id=0):
         with self._connect() as conn:
-            conn.execute("DELETE FROM holdings WHERE symbol = ?", (symbol,))
+            conn.execute(
+                "DELETE FROM holdings WHERE user_id = ? AND symbol = ?",
+                (user_id, symbol))
 
     # -- alerts ------------------------------------------------------------
-    def alerts(self, active_only=False):
-        sql = ("SELECT id, symbol, condition, target_price, note, active, "
-               "triggered_at, triggered_price, created_at FROM alerts")
+    _ALERT_COLS = ("id, symbol, condition, target_price, note, user_id, active, "
+                   "triggered_at, triggered_price, created_at")
+
+    def alerts(self, active_only=False, user_id=None):
+        clauses, params = [], []
         if active_only:
-            sql += " WHERE active = 1"
+            clauses.append("active = 1")
+        if user_id is not None:
+            clauses.append("user_id = ?")
+            params.append(user_id)
+        sql = f"SELECT {self._ALERT_COLS} FROM alerts"
+        if clauses:
+            sql += " WHERE " + " AND ".join(clauses)
         sql += " ORDER BY active DESC, created_at DESC, id DESC"
         with self._connect() as conn:
-            rows = [dict(r) for r in conn.execute(sql)]
+            rows = [dict(r) for r in conn.execute(sql, params)]
         for r in rows:
             r["active"] = bool(r["active"])
         return rows
 
-    def alert_add(self, symbol, condition, target_price, note=""):
+    def alert_add(self, symbol, condition, target_price, note="", user_id=0):
         with self._connect() as conn:
             cur = conn.execute(
-                "INSERT INTO alerts (symbol, condition, target_price, note) "
-                "VALUES (?, ?, ?, ?)", (symbol, condition, target_price, note))
+                "INSERT INTO alerts (symbol, condition, target_price, note, user_id) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (symbol, condition, target_price, note, user_id))
             alert_id = cur.lastrowid
         return self.alert(alert_id)
 
     def alert(self, alert_id):
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT id, symbol, condition, target_price, note, active, "
-                "triggered_at, triggered_price, created_at FROM alerts WHERE id = ?",
+                f"SELECT {self._ALERT_COLS} FROM alerts WHERE id = ?",
                 (alert_id,)).fetchone()
         if row is None:
             return None
@@ -142,20 +248,28 @@ class Store:
 
     # -- prediction log -----------------------------------------------------
     def log_predictions(self, rows):
+        rows = [{**r, "user_id": r.get("user_id", 0)} for r in rows]
         with self._connect() as conn:
             conn.executemany(
                 "INSERT OR IGNORE INTO prediction_log "
                 "(symbol, as_of_date, horizon_days, base_price, predicted_price, "
-                "signal, confidence, source) VALUES "
+                "signal, confidence, source, user_id) VALUES "
                 "(:symbol, :as_of_date, :horizon_days, :base_price, "
-                ":predicted_price, :signal, :confidence, :source)", rows)
+                ":predicted_price, :signal, :confidence, :source, :user_id)", rows)
 
-    def prediction_log(self):
+    def prediction_log(self, user_id=None):
+        """Rows visible to a user: own live rows plus legacy(0)/system(-1).
+        user_id=None returns every row (internal/admin use)."""
+        sql = ("SELECT symbol, as_of_date, horizon_days, base_price, "
+               "predicted_price, signal, confidence, source, user_id "
+               "FROM prediction_log")
+        params = ()
+        if user_id is not None:
+            sql += " WHERE user_id IN (?, 0, -1)"
+            params = (user_id,)
+        sql += " ORDER BY as_of_date, symbol, horizon_days"
         with self._connect() as conn:
-            return [dict(r) for r in conn.execute(
-                "SELECT symbol, as_of_date, horizon_days, base_price, "
-                "predicted_price, signal, confidence, source "
-                "FROM prediction_log ORDER BY as_of_date, symbol, horizon_days")]
+            return [dict(r) for r in conn.execute(sql, params)]
 
     def clear_backfill(self):
         """Delete backfilled rows (live rows are kept) — used to re-score
@@ -163,9 +277,14 @@ class Store:
         with self._connect() as conn:
             conn.execute("DELETE FROM prediction_log WHERE source = 'backfill'")
 
-    def prediction_log_count(self):
+    def prediction_log_count(self, user_id=None):
+        sql = "SELECT COUNT(*) FROM prediction_log"
+        params = ()
+        if user_id is not None:
+            sql += " WHERE user_id IN (?, 0, -1)"
+            params = (user_id,)
         with self._connect() as conn:
-            return conn.execute("SELECT COUNT(*) FROM prediction_log").fetchone()[0]
+            return conn.execute(sql, params).fetchone()[0]
 
     def alert_reactivate(self, alert_id):
         with self._connect() as conn:

@@ -7,11 +7,15 @@ simulated fallback per symbol).
 """
 
 import os
+import re
 import time
+from datetime import timedelta
 
-from flask import Flask, jsonify, render_template, request
+from flask import (Flask, jsonify, redirect, render_template, request,
+                   session, url_for)
 
 from alerts import CONDITIONS, condition_met, enrich as enrich_alert
+from auth import hash_password, verify_password
 from db import Store
 from market import MarketEngine
 from prediction import HORIZONS, predict_symbol
@@ -21,8 +25,15 @@ from tracking import rows_from_payload
 
 
 def create_app(db_path="stock.db", market=None, start_live=True,
-               market_mode="simulated", fetcher=None):
+               market_mode="simulated", fetcher=None, auth_required=True):
     app = Flask(__name__)
+    # Sessions sign cookies with this — set STOCK_SECRET_KEY in production.
+    app.secret_key = os.environ.get("STOCK_SECRET_KEY", "dev-only-change-me-in-production")
+    app.config.update(
+        PERMANENT_SESSION_LIFETIME=timedelta(days=7),
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SAMESITE="Lax",
+    )
     cache = None
     if market is None:
         if market_mode != "simulated":
@@ -33,6 +44,33 @@ def create_app(db_path="stock.db", market=None, start_live=True,
     store = Store(db_path)
     app.config["MARKET"] = market
     app.config["STORE"] = store
+
+    def current_user_id():
+        return session.get("user_id", 0)
+
+    @app.before_request
+    def require_login():
+        if not auth_required:
+            return
+        path = request.path
+        if path in {"/login", "/register", "/logout", "/api/health"} \
+                or path.startswith("/static/"):
+            return
+        if "user_id" not in session:
+            if path.startswith("/api/"):
+                return jsonify(error="Login required"), 401
+            return redirect(url_for("login_page", next=path))
+
+    @app.after_request
+    def security_headers(resp):
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("X-Frame-Options", "DENY")
+        resp.headers.setdefault("Referrer-Policy", "same-origin")
+        resp.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self'; style-src 'self'; "
+            "img-src 'self' data:")
+        return resp
 
     def evaluate_alerts_now():
         """Fire every active alert whose condition currently holds."""
@@ -65,7 +103,8 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             dated = market.dated_closes(symbol)
             if dated:
                 store.log_predictions(rows_from_payload(
-                    symbol, payload, dated[-1][0], "live"))
+                    symbol, payload, dated[-1][0], "live",
+                    user_id=current_user_id()))
         except Exception:
             pass
         _pred_cache[symbol] = (time.time() + 60, payload)
@@ -103,6 +142,62 @@ def create_app(db_path="stock.db", market=None, start_live=True,
     def accuracy_page():
         return render_template("accuracy.html")
 
+    # -- auth --------------------------------------------------------------
+    def _safe_next(target):
+        if target and target.startswith("/") and not target.startswith("//"):
+            return target
+        return "/"
+
+    def _start_session(user):
+        session.clear()
+        session["user_id"] = user["id"]
+        session["username"] = user["username"]
+        session.permanent = True
+
+    @app.get("/login")
+    def login_page():
+        return render_template("login.html", error=None,
+                               next=request.args.get("next", "/"))
+
+    @app.post("/login")
+    def login_submit():
+        username = (request.form.get("username") or "").strip()
+        password = request.form.get("password") or ""
+        nxt = _safe_next(request.form.get("next") or request.args.get("next"))
+        user = store.get_user_by_name(username)
+        if not user or not verify_password(password, user["password_hash"]):
+            return render_template("login.html", error="Invalid username or password",
+                                   next=nxt), 401
+        _start_session(user)
+        return redirect(nxt)
+
+    @app.get("/register")
+    def register_page():
+        return render_template("register.html", error=None)
+
+    @app.post("/register")
+    def register_submit():
+        username = (request.form.get("username") or "").strip()
+        password = request.form.get("password") or ""
+        if not re.fullmatch(r"[A-Za-z0-9_]{3,32}", username):
+            return render_template(
+                "register.html",
+                error="Username must be 3–32 letters, digits or underscores"), 400
+        if len(password) < 8:
+            return render_template(
+                "register.html", error="Password must be at least 8 characters"), 400
+        if store.get_user_by_name(username):
+            return render_template(
+                "register.html", error="That username is taken"), 400
+        uid = store.create_user(username, hash_password(password))
+        _start_session({"id": uid, "username": username})
+        return redirect("/")
+
+    @app.get("/logout")
+    def logout():
+        session.clear()
+        return redirect(url_for("login_page"))
+
     # -- API: market data --------------------------------------------------
     @app.get("/api/health")
     def health():
@@ -119,7 +214,7 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             order=request.args.get("order", "desc"),
             market=request.args.get("market", "ALL"),
         )
-        watched = set(store.watchlist())
+        watched = set(store.watchlist(current_user_id()))
         for row in rows:
             row["watched"] = row["symbol"] in watched
         return jsonify(rows)
@@ -129,7 +224,7 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         quote = market.get(symbol)
         if quote is None:
             return jsonify(error="Unknown symbol"), 404
-        quote["watched"] = quote["symbol"] in store.watchlist()
+        quote["watched"] = quote["symbol"] in store.watchlist(current_user_id())
         return jsonify(quote)
 
     @app.get("/api/stocks/<symbol>/history")
@@ -193,7 +288,7 @@ def create_app(db_path="stock.db", market=None, start_live=True,
     # -- API: watchlist -----------------------------------------------------
     @app.get("/api/watchlist")
     def api_watchlist():
-        return jsonify([market.get(s) for s in store.watchlist()
+        return jsonify([market.get(s) for s in store.watchlist(current_user_id())
                         if market.get(s) is not None])
 
     @app.post("/api/watchlist")
@@ -201,19 +296,27 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         symbol = (request.get_json(silent=True) or {}).get("symbol", "")
         if not market.has(sym := str(symbol).upper()):
             return jsonify(error="Unknown symbol"), 400
-        store.watchlist_add(sym)
+        store.watchlist_add(sym, user_id=current_user_id())
         return jsonify(symbol=sym, watched=True), 201
 
     @app.delete("/api/watchlist/<symbol>")
     def api_watchlist_remove(symbol):
-        store.watchlist_remove(symbol.upper())
+        store.watchlist_remove(symbol.upper(), user_id=current_user_id())
         return jsonify(symbol=symbol.upper(), watched=False)
 
     # -- API: portfolio -------------------------------------------------------
+    def portfolio_rows():
+        rows = []
+        for h in store.holdings(current_user_id()):
+            quote = market.get(h["symbol"])
+            if quote is not None:
+                rows.append((h, quote))
+        return rows
+
     @app.get("/api/portfolio")
     def api_portfolio():
         holdings, total_value, total_cost = [], 0.0, 0.0
-        for h in store.holdings():
+        for h, quote in portfolio_rows():
             quote = market.get(h["symbol"])
             if quote is None:
                 continue
@@ -250,7 +353,7 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         if horizon not in HORIZONS:
             return jsonify(error=f"horizon must be one of {list(HORIZONS)}"), 400
         holdings, by_currency = [], {}
-        for h in store.holdings():
+        for h in store.holdings(current_user_id()):
             quote = market.get(h["symbol"])
             if quote is None:
                 continue
@@ -310,18 +413,25 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             return jsonify(error="qty (number) is required"), 400
         if qty <= 0 or buy_price <= 0:
             return jsonify(error="qty and buy_price must be positive"), 400
-        store.holding_add(symbol, qty, buy_price)
+        store.holding_add(symbol, qty, buy_price, user_id=current_user_id())
         return jsonify(symbol=symbol, qty=qty, avg_buy_price=buy_price), 201
 
     @app.delete("/api/portfolio/<symbol>")
     def api_holding_remove(symbol):
-        store.holding_remove(symbol.upper())
+        store.holding_remove(symbol.upper(), user_id=current_user_id())
         return jsonify(symbol=symbol.upper(), removed=True)
 
     # -- API: price alerts -----------------------------------------------------
     def enriched_alerts():
         evaluate_alerts_now()
-        return [enrich_alert(a, market.get(a["symbol"])) for a in store.alerts()]
+        return [enrich_alert(a, market.get(a["symbol"]))
+                for a in store.alerts(user_id=current_user_id())]
+
+    def owned_alert(alert_id):
+        alert = store.alert(alert_id)
+        if alert is None or alert["user_id"] != current_user_id():
+            return None
+        return alert
 
     @app.get("/api/alerts")
     def api_alerts():
@@ -343,14 +453,15 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         if target <= 0:
             return jsonify(error="target_price must be positive"), 400
         alert = store.alert_add(symbol, condition, target,
-                                str(data.get("note", ""))[:200])
+                                str(data.get("note", ""))[:200],
+                                user_id=current_user_id())
         evaluate_alerts_now()  # fires immediately if the condition already holds
         return jsonify(enrich_alert(store.alert(alert["id"]),
                                     market.get(symbol))), 201
 
     @app.patch("/api/alerts/<int:alert_id>")
     def api_alert_patch(alert_id):
-        if store.alert(alert_id) is None:
+        if owned_alert(alert_id) is None:
             return jsonify(error="Unknown alert"), 404
         data = request.get_json(silent=True) or {}
         if not isinstance(data.get("active"), bool):
@@ -365,7 +476,7 @@ def create_app(db_path="stock.db", market=None, start_live=True,
 
     @app.delete("/api/alerts/<int:alert_id>")
     def api_alert_remove(alert_id):
-        if store.alert(alert_id) is None:
+        if owned_alert(alert_id) is None:
             return jsonify(error="Unknown alert"), 404
         store.alert_remove(alert_id)
         return jsonify(id=alert_id, removed=True)
@@ -471,9 +582,10 @@ def create_app(db_path="stock.db", market=None, start_live=True,
                 horizon = None
             if horizon not in HORIZONS:
                 return jsonify(error=f"horizon must be one of {list(HORIZONS)}"), 400
-        if store.prediction_log_count() == 0:
+        uid = current_user_id()
+        if store.prediction_log_count(user_id=uid) == 0:
             backfill_predictions(market, store)  # seed history on first use
-        rows = store.prediction_log()
+        rows = store.prediction_log(user_id=uid)
         symbols = {r["symbol"] for r in rows}
         meta = {s: market.get(s) for s in symbols}
         if market_filter != "ALL":
@@ -511,7 +623,9 @@ def create_app(db_path="stock.db", market=None, start_live=True,
     return app
 
 
-app = create_app()
+# Honours STOCK_MARKET_MODE so WSGI servers (gunicorn app:app) serve the
+# configured mode; plain `python app.py` defaults to "auto" below.
+app = create_app(market_mode=os.environ.get("STOCK_MARKET_MODE", "simulated"))
 
 
 if __name__ == "__main__":

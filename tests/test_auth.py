@@ -1,0 +1,103 @@
+import sqlite3
+import tempfile
+import unittest
+
+from app import create_app
+from auth import hash_password, verify_password
+from db import Store
+from market import MarketEngine
+
+
+class TestAuthHelpers(unittest.TestCase):
+    def test_hash_roundtrip(self):
+        stored = hash_password("correct horse")
+        self.assertTrue(verify_password("correct horse", stored))
+        self.assertFalse(verify_password("wrong", stored))
+        self.assertFalse(verify_password("correct horse", "garbage"))
+
+
+class TestLegacyMigration(unittest.TestCase):
+    def test_pre_auth_db_upgraded_in_place(self):
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        conn = sqlite3.connect(f.name)
+        conn.executescript("""
+            CREATE TABLE watchlist (symbol TEXT PRIMARY KEY,
+                added_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+            INSERT INTO watchlist (symbol) VALUES ('AAPL');
+            CREATE TABLE holdings (symbol TEXT PRIMARY KEY, qty REAL, avg_buy_price REAL,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+            INSERT INTO holdings VALUES ('AAPL', 3, 100, CURRENT_TIMESTAMP);
+        """)
+        conn.commit(); conn.close()
+        store = Store(f.name)  # migrates on open
+        self.assertEqual(store.watchlist(user_id=0), ["AAPL"])
+        self.assertEqual(store.holdings(user_id=0)[0]["qty"], 3)
+        store.watchlist_add("AAPL", user_id=2)  # same symbol, different user: OK now
+        self.assertEqual(store.watchlist(user_id=2), ["AAPL"])
+
+
+class TestAuthFlow(unittest.TestCase):
+    def setUp(self):
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        self.app = create_app(db_path=f.name, market=MarketEngine(), start_live=False)
+        self.client = self.app.test_client()
+
+    def register(self, username="alice", password="password123"):
+        return self.client.post("/register", data={"username": username, "password": password})
+
+    def test_unauthenticated_blocked(self):
+        self.assertEqual(self.client.get("/").status_code, 302)
+        self.assertEqual(self.client.get("/api/stocks").status_code, 401)
+        self.assertEqual(self.client.get("/login").status_code, 200)
+        self.assertEqual(self.client.get("/register").status_code, 200)
+        self.assertEqual(self.client.get("/api/health").status_code, 200)  # public
+
+    def test_register_login_logout(self):
+        self.assertEqual(self.register().status_code, 302)
+        self.assertEqual(self.client.get("/").status_code, 200)
+        self.client.get("/logout")
+        self.assertEqual(self.client.get("/api/stocks").status_code, 401)
+        bad = self.client.post("/login", data={"username": "alice", "password": "nope-nope"})
+        self.assertEqual(bad.status_code, 401)
+        ok = self.client.post("/login", data={"username": "alice", "password": "password123"})
+        self.assertEqual(ok.status_code, 302)
+        self.assertEqual(self.client.get("/").status_code, 200)
+
+    def test_register_validation(self):
+        self.assertEqual(self.register(username="ab").status_code, 400)
+        self.assertEqual(self.register(password="short").status_code, 400)
+        self.register()
+        self.client.get("/logout")
+        self.assertEqual(self.register().status_code, 400)  # duplicate username
+
+    def test_per_user_isolation(self):
+        self.register()
+        self.client.post("/api/watchlist", json={"symbol": "AAPL"})
+        self.client.post("/api/portfolio", json={"symbol": "AAPL", "qty": 4, "buy_price": 100})
+        price = self.client.get("/api/stocks/NVDA").get_json()["price"]
+        self.client.post("/api/alerts", json={
+            "symbol": "NVDA", "condition": "above", "target_price": price * 2})
+        # Other user's alert must not be patchable/deletable by bob.
+        alice_alert_id = self.client.get("/api/alerts").get_json()[0]["id"]
+        self.client.get("/logout")
+
+        self.register(username="bob", password="password456")
+        self.assertEqual(self.client.get("/api/watchlist").get_json(), [])
+        self.assertEqual(self.client.get("/api/portfolio").get_json()["holdings"], [])
+        self.assertEqual(self.client.get("/api/alerts").get_json(), [])
+        self.assertEqual(self.client.patch(
+            f"/api/alerts/{alice_alert_id}", json={"active": True}).status_code, 404)
+        self.assertEqual(self.client.delete(
+            f"/api/alerts/{alice_alert_id}").status_code, 404)
+
+    def test_security_headers(self):
+        resp = self.client.get("/login")
+        self.assertEqual(resp.headers.get("X-Content-Type-Options"), "nosniff")
+        self.assertEqual(resp.headers.get("X-Frame-Options"), "DENY")
+        self.assertIn("default-src 'self'", resp.headers.get("Content-Security-Policy", ""))
+
+
+if __name__ == "__main__":
+    unittest.main()

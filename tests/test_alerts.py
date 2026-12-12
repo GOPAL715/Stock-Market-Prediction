@@ -54,7 +54,8 @@ class TestAlertApi(unittest.TestCase):
         f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
         f.close()
         self.market = MarketEngine()
-        self.app = create_app(db_path=f.name, market=self.market, start_live=False)
+        self.app = create_app(db_path=f.name, market=self.market, start_live=False,
+                              auth_required=False)
         self.client = self.app.test_client()
         self.price = self.market.get("AAPL")["price"]
 

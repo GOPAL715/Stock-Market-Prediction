@@ -59,7 +59,7 @@ class TestAccuracyApi(unittest.TestCase):
         # Seed one backfilled symbol so the lazy full backfill is skipped.
         backfill(self.market, Store(f.name), ["AAPL"])
         self.client = create_app(db_path=f.name, market=self.market,
-                                 start_live=False).test_client()
+                                 start_live=False, auth_required=False).test_client()
 
     def test_accuracy_endpoint(self):
         data = self.client.get("/api/prediction-accuracy?market=US").get_json()

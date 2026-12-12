@@ -9,7 +9,8 @@ class TestApp(unittest.TestCase):
     def setUp(self):
         self.db = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
         self.db.close()
-        app = create_app(db_path=self.db.name, market=MarketEngine(), start_live=False)
+        app = create_app(db_path=self.db.name, market=MarketEngine(), start_live=False,
+                         auth_required=False)
         app.config["TESTING"] = True
         self.client = app.test_client()
 

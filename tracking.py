@@ -21,7 +21,7 @@ LOOKBACK = 360   # trading days of origins to backfill
 STEP = 30        # one origin every 30 trading days (non-overlapping 30d windows)
 
 
-def rows_from_payload(symbol, payload, as_of_date, source):
+def rows_from_payload(symbol, payload, as_of_date, source, user_id=0):
     rows = []
     for e in payload["predictions"]:
         h = e["horizon_days"]
@@ -34,11 +34,12 @@ def rows_from_payload(symbol, payload, as_of_date, source):
             "signal": payload["signals"][str(h)],
             "confidence": payload["confidence"],
             "source": source,
+            "user_id": user_id,
         })
     return rows
 
 
-def backfill(engine, store, symbols=None):
+def backfill(engine, store, symbols=None, user_id=-1):
     """Generate walk-forward predictions at past origins and log them.
 
     Returns the number of prediction rows attempted (duplicates ignored
@@ -61,7 +62,7 @@ def backfill(engine, store, symbols=None):
                 payload = predict_symbol(symbol, closes[: idx + 1])
             except ValueError:
                 continue
-            rows = rows_from_payload(symbol, payload, dates[idx], "backfill")
+            rows = rows_from_payload(symbol, payload, dates[idx], "backfill", user_id)
             store.log_predictions(rows)
             attempted += len(rows)
     return attempted
