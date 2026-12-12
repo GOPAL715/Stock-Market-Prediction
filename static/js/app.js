@@ -42,6 +42,16 @@ async function load() {
   $("#updated").textContent = "Updated " + new Date().toLocaleTimeString();
 }
 
+async function loadIndices() {
+  try {
+    const d = await (await fetch("/api/indices")).json();
+    $("#indexStrip").innerHTML = (d.indices || []).map((r) => `
+      <div class="card"><h3>${r.name}</h3>
+      <div class="value">${Number(r.price).toLocaleString()}</div>
+      <div class="${r.change_pct >= 0 ? "up" : "down"}">${sign(r.change_pct)}%</div></div>`).join("");
+  } catch { /* strip is best-effort */ }
+}
+
 async function loadBreadth() {
   try {
     const d = await (await fetch(`/api/market-breadth?market=${$("#marketFilter").value}`)).json();
@@ -94,6 +104,8 @@ if (_q) $("#search").value = _q;
 load();
 loadDigest();
 loadBreadth();
+loadIndices();
 setInterval(load, 5000);
 setInterval(loadDigest, 60000);
 setInterval(loadBreadth, 300000);
+setInterval(loadIndices, 300000);

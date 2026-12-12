@@ -42,7 +42,8 @@ from tracking import (compare_snapshots, correlation_matrix, earnings_coverage,
 def create_app(db_path="stock.db", market=None, start_live=True,
                market_mode="simulated", fetcher=None, auth_required=True,
                fundamentals_fetcher=None, earnings_fetcher=None,
-               earnings_history_fetcher=None, dividends_fetcher=None):
+               earnings_history_fetcher=None, dividends_fetcher=None,
+               indices_fetcher=None):
     app = Flask(__name__)
     # Sessions sign cookies with this — set STOCK_SECRET_KEY in production.
     app.secret_key = os.environ.get("STOCK_SECRET_KEY", "dev-only-change-me-in-production")
@@ -1457,6 +1458,7 @@ def create_app(db_path="stock.db", market=None, start_live=True,
                 cached_relative_accuracy("US")
                 cached_relative_accuracy("IN")
                 cached_earnings_coverage("ALL")
+                cached_indices()
             except Exception:
                 pass
             finally:
@@ -2002,6 +2004,29 @@ def create_app(db_path="stock.db", market=None, start_live=True,
                    "by_sector": by_sector}
         _breadth_cache[market_filter] = (time.time() + 300, payload)
         return jsonify(payload)
+
+    _index_cache = {"at": 0.0, "data": []}
+
+    def cached_indices():
+        if _index_cache["data"] and time.time() - _index_cache["at"] < 300:
+            return _index_cache["data"]
+        fetcher = indices_fetcher
+        if fetcher is None:
+            from realdata import fetch_indices as _fetch_indices_yahoo
+            fetcher = _fetch_indices_yahoo
+        try:
+            data = fetcher() or []
+        except Exception:
+            data = _index_cache["data"]
+        if data:
+            _index_cache.update(at=time.time(), data=data)
+        return _index_cache["data"]
+
+    @app.get("/api/indices")
+    def api_indices():
+        return jsonify(indices=cached_indices(),
+                       fetched_at=datetime.fromtimestamp(_index_cache["at"]).isoformat()
+                       if _index_cache["at"] else None)
 
     @app.errorhandler(404)
     def not_found(_err):

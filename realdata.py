@@ -16,6 +16,35 @@ from datetime import datetime, timedelta
 PERIOD = "2y"  # ~500 trading days — enough for the prediction backtest
 REFRESH_PERIOD = "10d"  # short fetch used for periodic quote refreshes
 
+INDEX_TICKERS = {
+    "NIFTY 50": "^NSEI",
+    "SENSEX": "^BSESN",
+    "S&P 500": "^GSPC",
+    "NASDAQ": "^IXIC",
+    "USD/INR": "USDINR=X",
+}
+
+
+def fetch_indices():
+    """Latest close + day change for headline indices (incl. USDINR rate)."""
+    import yfinance as yf  # lazy
+
+    out = []
+    for name, ticker in INDEX_TICKERS.items():
+        try:
+            hist = yf.Ticker(ticker).history(period="10d", interval="1d")
+            closes = [float(c) for c in hist["Close"].dropna()]
+            if len(closes) < 2:
+                continue
+            out.append({
+                "name": name, "symbol": ticker,
+                "price": round(closes[-1], 2),
+                "change_pct": round((closes[-1] / closes[-2] - 1) * 100, 2),
+            })
+        except Exception:
+            continue
+    return out
+
 
 class PriceCache:
     """On-disk SQLite cache of daily OHLCV rows, shared with the app DB.

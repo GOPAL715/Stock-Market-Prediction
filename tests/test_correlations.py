@@ -46,5 +46,19 @@ class TestBreadth(unittest.TestCase):
         self.assertEqual(c.get("/api/market-breadth?market=XX").status_code, 400)
 
 
+class TestIndices(unittest.TestCase):
+    def test_indices_endpoint_with_fake_fetcher(self):
+        def fake():
+            return [{"name": "NIFTY 50", "symbol": "^NSEI", "price": 26000.0, "change_pct": 0.5},
+                    {"name": "USD/INR", "symbol": "USDINR=X", "price": 88.0, "change_pct": -0.1}]
+
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        c = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                       auth_required=False, indices_fetcher=fake).test_client()
+        d = c.get("/api/indices").get_json()
+        self.assertEqual([i["name"] for i in d["indices"]], ["NIFTY 50", "USD/INR"])
+
+
 if __name__ == "__main__":
     unittest.main()
