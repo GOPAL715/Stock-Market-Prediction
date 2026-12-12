@@ -37,8 +37,8 @@ from planner import required_sip, sip_projection
 from prediction import HORIZONS, monte_carlo_fan, predict_symbol, widening_factor
 from tracking import backfill as backfill_predictions
 from tracking import evaluate as evaluate_log
-from tracking import (compare_snapshots, correlation_matrix, earnings_coverage,
-                      earnings_reactions, interval_calibration,
+from tracking import (compare_series, compare_snapshots, correlation_matrix,
+                      earnings_coverage, earnings_reactions, interval_calibration,
                       log_live_predictions, market_breadth, model_accuracy,
                       momentum_leaderboard, most_correlated_peers, portfolio_backtest,
                       portfolio_health, portfolio_risk, relative_accuracy,
@@ -2559,6 +2559,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Market", "GET", "/api/indices", "Headline indices + USD/INR (cached 5m)"),
         ("Market", "GET", "/api/market-breadth?market=", "Breadth stats overall + by sector"),
         ("Market", "GET", "/api/correlations?market=&lookback=", "Pairwise return correlations"),
+        ("Comparison", "GET", "/api/compare?symbols=&range=", "Normalized multi-symbol series + returns"),
         ("Market", "GET", "/api/leaderboards?market=", "Top/laggard movers 1/7/30/90d"),
         ("Predictions", "GET", "/api/stocks/<symbol>/prediction?horizon=", "Full forecast: horizons, sector-relative, earnings, MC fan"),
         ("Predictions", "GET", "/api/predictions?market=&horizon=", "Forecasts for all stocks"),
@@ -2769,6 +2770,28 @@ def create_app(db_path=None, market=None, start_live=True,
             })
         rows.sort(key=lambda r: r["days_to"])
         return jsonify(days=days, upcoming=rows)
+
+    @app.get("/api/compare")
+    def api_compare():
+        raw = request.args.get("symbols", "")
+        symbols = []
+        for part in raw.split(","):
+            s = part.strip().upper()
+            if s and s not in symbols:
+                symbols.append(s)
+        if not symbols or len(symbols) > 6:
+            return jsonify(error="Provide 1-6 comma-separated symbols"), 400
+        if any(not market.has(s) for s in symbols):
+            return jsonify(error="Unknown symbol in list"), 400
+        range_name = request.args.get("range", "6M").upper()
+        from market import RANGES
+        if range_name not in RANGES or range_name == "1D":
+            return jsonify(error=f"range must be one of {[r for r in RANGES if r != '1D']}"), 400
+        return jsonify(**compare_series(market, symbols, range_name))
+
+    @app.get("/compare")
+    def compare_page():
+        return render_template("compare.html")
 
     @app.errorhandler(404)
     def not_found(_err):

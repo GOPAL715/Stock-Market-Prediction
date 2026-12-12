@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Compare — Stock Tracker{% endblock %}
+{% block content %}
+<h1>Compare Symbols</h1>
+<form id="compareForm" class="inline-form">
+  <label>Symbols (comma-separated, max 6)
+    <input name="symbols" value="AAPL,MSFT,TCS,RELIANCE" required>
+  </label>
+  <select name="range">
+    <option value="1W">1W</option><option value="1M">1M</option>
+    <option value="6M" selected>6M</option><option value="1Y">1Y</option>
+    <option value="5Y">5Y</option>
+  </select>
+  <button type="submit">Compare</button>
+</form>
+<p id="msg" class="down"></p>
+<canvas id="compareChart" width="1000" height="380"></canvas>
+<table class="stocks">
+  <thead><tr><th>Symbol</th><th>Return over period</th></tr></thead>
+  <tbody id="rows"></tbody>
+</table>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/compare.js') }}"></script>{% endblock %}

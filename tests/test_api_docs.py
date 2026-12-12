@@ -25,7 +25,7 @@ class TestRouteAudit(unittest.TestCase):
                    "/screener", "/accuracy", "/alerts", "/digest",
                    "/data-quality", "/correlations", "/leaderboards",
                    "/dividends", "/notifications", "/account", "/settings",
-                   "/api-docs", "/planner", "/offline", "/sw.js",
+                   "/api-docs", "/planner", "/compare", "/offline", "/sw.js",
                    "/login", "/register", "/logout"}
 
     def test_every_route_documented(self):

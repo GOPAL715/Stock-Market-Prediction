@@ -764,6 +764,22 @@ def portfolio_health(holdings):
     return {"by_currency": out}
 
 
+def compare_series(engine, symbols, range_name="6M"):
+    """Normalized (base 100) close series for symbols over common dates."""
+    from market import RANGES
+
+    days = RANGES.get((range_name or "6M").upper(), RANGES["6M"])
+    maps = {s: dict(engine.dated_closes(s) or []) for s in symbols}
+    common = sorted(set.intersection(*[set(m) for m in maps.values()]))[-days:]
+    series, returns = {}, {}
+    for sym in symbols:
+        base = maps[sym][common[0]]
+        series[sym] = [round(maps[sym][d] / base * 100, 2) for d in common]
+        returns[sym] = round((maps[sym][common[-1]] / base - 1) * 100, 2)
+    return {"symbols": symbols, "dates": common, "series": series,
+            "returns": returns, "range": range_name.upper()}
+
+
 def _aggregate(items):
     """items: list of dicts with correct(bool), ape, err — summarise."""
     matured = len(items)
