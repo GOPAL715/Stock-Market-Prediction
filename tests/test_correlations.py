@@ -60,5 +60,28 @@ class TestIndices(unittest.TestCase):
         self.assertEqual([i["name"] for i in d["indices"]], ["NIFTY 50", "USD/INR"])
 
 
+class TestLeaderboards(unittest.TestCase):
+    def test_leaderboard_direct_and_endpoint(self):
+        from tracking import momentum_leaderboard
+
+        m = MarketEngine()
+        out = momentum_leaderboard(m, ["AAPL", "MSFT", "TCS"])
+        top1 = out["by_horizon"]["30"]["top"]
+        vals = [r["return_pct"] for r in top1]
+        self.assertEqual(vals, sorted(vals, reverse=True))
+        closes = m.closes("AAPL")
+        expected = round((closes[-1] / closes[-31] - 1) * 100, 2)
+        aapl = next(r for r in out["by_horizon"]["30"]["top"] + out["by_horizon"]["30"]["bottom"]
+                    if r["symbol"] == "AAPL")
+        self.assertEqual(aapl["return_pct"], expected)
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        c = create_app(db_path=f.name, market=m, start_live=False,
+                       auth_required=False).test_client()
+        d = c.get("/api/leaderboards?market=IN").get_json()
+        self.assertEqual(len(d["by_horizon"]["7"]["top"]), 10)
+        self.assertEqual(c.get("/leaderboards").status_code, 200)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -529,6 +529,30 @@ def market_breadth(engine, symbols=None):
     }
 
 
+def momentum_leaderboard(engine, symbols=None, horizons=(1, 7, 30, 90), top_n=10):
+    """Top/bottom movers by trailing return over each horizon."""
+    symbols = [s.upper() for s in (symbols or engine.symbols())]
+    by_horizon = {}
+    for h in horizons:
+        rows = []
+        for sym in symbols:
+            dated = engine.dated_closes(sym)
+            if not dated or len(dated) <= h:
+                continue
+            closes = [c for _, c in dated]
+            q = engine.get(sym)
+            rows.append({
+                "symbol": sym, "name": q["name"] if q else "",
+                "country": q["country"] if q else "",
+                "sector": q["sector"] if q else "",
+                "price": closes[-1],
+                "return_pct": round((closes[-1] / closes[-1 - h] - 1) * 100, 2),
+            })
+        rows.sort(key=lambda r: r["return_pct"], reverse=True)
+        by_horizon[str(h)] = {"top": rows[:top_n], "bottom": rows[-5:][::-1]}
+    return {"by_horizon": by_horizon, "horizons": list(horizons)}
+
+
 def _aggregate(items):
     """items: list of dicts with correct(bool), ape, err — summarise."""
     matured = len(items)

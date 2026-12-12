@@ -36,8 +36,8 @@ from tracking import evaluate as evaluate_log
 from tracking import (compare_snapshots, correlation_matrix, earnings_coverage,
                       earnings_reactions, interval_calibration,
                       log_live_predictions, market_breadth, model_accuracy,
-                      relative_accuracy, relative_bucket_accuracy,
-                      rows_from_payload)
+                      momentum_leaderboard, relative_accuracy,
+                      relative_bucket_accuracy, rows_from_payload)
 
 
 def create_app(db_path="stock.db", market=None, start_live=True,
@@ -2345,6 +2345,26 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         row = news_data[symbol.upper()]
         return jsonify(symbol=symbol.upper(), items=row["items"],
                        fetched_at=row["fetched_at"], cached=True)
+
+    _leader_cache = {}
+
+    @app.get("/api/leaderboards")
+    def api_leaderboards():
+        market_filter = request.args.get("market", "ALL").upper()
+        if market_filter not in {"ALL", "US", "IN"}:
+            return jsonify(error="market must be ALL, US or IN"), 400
+        hit = _leader_cache.get(market_filter)
+        if hit and hit[0] > time.time():
+            return jsonify(hit[1])
+        symbols = [q["symbol"] for q in market.list_all(market=market_filter)]
+        payload = {"market": market_filter,
+                   **momentum_leaderboard(market, symbols)}
+        _leader_cache[market_filter] = (time.time() + 300, payload)
+        return jsonify(payload)
+
+    @app.get("/leaderboards")
+    def leaderboards_page():
+        return render_template("leaderboards.html")
 
     @app.errorhandler(404)
     def not_found(_err):

@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Leaderboards — Stock Tracker{% endblock %}
+{% block content %}
+<h1>Momentum Leaderboards</h1>
+<div class="toolbar">
+  <select id="marketFilter">
+    <option value="ALL">All markets</option>
+    <option value="US">United States</option>
+    <option value="IN">India (NSE)</option>
+  </select>
+</div>
+<div id="boards"><p class="muted">Loading…</p></div>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/leaderboards.js') }}"></script>{% endblock %}
