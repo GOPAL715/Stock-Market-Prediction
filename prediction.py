@@ -23,6 +23,7 @@ This is a statistical estimate on (simulated) historical data — not
 financial advice.
 """
 
+import copy
 import math
 import statistics
 from datetime import datetime
@@ -230,7 +231,39 @@ def monte_carlo_fan(closes, days=90, paths=200, seed=1234):
 
 
 # ------------------------------------------------------------------- public
+_PREDICT_CACHE = {}
+_PREDICT_CACHE_MAX = 4096
+
+
 def predict_symbol(symbol, closes, current_price=None, quote=None):
+    """Memoized wrapper: predict_symbol is a pure function of the closes
+    series, and backfills/accuracy jobs recompute the same origins many
+    times within a process. Cache key fingerprints the series cheaply."""
+    closes = list(closes)
+    if current_price:
+        closes[-1] = float(current_price)
+    if len(closes) < WINDOW + BACKTEST_HORIZON + 30:
+        return _predict_symbol_uncached(symbol, closes, None, quote)
+    key = (symbol.upper(), len(closes), round(closes[0], 2),
+           round(closes[len(closes) // 2], 2), round(closes[-1], 2),
+           round(sum(closes), 2))
+    cached = _PREDICT_CACHE.get(key)
+    if cached is not None:
+        payload = copy.deepcopy(cached)
+    else:
+        payload = _predict_symbol_uncached(symbol, closes, None, None)
+        if len(_PREDICT_CACHE) >= _PREDICT_CACHE_MAX:
+            _PREDICT_CACHE.pop(next(iter(_PREDICT_CACHE)))
+        _PREDICT_CACHE[key] = copy.deepcopy(payload)
+    if quote:
+        payload.update({
+            "name": quote["name"], "currency": quote["currency"],
+            "market": quote.get("market", ""), "country": quote.get("country", ""),
+        })
+    return payload
+
+
+def _predict_symbol_uncached(symbol, closes, current_price=None, quote=None):
     """Full prediction payload for one symbol from its daily closes."""
     closes = list(closes)
     if current_price:
