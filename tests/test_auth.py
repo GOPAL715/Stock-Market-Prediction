@@ -110,6 +110,11 @@ class TestAuthFlow(unittest.TestCase):
         self.assertIn('id="globalSearch"', body)
         self.assertIn('id="globalSymbols"', body)
 
+    def test_theme_toggle_present(self):
+        body = self.client.get("/login").get_data(as_text=True)
+        self.assertIn('id="themeToggle"', body)
+        self.assertIn("js/theme.js", body)
+
     def test_security_headers(self):
         resp = self.client.get("/login")
         self.assertEqual(resp.headers.get("X-Content-Type-Options"), "nosniff")

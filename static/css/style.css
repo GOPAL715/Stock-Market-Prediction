@@ -2,6 +2,10 @@
   --bg: #0f1419; --panel: #1a2129; --border: #2a343f;
   --text: #e6edf3; --muted: #8b98a5; --up: #2ea043; --down: #da3633; --accent: #388bfd;
 }
+html[data-theme="light"] {
+  --bg: #f6f8fa; --panel: #ffffff; --border: #d0d7de;
+  --text: #1f2328; --muted: #59636e;
+}
 * { box-sizing: border-box; }
 body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
        background: var(--bg); color: var(--text); }

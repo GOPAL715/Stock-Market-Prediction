@@ -4,11 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Stock Tracker{% endblock %}</title>
+  <script src="{{ url_for('static', filename='js/theme.js') }}"></script>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
 </head>
 <body>
   <header>
     <a class="brand" href="/">📈 Stock Tracker</a>
+    <button type="button" id="themeToggle">Light mode</button>
     <form id="globalSearchForm" class="global-search">
       <input id="globalSearch" list="globalSymbols" placeholder="Search symbol…" autocomplete="off">
       <datalist id="globalSymbols"></datalist>
