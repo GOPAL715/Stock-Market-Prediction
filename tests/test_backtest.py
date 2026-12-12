@@ -1,0 +1,58 @@
+import tempfile
+import unittest
+from datetime import date, timedelta
+
+from app import create_app
+from backtest import sma_crossover
+from market import MarketEngine
+
+
+def series(prices):
+    start = date(2024, 1, 1)
+    return [((start + timedelta(days=i)).isoformat(), float(p))
+            for i, p in enumerate(prices)]
+
+
+class TestSmaCrossover(unittest.TestCase):
+    def test_uptrend_profits_and_trades_alternate(self):
+        out = sma_crossover(series(range(100, 400)), fast=5, slow=20, fee_pct=0.1)
+        self.assertGreater(out["final_value"], 150)
+        self.assertEqual(out["trades"][0]["action"], "buy")
+        actions = [t["action"] for t in out["trades"]]
+        self.assertEqual(actions, ["buy"] + ["sell", "buy"] * ((len(actions) - 1) // 2)
+                         if len(actions) % 2 else actions)
+        for prev, cur in zip(actions, actions[1:]):
+            self.assertNotEqual(prev, cur)
+
+    def test_downtrend_stays_in_cash(self):
+        out = sma_crossover(series(range(400, 100, -1)), fast=5, slow=20, fee_pct=0.1)
+        self.assertEqual(out["n_trades"], 0)
+        self.assertEqual(out["final_value"], 100.0)
+        self.assertLess(out["buyhold_return_pct"], 0)
+
+    def test_insufficient_history(self):
+        with self.assertRaises(ValueError):
+            sma_crossover(series(range(100, 130)), fast=20, slow=50)
+
+
+class TestBacktestApi(unittest.TestCase):
+    def setUp(self):
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        self.client = create_app(db_path=f.name, market=MarketEngine(),
+                                 start_live=False, auth_required=False).test_client()
+
+    def test_api_ok_and_validation(self):
+        data = self.client.get("/api/stocks/AAPL/backtest?fast=10&slow=30").get_json()
+        self.assertIn("final_value", data)
+        self.assertGreater(len(data["equity"]), 10)
+        self.assertEqual(self.client.get(
+            "/api/stocks/AAPL/backtest?fast=50&slow=20").status_code, 400)
+        self.assertEqual(self.client.get(
+            "/api/stocks/AAPL/backtest?fast=1&slow=20").status_code, 400)
+        self.assertEqual(self.client.get(
+            "/api/stocks/NOPE/backtest").status_code, 404)
+
+
+if __name__ == "__main__":
+    unittest.main()

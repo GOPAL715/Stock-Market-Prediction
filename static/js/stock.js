@@ -85,6 +85,52 @@ document.querySelector("#ranges").addEventListener("click", (e) => {
   document.querySelectorAll("#ranges button").forEach((x) => x.classList.toggle("active", x === b));
   range = b.dataset.range; loadChart();
 });
+function drawEquity(canvas, equity) {
+  const ctx = canvas.getContext("2d"), W = canvas.width, H = canvas.height;
+  const vals = equity.flatMap((p) => [p.value, p.buyhold]);
+  const min = Math.min(...vals), max = Math.max(...vals), span = max - min || 1;
+  const x = (i) => 8 + (i / (equity.length - 1)) * (W - 72);
+  const y = (v) => 10 + (1 - (v - min) / span) * (H - 36);
+  ctx.clearRect(0, 0, W, H);
+  ctx.strokeStyle = "#2a343f"; ctx.fillStyle = "#8b98a5"; ctx.font = "12px system-ui";
+  for (let g = 0; g <= 4; g++) {
+    const v = min + (span * g) / 4;
+    ctx.beginPath(); ctx.moveTo(8, y(v)); ctx.lineTo(W - 64, y(v)); ctx.stroke();
+    ctx.fillText(v.toFixed(0), W - 56, y(v) + 4);
+  }
+  const line = (key, color, dashed) => {
+    ctx.beginPath();
+    equity.forEach((p, i) => (i ? ctx.lineTo(x(i), y(p[key])) : ctx.moveTo(x(i), y(p[key]))));
+    ctx.strokeStyle = color; ctx.lineWidth = 2;
+    ctx.setLineDash(dashed ? [6, 5] : []);
+    ctx.stroke(); ctx.setLineDash([]);
+  };
+  line("buyhold", "#8b98a5", true);
+  line("value", "#2ea043", false);
+  ctx.fillStyle = "#2ea043"; ctx.fillText("strategy", 12, 20);
+  ctx.fillStyle = "#8b98a5"; ctx.fillText("buy & hold", 12, 36);
+}
+
+async function loadBacktest() {
+  const data = Object.fromEntries(new FormData(document.querySelector("#backtestForm")));
+  const res = await fetch(`/api/stocks/${symbol}/backtest?fast=${data.fast}&slow=${data.slow}&fee=${data.fee}`);
+  const bt = await res.json();
+  const stats = document.querySelector("#backtestStats");
+  if (!res.ok) { stats.innerHTML = `<p class="down">${bt.error}</p>`; return; }
+  const card = (k, v) => `<div class="card"><h3>${k}</h3><div class="value">${v}</div></div>`;
+  stats.innerHTML = [
+    card("Final value (from 100)", bt.final_value),
+    card("Strategy return", `<span class="${bt.total_return_pct >= 0 ? "up" : "down"}">${sign(bt.total_return_pct)}%</span>`),
+    card("Buy & hold", `<span class="${bt.buyhold_return_pct >= 0 ? "up" : "down"}">${sign(bt.buyhold_return_pct)}%</span>`),
+    card("Max drawdown", bt.max_drawdown_pct + "%"),
+    card("Trades", bt.n_trades),
+  ].join("");
+  drawEquity(document.querySelector("#btChart"), bt.equity);
+}
+document.querySelector("#backtestForm").addEventListener("submit", (e) => {
+  e.preventDefault(); loadBacktest();
+});
+
 document.querySelector("#alertForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const data = Object.fromEntries(new FormData(e.target));
@@ -128,5 +174,5 @@ document.querySelector("#fundamentals").addEventListener("click", async (e) => {
   await fetch(`/api/stocks/${symbol}/fundamentals/refresh`, { method: "POST" });
   loadFundamentals();
 });
-Promise.all([loadQuote(), loadPrediction()]).then(() => Promise.all([loadChart(), loadFundamentals()]));
+Promise.all([loadQuote(), loadPrediction()]).then(() => Promise.all([loadChart(), loadFundamentals(), loadBacktest()]));
 setInterval(loadQuote, 5000);

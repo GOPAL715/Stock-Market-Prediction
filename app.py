@@ -19,6 +19,7 @@ from flask import (Flask, Response, jsonify, redirect, render_template,
                    request, session, url_for)
 
 from alerts import CONDITIONS, condition_met, enrich as enrich_alert
+from backtest import sma_crossover
 from auth import hash_password, verify_password
 from db import Store
 from fundamentals import (FundamentalsCache, fetch_earnings as _fetch_earnings_yahoo,
@@ -1525,6 +1526,28 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             return jsonify(error="Unknown preset"), 404
         store.delete_preset(preset_id, current_user_id())
         return jsonify(id=preset_id, removed=True)
+
+    # -- API: backtest simulator ---------------------------------------------------------
+    @app.get("/api/stocks/<symbol>/backtest")
+    def api_backtest(symbol):
+        if not market.has(symbol.upper()):
+            return jsonify(error="Unknown symbol"), 404
+        try:
+            fast = int(request.args.get("fast", 20))
+            slow = int(request.args.get("slow", 50))
+            fee = float(request.args.get("fee", 0.1))
+        except ValueError:
+            return jsonify(error="fast/slow must be integers, fee a number"), 400
+        if not (2 <= fast < slow <= 250):
+            return jsonify(error="Require 2 <= fast < slow <= 250"), 400
+        if not 0 <= fee <= 5:
+            return jsonify(error="fee must be between 0 and 5 (%)"), 400
+        try:
+            result = sma_crossover(market.dated_closes(symbol.upper()),
+                                   fast=fast, slow=slow, fee_pct=fee)
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        return jsonify(symbol=symbol.upper(), **result)
 
     @app.errorhandler(404)
     def not_found(_err):

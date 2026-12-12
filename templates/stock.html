@@ -29,6 +29,17 @@
 <h2>Price prediction</h2>
 <div id="prediction"><p class="muted">Computing forecast…</p></div>
 
+<h2>Backtest simulator (SMA crossover)</h2>
+<form id="backtestForm" class="inline-form">
+  <label>Fast <input name="fast" type="number" min="2" max="249" value="20"></label>
+  <label>Slow <input name="slow" type="number" min="3" max="250" value="50"></label>
+  <label>Fee % <input name="fee" type="number" step="any" min="0" max="5" value="0.1"></label>
+  <button type="submit">Run backtest</button>
+</form>
+<div id="backtestStats" class="cards"></div>
+<canvas id="btChart" width="1000" height="260"></canvas>
+<p class="muted">Green: SMA-crossover strategy (signals at close, executed next close, starting at 100). Grey dashed: buy &amp; hold.</p>
+
 <h2>Price alert</h2>
 <form id="alertForm" class="inline-form">
   <select name="condition">
