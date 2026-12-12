@@ -23,6 +23,17 @@
   <tbody id="forecastRows"></tbody>
 </table>
 
+<h2>Week over week</h2>
+<div class="toolbar no-print">
+  <button type="button" id="snapshotBtn">Snapshot now</button>
+  <span id="snapshotMsg" class="muted">Snapshots are also saved automatically every week while the server runs.</span>
+</div>
+<div class="cards" id="compareSummary"></div>
+<table class="stocks">
+  <thead><tr><th>Symbol</th><th>Prev 30d %</th><th>Now 30d %</th><th>Change</th><th>Signal</th></tr></thead>
+  <tbody id="compareRows"><tr><td colspan="5">No snapshots yet.</td></tr></tbody>
+</table>
+
 <h2>Model accuracy</h2>
 <div class="cards" id="accuracySummary"></div>
 <p class="muted">Statistical forecasts on historical data — not financial advice.</p>

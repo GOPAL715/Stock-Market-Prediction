@@ -124,6 +124,52 @@ def model_accuracy(engine, symbols=None):
             "symbols": len(symbols) if symbols else len(engine.symbols())}
 
 
+def compare_snapshots(prev, cur):
+    """Week-over-week deltas between two digest payloads."""
+    prev_w = {r["symbol"]: r for r in prev.get("watchlist", [])}
+    cur_w = {r["symbol"]: r for r in cur.get("watchlist", [])}
+    watchlist = []
+    for sym in sorted(set(prev_w) & set(cur_w)):
+        p, c = prev_w[sym], cur_w[sym]
+        delta = None
+        if p.get("change_pct_30d") is not None and c.get("change_pct_30d") is not None:
+            delta = round(c["change_pct_30d"] - p["change_pct_30d"], 2)
+        watchlist.append({
+            "symbol": sym, "prev_change_pct_30d": p.get("change_pct_30d"),
+            "curr_change_pct_30d": c.get("change_pct_30d"), "delta_pct_points": delta,
+            "prev_signal": p.get("signal"), "curr_signal": c.get("signal"),
+        })
+    prev_fc = (prev.get("portfolio_forecast") or {}).get("by_currency", {})
+    cur_fc = (cur.get("portfolio_forecast") or {}).get("by_currency", {})
+    portfolio = {}
+    for cur_code in sorted(set(prev_fc) | set(cur_fc)):
+        p = (prev_fc.get(cur_code) or {}).get("predicted_value")
+        c = (cur_fc.get(cur_code) or {}).get("predicted_value")
+        portfolio[cur_code] = {
+            "prev_predicted_value": p, "curr_predicted_value": c,
+            "delta": round(c - p, 2) if p is not None and c is not None else None,
+        }
+    pa, ca = prev.get("accuracy") or {}, cur.get("accuracy") or {}
+
+    def _delta(a, b):
+        return round(b - a, 2) if a is not None and b is not None else None
+
+    return {
+        "from": prev.get("generated_at"), "to": cur.get("generated_at"),
+        "watchlist": watchlist,
+        "added": sorted(set(cur_w) - set(prev_w)),
+        "removed": sorted(set(prev_w) - set(cur_w)),
+        "portfolio_by_currency": portfolio,
+        "accuracy": {
+            "prev_directional_accuracy_pct": pa.get("directional_accuracy_pct"),
+            "curr_directional_accuracy_pct": ca.get("directional_accuracy_pct"),
+            "delta_pct_points": _delta(pa.get("directional_accuracy_pct"),
+                                       ca.get("directional_accuracy_pct")),
+            "prev_mape_pct": pa.get("mape_pct"), "curr_mape_pct": ca.get("mape_pct"),
+        },
+    }
+
+
 def _aggregate(items):
     """items: list of dicts with correct(bool), ape, err — summarise."""
     matured = len(items)

@@ -1,0 +1,76 @@
+import sqlite3
+import tempfile
+import unittest
+
+from app import create_app
+from db import Store
+from market import MarketEngine
+from tracking import compare_snapshots
+
+
+class TestCompareSnapshots(unittest.TestCase):
+    def test_deltas_added_removed(self):
+        prev = {
+            "generated_at": "2026-01-01T00:00:00",
+            "watchlist": [
+                {"symbol": "AAPL", "change_pct_30d": 2.0, "signal": "Neutral"},
+                {"symbol": "TSLA", "change_pct_30d": -1.0, "signal": "Bearish"},
+            ],
+            "portfolio_forecast": {"by_currency": {"USD": {"predicted_value": 100.0}}},
+            "accuracy": {"directional_accuracy_pct": 50.0, "mape_pct": 8.0},
+        }
+        cur = {
+            "generated_at": "2026-01-08T00:00:00",
+            "watchlist": [
+                {"symbol": "AAPL", "change_pct_30d": 3.5, "signal": "Bullish"},
+                {"symbol": "NVDA", "change_pct_30d": 1.0, "signal": "Bullish"},
+            ],
+            "portfolio_forecast": {"by_currency": {"USD": {"predicted_value": 110.0}}},
+            "accuracy": {"directional_accuracy_pct": 55.0, "mape_pct": 7.0},
+        }
+        out = compare_snapshots(prev, cur)
+        self.assertEqual(out["added"], ["NVDA"])
+        self.assertEqual(out["removed"], ["TSLA"])
+        self.assertEqual(out["watchlist"][0]["delta_pct_points"], 1.5)
+        self.assertEqual(out["portfolio_by_currency"]["USD"]["delta"], 10.0)
+        self.assertEqual(out["accuracy"]["delta_pct_points"], 5.0)
+
+
+class TestDigestSnapshots(unittest.TestCase):
+    def setUp(self):
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        self.db_path = f.name
+        self.app = create_app(db_path=f.name, market=MarketEngine(), start_live=False)
+        self.client = self.app.test_client()
+        self.client.post("/register", data={"username": "alice", "password": "password123"})
+        self.client.post("/api/watchlist", json={"symbol": "AAPL"})
+
+    def test_snapshot_and_compare_flow(self):
+        self.assertEqual(self.client.get("/api/digests/compare").get_json()["current"], None)
+        res = self.client.post("/api/digests/snapshot")
+        self.assertEqual(res.status_code, 201)
+        snaps = self.client.get("/api/digests/snapshots").get_json()
+        self.assertEqual(len(snaps), 1)
+        one = self.client.get("/api/digests/compare").get_json()
+        self.assertIsNone(one["previous"])
+        self.client.post("/api/digests/snapshot")
+        data = self.client.get("/api/digests/compare").get_json()
+        self.assertIsNotNone(data["previous"])
+        row = data["comparison"]["watchlist"][0]
+        self.assertEqual(row["symbol"], "AAPL")
+        self.assertEqual(row["delta_pct_points"], 0.0)  # static simulated prices
+
+    def test_scheduler_due_and_throttle(self):
+        self.client.post("/api/digests/snapshot")
+        conn = sqlite3.connect(self.db_path)
+        conn.execute("UPDATE digest_snapshots SET created_at = '2000-01-01 00:00:00'")
+        conn.commit(); conn.close()
+        fn = self.app.config["SNAPSHOT_DIGEST"]
+        self.assertTrue(fn())          # stale -> creates a fresh snapshot
+        self.assertFalse(fn())         # throttled within the hour
+        self.assertEqual(len(Store(self.db_path).digest_snapshots(1)), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

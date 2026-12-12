@@ -25,7 +25,8 @@ from market import MarketEngine
 from prediction import HORIZONS, predict_symbol
 from tracking import backfill as backfill_predictions
 from tracking import evaluate as evaluate_log
-from tracking import log_live_predictions, model_accuracy, rows_from_payload
+from tracking import (compare_snapshots, log_live_predictions, model_accuracy,
+                      rows_from_payload)
 
 
 def create_app(db_path="stock.db", market=None, start_live=True,
@@ -158,15 +159,63 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             work()
         return True
 
+    def build_digest_payload(user_id, horizon=30):
+        rows = store.prediction_log(user_id=user_id)
+        symbols = {r["symbol"] for r in rows}
+        meta = {s: market.get(s) for s in symbols}
+        dated = {s: market.dated_closes(s) for s in symbols}
+        ev = evaluate_log(rows, dated, meta)
+        return {
+            "generated_at": datetime.now().isoformat(timespec="seconds"),
+            "horizon_days": horizon,
+            "watchlist": watchlist_digest_rows(user_id=user_id),
+            "portfolio_forecast": portfolio_forecast_result(horizon, user_id=user_id),
+            "accuracy": {
+                "total": ev["total"], "matured": ev["matured"],
+                "pending": ev["pending"],
+                "directional_accuracy_pct": ev["directional_accuracy_pct"],
+                "mape_pct": ev["mape_pct"],
+            },
+        }
+
+    def generate_snapshot(user_id, horizon=30):
+        payload = build_digest_payload(user_id, horizon)
+        return store.save_digest_snapshot(user_id, horizon, payload)
+
+    _last_snapshot_check = {"at": 0.0}
+
+    def maybe_snapshot_digest(force=False):
+        """Weekly snapshot per registered user (checked hourly by the tick)."""
+        now = time.time()
+        if not force and now - _last_snapshot_check["at"] < 3600:
+            return False
+        _last_snapshot_check["at"] = now
+        created = False
+        for user in store.users():
+            snaps = store.digest_snapshots(user["id"], limit=1)
+            due = force or not snaps
+            if snaps and not due:
+                try:
+                    stamp = datetime.fromisoformat(snaps[0]["created_at"])
+                    due = stamp < datetime.now() - timedelta(days=7)
+                except ValueError:
+                    due = True
+            if due:
+                generate_snapshot(user["id"])
+                created = True
+        return created
+
     def _on_tick():
         evaluate_alerts_now()
         maybe_log_live_predictions()
         maybe_refresh_fundamentals(threaded=True)
+        maybe_snapshot_digest()
 
     market.on_tick = _on_tick
     app.config["EVALUATE_ALERTS"] = evaluate_alerts_now
     app.config["LOG_LIVE_PREDICTIONS"] = maybe_log_live_predictions
     app.config["REFRESH_FUNDAMENTALS"] = maybe_refresh_fundamentals
+    app.config["SNAPSHOT_DIGEST"] = maybe_snapshot_digest
     if start_live:
         market.start()
 
@@ -409,12 +458,13 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         store.watchlist_remove(symbol.upper(), user_id=current_user_id())
         return jsonify(symbol=symbol.upper(), watched=False)
 
-    def watchlist_digest_rows():
+    def watchlist_digest_rows(user_id=None):
         """One-glance summary of the user's watchlist: live quote, 30d
         forecast, and the nearest active price alert (if any)."""
+        uid = current_user_id() if user_id is None else user_id
         evaluate_alerts_now()
         alerts_by_symbol = {}
-        for a in store.alerts(user_id=current_user_id()):
+        for a in store.alerts(user_id=uid):
             if not a["active"]:
                 continue
             q = market.get(a["symbol"])
@@ -427,7 +477,7 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             if cur is None or abs(signed) < abs(cur["distance_pct"]):
                 alerts_by_symbol[a["symbol"]] = cand
         rows = []
-        for sym in store.watchlist(current_user_id()):
+        for sym in store.watchlist(uid):
             quote = market.get(sym)
             if quote is None:
                 continue
@@ -494,10 +544,11 @@ def create_app(db_path="stock.db", market=None, start_live=True,
     def api_portfolio():
         return jsonify(portfolio_summary())
 
-    def portfolio_forecast_result(horizon):
+    def portfolio_forecast_result(horizon, user_id=None):
+        uid = current_user_id() if user_id is None else user_id
         holdings, by_currency = [], {}
         conf_wsum, conf_wchange = {}, {}  # currency -> Σweight, Σweight·value·change%
-        for h in store.holdings(current_user_id()):
+        for h in store.holdings(uid):
             quote = market.get(h["symbol"])
             if quote is None:
                 continue
@@ -899,6 +950,38 @@ def create_app(db_path="stock.db", market=None, start_live=True,
                 "mape_pct": accuracy["mape_pct"],
             },
         )
+
+    # -- API: digest snapshots -------------------------------------------------------
+    @app.post("/api/digests/snapshot")
+    def api_digest_snapshot():
+        try:
+            horizon = int(request.args.get("horizon", 30))
+        except ValueError:
+            horizon = None
+        if horizon not in HORIZONS:
+            return jsonify(error=f"horizon must be one of {list(HORIZONS)}"), 400
+        return jsonify(generate_snapshot(current_user_id(), horizon)), 201
+
+    @app.get("/api/digests/snapshots")
+    def api_digest_snapshots():
+        try:
+            limit = int(request.args.get("limit", 10))
+        except ValueError:
+            return jsonify(error="limit must be a number"), 400
+        limit = max(1, min(limit, 50))
+        return jsonify(store.digest_snapshots(current_user_id(), limit=limit))
+
+    @app.get("/api/digests/compare")
+    def api_digest_compare():
+        snaps = store.digest_snapshots(current_user_id(), limit=2)
+        if not snaps:
+            return jsonify(current=None, previous=None, comparison=None)
+        if len(snaps) == 1:
+            return jsonify(current=snaps[0], previous=None, comparison=None)
+        current, previous = snaps[0], snaps[1]
+        return jsonify(current=current, previous=previous,
+                       comparison=compare_snapshots(previous["payload"],
+                                                    current["payload"]))
 
     # -- API: CSV reports ---------------------------------------------------------
     def csv_response(filename, fieldnames, rows):

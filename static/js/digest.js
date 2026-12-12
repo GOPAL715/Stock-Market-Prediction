@@ -41,6 +41,45 @@ async function load() {
     card("MAPE", a.mape_pct == null ? "—" : a.mape_pct + "%"),
   ].join("");
 }
+async function loadCompare() {
+  try {
+    const d = await (await fetch("/api/digests/compare")).json();
+    const rows = document.querySelector("#compareRows");
+    const summary = document.querySelector("#compareSummary");
+    if (!d.current) {
+      summary.innerHTML = "<p class='muted'>No snapshots yet — take one above; the next snapshot will enable week-over-week comparison.</p>";
+      rows.innerHTML = "<tr><td colspan='5'>No snapshots yet.</td></tr>";
+      return;
+    }
+    if (!d.previous) {
+      summary.innerHTML = card("Snapshots", "1 — take another next week to compare");
+      rows.innerHTML = "<tr><td colspan='5'>Only one snapshot so far.</td></tr>";
+      return;
+    }
+    const c = d.comparison, a = c.accuracy;
+    summary.innerHTML = [
+      card("Accuracy now", a.curr_directional_accuracy_pct == null ? "—" : a.curr_directional_accuracy_pct + "%"),
+      card("Accuracy change", a.delta_pct_points == null ? "—" : sign(a.delta_pct_points) + " pts"),
+      card("Added to watchlist", c.added.join(", ") || "—"),
+      card("Removed", c.removed.join(", ") || "—"),
+    ].join("");
+    rows.innerHTML = c.watchlist.length
+      ? c.watchlist.map((r) => `<tr><td>${r.symbol}</td>
+          <td>${r.prev_change_pct_30d == null ? "—" : sign(r.prev_change_pct_30d) + "%"}</td>
+          <td>${r.curr_change_pct_30d == null ? "—" : sign(r.curr_change_pct_30d) + "%"}</td>
+          <td class="${r.delta_pct_points >= 0 ? "up" : "down"}">${r.delta_pct_points == null ? "—" : sign(r.delta_pct_points)}</td>
+          <td>${r.prev_signal ?? "—"} → ${r.curr_signal ?? "—"}</td></tr>`).join("")
+      : "<tr><td colspan='5'>No common watchlist symbols between snapshots.</td></tr>";
+  } catch { /* comparison is best-effort on the digest page */ }
+}
+document.querySelector("#snapshotBtn").addEventListener("click", async () => {
+  const msg = document.querySelector("#snapshotMsg");
+  msg.textContent = "Saving snapshot…";
+  const res = await fetch("/api/digests/snapshot", { method: "POST" });
+  msg.textContent = res.ok ? "Snapshot saved." : "Could not save snapshot.";
+  loadCompare();
+});
 document.querySelector("#horizonSelect").addEventListener("change", load);
 document.querySelector("#printBtn").addEventListener("click", () => window.print());
 load();
+loadCompare();

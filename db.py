@@ -1,5 +1,6 @@
 """SQLite persistence for the watchlist and portfolio holdings (stdlib only)."""
 
+import json
 import sqlite3
 
 SCHEMA = """
@@ -48,6 +49,13 @@ CREATE TABLE IF NOT EXISTS prediction_log (
     user_id INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE (user_id, symbol, as_of_date, horizon_days)
+);
+CREATE TABLE IF NOT EXISTS digest_snapshots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL DEFAULT 0,
+    horizon_days INTEGER NOT NULL DEFAULT 30,
+    payload TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 """
 
@@ -134,6 +142,11 @@ class Store:
                 "SELECT id, username, password_hash FROM users WHERE username = ?",
                 (username,)).fetchone()
         return dict(row) if row else None
+
+    def users(self):
+        with self._connect() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT id, username FROM users ORDER BY id")]
 
     def get_user(self, user_id):
         with self._connect() as conn:
@@ -285,6 +298,36 @@ class Store:
             params = (user_id,)
         with self._connect() as conn:
             return conn.execute(sql, params).fetchone()[0]
+
+    # -- digest snapshots -----------------------------------------------------
+    def save_digest_snapshot(self, user_id, horizon_days, payload):
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO digest_snapshots (user_id, horizon_days, payload) "
+                "VALUES (?, ?, ?)", (user_id, horizon_days, json.dumps(payload)))
+            snap_id = cur.lastrowid
+        return self.digest_snapshot(snap_id)
+
+    def digest_snapshot(self, snap_id):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT id, user_id, horizon_days, payload, created_at "
+                "FROM digest_snapshots WHERE id = ?", (snap_id,)).fetchone()
+        if row is None:
+            return None
+        out = dict(row)
+        out["payload"] = json.loads(out["payload"])
+        return out
+
+    def digest_snapshots(self, user_id, limit=10):
+        with self._connect() as conn:
+            rows = [dict(r) for r in conn.execute(
+                "SELECT id, user_id, horizon_days, payload, created_at "
+                "FROM digest_snapshots WHERE user_id = ? ORDER BY id DESC LIMIT ?",
+                (user_id, limit))]
+        for r in rows:
+            r["payload"] = json.loads(r["payload"])
+        return rows
 
     def alert_reactivate(self, alert_id):
         with self._connect() as conn:
