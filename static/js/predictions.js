@@ -6,6 +6,7 @@ let horizon = 30;
 
 async function load() {
   const market = document.querySelector("#marketFilter").value;
+  document.querySelector("#csvLink").href = `/api/reports/predictions.csv?market=${market}&horizon=${horizon}`;
   const data = await (await fetch(`/api/predictions?market=${market}&horizon=${horizon}`)).json();
   const rows = document.querySelector("#rows");
   rows.innerHTML = data.predictions.length ? "" : "<tr><td colspan='11'>No stocks.</td></tr>";

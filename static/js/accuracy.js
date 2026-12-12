@@ -4,6 +4,7 @@ const pct = (v) => (v === null || v === undefined ? "—" : v + "%");
 async function load() {
   const m = document.querySelector("#marketFilter").value;
   const s = document.querySelector("#sourceFilter").value;
+  document.querySelector("#csvLink").href = `/api/reports/accuracy.csv?market=${m}&source=${s}`;
   document.querySelector("#status").textContent = "Scoring forecasts…";
   const d = await (await fetch(`/api/prediction-accuracy?market=${m}&source=${s}`)).json();
   document.querySelector("#status").textContent = "";

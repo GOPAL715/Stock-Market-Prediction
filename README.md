@@ -22,6 +22,8 @@ falling back to simulated prices per symbol if a fetch fails. Set
 - **Screener** — filter all stocks by market (US/India), forecast signal,
   confidence, trend, RSI range, and predicted-change range for any horizon,
   with configurable sorting.
+- **Reports** — one-click CSV downloads (portfolio, forecasts, alerts,
+  accuracy) from the respective pages; endpoints under `/api/reports/`.
 - **Forecast accuracy** — every live prediction is logged; historical
   walk-forward predictions are backfilled from price history and scored
   against actual closes once their horizon matures (directional accuracy,
@@ -97,7 +99,11 @@ python -m unittest discover -s tests -v
 | `GET /api/portfolio/forecast?horizon=30` | Forecast value per holding + per-currency totals (USD/INR never mixed) |
 | `GET / POST /api/alerts`, `PATCH`/`DELETE /api/alerts/<id>` | Price alerts (`above`/`below`, fires once, `PATCH {active}` to reactivate) |
 | `GET /api/prediction-accuracy?market=&source=&horizon=` | Score logged forecasts vs actuals (lazy-seeds backfill on first use) |
-| `POST /api/prediction-accuracy/backfill?symbol=` | Backfill walk-forward forecasts from history (idempotent) |
+| `POST /api/prediction-accuracy/backfill?symbol=` | Backfill walk-forward forecasts from history (idempotent; `?force=true` re-scores with the current model) |
+| `GET /api/reports/portfolio.csv` | Holdings report (per-user) |
+| `GET /api/reports/predictions.csv?market=&horizon=` | Forecasts report |
+| `GET /api/reports/alerts.csv` | Alerts report (per-user) |
+| `GET /api/reports/accuracy.csv?market=&source=` | Accuracy by symbol |
 
 Example:
 

@@ -6,13 +6,15 @@ Set STOCK_MARKET_MODE=simulated|auto|real to choose the data source
 simulated fallback per symbol).
 """
 
+import csv
+import io
 import os
 import re
 import time
 from datetime import timedelta
 
-from flask import (Flask, jsonify, redirect, render_template, request,
-                   session, url_for)
+from flask import (Flask, Response, jsonify, redirect, render_template,
+                   request, session, url_for)
 
 from alerts import CONDITIONS, condition_met, enrich as enrich_alert
 from auth import hash_password, verify_password
@@ -253,17 +255,21 @@ def create_app(db_path="stock.db", market=None, start_live=True,
                    "selected_signal": payload["signals"][str(horizon)]}
         return jsonify(payload)
 
-    @app.get("/api/predictions")
-    def api_predictions():
+    def parse_market_horizon():
+        """(market_filter, horizon, error_response_or_None) from query args."""
         market_filter = request.args.get("market", "ALL").upper()
         if market_filter not in {"ALL", "US", "IN"}:
-            return jsonify(error="market must be ALL, US or IN"), 400
+            return None, None, (jsonify(error="market must be ALL, US or IN"), 400)
         try:
             horizon = int(request.args.get("horizon", 30))
         except ValueError:
             horizon = None
         if horizon not in HORIZONS:
-            return jsonify(error=f"horizon must be one of {list(HORIZONS)}"), 400
+            return None, None, (jsonify(
+                error=f"horizon must be one of {list(HORIZONS)}"), 400)
+        return market_filter, horizon, None
+
+    def prediction_rows(market_filter, horizon):
         rows = []
         for quote in market.list_all(market=market_filter):
             try:
@@ -283,7 +289,15 @@ def create_app(db_path="stock.db", market=None, start_live=True,
                     p["backtest"]["ensemble"]["directional_accuracy_pct"],
             })
         rows.sort(key=lambda r: r["change_pct"], reverse=True)
-        return jsonify(horizon_days=horizon, market=market_filter, predictions=rows)
+        return rows
+
+    @app.get("/api/predictions")
+    def api_predictions():
+        market_filter, horizon, err = parse_market_horizon()
+        if err:
+            return err
+        return jsonify(horizon_days=horizon, market=market_filter,
+                       predictions=prediction_rows(market_filter, horizon))
 
     # -- API: watchlist -----------------------------------------------------
     @app.get("/api/watchlist")
@@ -313,13 +327,9 @@ def create_app(db_path="stock.db", market=None, start_live=True,
                 rows.append((h, quote))
         return rows
 
-    @app.get("/api/portfolio")
-    def api_portfolio():
+    def portfolio_summary():
         holdings, total_value, total_cost = [], 0.0, 0.0
         for h, quote in portfolio_rows():
-            quote = market.get(h["symbol"])
-            if quote is None:
-                continue
             value = quote["price"] * h["qty"]
             cost = h["avg_buy_price"] * h["qty"]
             total_value += value
@@ -336,13 +346,17 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         for h in holdings:
             h["weight_pct"] = round(h["value"] / total_value * 100, 2) if total_value else 0.0
         pnl = total_value - total_cost
-        return jsonify(
-            holdings=holdings,
-            total_value=round(total_value, 2),
-            total_cost=round(total_cost, 2),
-            total_pnl=round(pnl, 2),
-            total_pnl_pct=round(pnl / total_cost * 100, 2) if total_cost else 0.0,
-        )
+        return {
+            "holdings": holdings,
+            "total_value": round(total_value, 2),
+            "total_cost": round(total_cost, 2),
+            "total_pnl": round(pnl, 2),
+            "total_pnl_pct": round(pnl / total_cost * 100, 2) if total_cost else 0.0,
+        }
+
+    @app.get("/api/portfolio")
+    def api_portfolio():
+        return jsonify(portfolio_summary())
 
     @app.get("/api/portfolio/forecast")
     def api_portfolio_forecast():
@@ -566,14 +580,14 @@ def create_app(db_path="stock.db", market=None, start_live=True,
                        count=len(rows), results=rows)
 
     # -- API: forecast accuracy tracking ----------------------------------------
-    @app.get("/api/prediction-accuracy")
-    def api_prediction_accuracy():
+    def accuracy_result():
+        """(payload, error_response) — shared by the JSON and CSV endpoints."""
         market_filter = request.args.get("market", "ALL").upper()
         source = request.args.get("source", "any").lower()
         if market_filter not in {"ALL", "US", "IN"}:
-            return jsonify(error="market must be ALL, US or IN"), 400
+            return None, (jsonify(error="market must be ALL, US or IN"), 400)
         if source not in {"any", "live", "backfill"}:
-            return jsonify(error="source must be any, live or backfill"), 400
+            return None, (jsonify(error="source must be any, live or backfill"), 400)
         horizon = request.args.get("horizon")
         if horizon not in (None, ""):
             try:
@@ -581,7 +595,8 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             except ValueError:
                 horizon = None
             if horizon not in HORIZONS:
-                return jsonify(error=f"horizon must be one of {list(HORIZONS)}"), 400
+                return None, (jsonify(
+                    error=f"horizon must be one of {list(HORIZONS)}"), 400)
         uid = current_user_id()
         if store.prediction_log_count(user_id=uid) == 0:
             backfill_predictions(market, store)  # seed history on first use
@@ -597,8 +612,13 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             rows = [r for r in rows if r["horizon_days"] == horizon]
         dated = {s: market.dated_closes(s) for s in symbols}
         result = evaluate_log(rows, dated, meta)
-        return jsonify(market=market_filter, source=source,
-                       horizon_days=horizon, **result)
+        return {"market": market_filter, "source": source,
+                "horizon_days": horizon, **result}, None
+
+    @app.get("/api/prediction-accuracy")
+    def api_prediction_accuracy():
+        payload, err = accuracy_result()
+        return err or jsonify(payload)
 
     @app.post("/api/prediction-accuracy/backfill")
     def api_prediction_backfill():
@@ -613,6 +633,54 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         return jsonify(symbol=symbol or "ALL", attempted=attempted,
                        inserted=store.prediction_log_count() - before,
                        total=store.prediction_log_count())
+
+    # -- API: CSV reports ---------------------------------------------------------
+    def csv_response(filename, fieldnames, rows):
+        buf = io.StringIO(newline="")
+        writer = csv.DictWriter(buf, fieldnames=fieldnames, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(rows)
+        return Response(buf.getvalue(), mimetype="text/csv", headers={
+            "Content-Disposition": f'attachment; filename="{filename}"'})
+
+    @app.get("/api/reports/portfolio.csv")
+    def report_portfolio():
+        rows = [{**h, "country": market.get(h["symbol"])["country"]}
+                for h in portfolio_summary()["holdings"]]
+        return csv_response("portfolio.csv",
+                            ["symbol", "name", "country", "currency", "qty",
+                             "avg_buy_price", "price", "value", "pnl", "pnl_pct",
+                             "weight_pct"], rows)
+
+    @app.get("/api/reports/predictions.csv")
+    def report_predictions():
+        market_filter, horizon, err = parse_market_horizon()
+        if err:
+            return err
+        rows = prediction_rows(market_filter, horizon)
+        return csv_response(f"predictions_{horizon}d.csv",
+                            ["symbol", "name", "country", "currency", "price",
+                             "predicted_price", "change_pct", "low", "high",
+                             "signal", "confidence", "directional_accuracy_pct",
+                             "data_source"], rows)
+
+    @app.get("/api/reports/alerts.csv")
+    def report_alerts():
+        return csv_response("alerts.csv",
+                            ["symbol", "name", "country", "condition",
+                             "target_price", "current_price", "distance_pct",
+                             "status", "note", "triggered_at", "triggered_price",
+                             "created_at"], enriched_alerts())
+
+    @app.get("/api/reports/accuracy.csv")
+    def report_accuracy():
+        payload, err = accuracy_result()
+        if err:
+            return err
+        return csv_response("accuracy_by_symbol.csv",
+                            ["symbol", "name", "country", "matured",
+                             "directional_accuracy_pct", "mape_pct", "rmse_pct"],
+                            payload["by_symbol"])
 
     @app.errorhandler(404)
     def not_found(_err):
