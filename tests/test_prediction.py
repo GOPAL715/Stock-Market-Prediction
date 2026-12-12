@@ -1,0 +1,53 @@
+import unittest
+
+from market import MarketEngine
+from prediction import HORIZONS, predict_symbol
+
+
+class TestPrediction(unittest.TestCase):
+    def setUp(self):
+        self.market = MarketEngine()
+
+    def predict(self, symbol):
+        q = self.market.get(symbol)
+        return predict_symbol(symbol, self.market.closes(symbol), q["price"], quote=q)
+
+    def test_forecast_shape_and_intervals(self):
+        p = self.predict("AAPL")
+        self.assertEqual([x["horizon_days"] for x in p["predictions"]], list(HORIZONS))
+        self.assertEqual(len(p["forecast_path"]), 90)
+        for row in p["predictions"]:
+            self.assertLess(row["low"], row["predicted_price"])
+            self.assertLess(row["predicted_price"], row["high"])
+            self.assertGreater(row["predicted_price"], 0)
+
+    def test_signal_confidence_and_backtest_present(self):
+        p = self.predict("RELIANCE")
+        self.assertIn(p["signal"], {"Bullish", "Bearish", "Neutral"})
+        self.assertIn(p["confidence"], {"High", "Medium", "Low"})
+        self.assertEqual(set(p["signals"]), {str(h) for h in HORIZONS})
+        ens = p["backtest"]["ensemble"]
+        self.assertGreater(ens["rmse_pct"], 0)
+        self.assertTrue(0 <= ens["directional_accuracy_pct"] <= 100)
+        self.assertAlmostEqual(sum(p["backtest"]["weights"].values()), 1.0, places=2)
+
+    def test_indicators(self):
+        p = self.predict("TCS")
+        ind = p["indicators"]
+        self.assertTrue(0 <= ind["rsi_14"] <= 100)
+        self.assertGreater(ind["sma_50"], 0)
+        self.assertGreater(ind["sma_200"], 0)
+        self.assertGreater(ind["volatility_30d_annualized_pct"], 0)
+
+    def test_deterministic_for_same_history(self):
+        a, b = self.predict("NVDA"), self.predict("NVDA")
+        self.assertEqual(a["predictions"], b["predictions"])
+        self.assertEqual(a["forecast_path"], b["forecast_path"])
+
+    def test_insufficient_history_rejected(self):
+        with self.assertRaises(ValueError):
+            predict_symbol("AAPL", [100.0] * 50)
+
+
+if __name__ == "__main__":
+    unittest.main()

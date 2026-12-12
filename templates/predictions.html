@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Predictions — Stock Tracker{% endblock %}
+{% block content %}
+<h1>Price Predictions</h1>
+<p class="muted">Ensemble forecast (drift · linear trend · Holt smoothing · AR(1)),
+weighted by a walk-forward 30-day backtest. Intervals are 80% ranges.
+Statistical estimate — not financial advice.</p>
+<div class="toolbar">
+  <select id="marketFilter">
+    <option value="ALL">All markets</option>
+    <option value="US">United States</option>
+    <option value="IN">India (NSE)</option>
+  </select>
+  <span>Horizon:</span>
+  <span class="ranges" id="horizons" style="margin:0">
+    {% for h in [1, 7, 30, 90] %}
+    <button data-horizon="{{ h }}" class="{{ 'active' if h == 30 }}">{{ h }}d</button>
+    {% endfor %}
+  </span>
+  <span id="updated" class="muted"></span>
+</div>
+<table class="stocks">
+  <thead><tr>
+    <th>Symbol</th><th>Company</th><th>Market</th><th>Now</th>
+    <th>Predicted</th><th>Change %</th><th>80% range</th>
+    <th>Signal</th><th>Confidence</th><th>Backtest dir. acc.</th><th>Source</th>
+  </tr></thead>
+  <tbody id="rows"><tr><td colspan="11">Computing forecasts…</td></tr></tbody>
+</table>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/predictions.js') }}"></script>{% endblock %}

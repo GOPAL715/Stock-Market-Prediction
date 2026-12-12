@@ -1,0 +1,103 @@
+# 📈 Stock Tracker
+
+A stock market dashboard built with **Python + Flask**. By default (`auto`
+mode) it loads **real daily prices for US and Indian (NSE) stocks from Yahoo
+Finance** via `yfinance` (delayed data, no API key needed), automatically
+falling back to simulated prices per symbol if a fetch fails. Set
+`STOCK_MARKET_MODE=simulated` for fully offline simulated data, or
+`STOCK_MARKET_MODE=real` to require live data.
+
+## Features
+
+- **Market page** — 30 stocks (16 US, 14 India/NSE) with live-ticking prices,
+  day change, sparklines, search, US/India market filter, sorting, and a
+  persistent ★ watchlist.
+- **Predictions page** — forecast table for every stock (filter by market and
+  1/7/30/90-day horizon) with signal, confidence, and backtest accuracy.
+- **Stock page** — interactive chart (1D / 1W / 1M / 6M / 1Y / 5Y) with a dashed
+  forecast extension, day stats, a prediction panel (per-horizon prices, 80%
+  ranges, RSI/SMA/volatility indicators), and a buy form.
+- **Portfolio** — holdings with quantity, weighted-average buy price, live
+  value, P&L, and allocation weight. Persisted in SQLite (`stock.db`).
+- **Screener** — filter all stocks by market (US/India), forecast signal,
+  confidence, trend, RSI range, and predicted-change range for any horizon,
+  with configurable sorting.
+- **Forecast accuracy** — every live prediction is logged; historical
+  walk-forward predictions are backfilled from price history and scored
+  against actual closes once their horizon matures (directional accuracy,
+  MAPE, RMSE overall / by horizon / by market / by symbol).
+- **Price alerts** — above/below target alerts for any US/Indian stock,
+  evaluated on every live tick/refresh (and on read); an alert fires once,
+  then can be reactivated. Quick-alert form on each stock page; nav badge
+  shows the number of watching alerts.
+- **JSON API** — everything the UI uses is also available over HTTP (below).
+
+## Run
+
+```bash
+python -m venv .venv
+.venv\Scripts\activate        # Windows  (source .venv/bin/activate on macOS/Linux)
+pip install -r requirements.txt
+python app.py                 # open http://127.0.0.1:5000  (auto mode: real Yahoo data)
+$env:STOCK_MARKET_MODE="simulated"; python app.py   # fully offline simulation
+```
+
+Real history is cached on disk in `stock.db` (`price_history` table): after
+the first download, startup applies the cache instantly when it's under
+12 hours old, and the background refresh then fetches only the last 10 days
+every minute and merges them in. The Predictions page, stock charts (with
+real trading dates), portfolio forecast, and all indicators run on the real
+history. `GET /api/health` reports how many symbols are real vs simulated
+and how many are cached.
+
+## Test
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+## API
+
+| Endpoint | Description |
+|---|---|
+| `GET /api/health` | Liveness + symbol count |
+| `GET /api/stocks?q=&sort=&order=&market=` | All quotes (`sort`: `change_pct`, `price`, `name`, `volume`; `market`: `ALL`/`US`/`IN`) |
+| `GET /api/predictions?market=&horizon=` | Forecasts for all stocks (`horizon`: 1/7/30/90) |
+| `GET /api/screener?...` | Filtered stocks (`market`, `signal`, `confidence`, `trend`, `min/max_rsi`, `min/max_change_pct`, `sort`, `order`) |
+| `GET /api/stocks/<symbol>/prediction?horizon=30` | Full forecast: horizons, 80% range, signal, backtest, indicators |
+| `GET /api/stocks/<symbol>` | Single quote |
+| `GET /api/stocks/<symbol>/history?range=1M` | Series (`1D` `1W` `1M` `6M` `1Y` `5Y`) |
+| `GET / POST /api/watchlist`, `DELETE /api/watchlist/<symbol>` | Watchlist |
+| `GET / POST /api/portfolio`, `DELETE /api/portfolio/<symbol>` | Holdings & P&L |
+| `GET /api/portfolio/forecast?horizon=30` | Forecast value per holding + per-currency totals (USD/INR never mixed) |
+| `GET / POST /api/alerts`, `PATCH`/`DELETE /api/alerts/<id>` | Price alerts (`above`/`below`, fires once, `PATCH {active}` to reactivate) |
+| `GET /api/prediction-accuracy?market=&source=&horizon=` | Score logged forecasts vs actuals (lazy-seeds backfill on first use) |
+| `POST /api/prediction-accuracy/backfill?symbol=` | Backfill walk-forward forecasts from history (idempotent) |
+
+Example:
+
+```bash
+curl -X POST localhost:5000/api/portfolio -H "Content-Type: application/json" \
+     -d '{"symbol":"NVDA","qty":5,"buy_price":120}'
+curl localhost:5000/api/portfolio
+```
+
+## Project layout
+
+```
+app.py            Flask app factory, pages + JSON API
+market.py         Ticker universe (US + India), seeded history, live ticks
+prediction.py     Forecast ensemble (drift/linear/Holt/AR1) + backtest + RSI/SMA
+realdata.py       Yahoo Finance (yfinance) fetch + SQLite price cache (price_history)
+db.py             SQLite store (watchlist + holdings + alerts)
+alerts.py         Alert condition/distance/status evaluation logic
+tracking.py       Prediction logging, walk-forward backfill, accuracy scoring
+templates/        base / index / stock / portfolio / predictions / alerts / screener pages
+static/css|js/    Styles, market, predictions & screener tables, chart, stock & portfolio pages
+tests/            unittest suites for market engine, prediction model and API
+stock.db          Created on first run (git-ignored)
+```
+
+> ⚠️ Yahoo Finance data may be delayed and is for demonstration/learning —
+> not investment advice, and not connected to a real broker or exchange feed.
+> Simulated fallback prices are likewise not real market data.

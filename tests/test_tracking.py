@@ -1,0 +1,104 @@
+import tempfile
+import unittest
+
+from app import create_app
+from db import Store
+from market import MarketEngine
+from tracking import backfill, evaluate
+
+
+class TestTracking(unittest.TestCase):
+    def setUp(self):
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        self.db_path = f.name
+        self.store = Store(f.name)
+        self.market = MarketEngine()
+
+    def test_log_dedupes(self):
+        row = {"symbol": "AAPL", "as_of_date": "2026-01-01", "horizon_days": 30,
+               "base_price": 100.0, "predicted_price": 105.0,
+               "signal": "Bullish", "confidence": "Medium", "source": "live"}
+        self.store.log_predictions([row, row])
+        self.assertEqual(self.store.prediction_log_count(), 1)
+
+    def test_backfill_single_symbol_all_mature(self):
+        attempted = backfill(self.market, self.store, ["AAPL"])
+        self.assertGreater(attempted, 0)
+        rows = self.store.prediction_log()
+        self.assertTrue(rows)
+        self.assertTrue(all(r["source"] == "backfill" for r in rows))
+        dated = {"AAPL": self.market.dated_closes("AAPL")}
+        meta = {"AAPL": self.market.get("AAPL")}
+        result = evaluate(rows, dated, meta)
+        self.assertEqual(result["matured"], len(rows))
+        self.assertEqual(result["pending"], 0)
+        self.assertTrue(0 <= result["directional_accuracy_pct"] <= 100)
+        self.assertGreater(result["mape_pct"], 0)
+        self.assertEqual(set(result["by_horizon"]), {"1", "7", "30", "90"})
+        self.assertEqual(result["by_symbol"][0]["symbol"], "AAPL")
+
+    def test_latest_live_forecast_is_pending(self):
+        dated = self.market.dated_closes("AAPL")
+        as_of, base = dated[-1]
+        rows = [{"symbol": "AAPL", "as_of_date": as_of, "horizon_days": 30,
+                 "base_price": base, "predicted_price": base * 1.05,
+                 "signal": "Bullish", "confidence": "High", "source": "live"}]
+        result = evaluate(rows, {"AAPL": dated}, {"AAPL": self.market.get("AAPL")})
+        self.assertEqual(result["pending"], 1)
+        self.assertEqual(result["matured"], 0)
+        self.assertIsNone(result["directional_accuracy_pct"])
+
+
+class TestAccuracyApi(unittest.TestCase):
+    def setUp(self):
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        self.db_path = f.name
+        self.market = MarketEngine()
+        # Seed one backfilled symbol so the lazy full backfill is skipped.
+        backfill(self.market, Store(f.name), ["AAPL"])
+        self.client = create_app(db_path=f.name, market=self.market,
+                                 start_live=False).test_client()
+
+    def test_accuracy_endpoint(self):
+        data = self.client.get("/api/prediction-accuracy?market=US").get_json()
+        self.assertGreater(data["total"], 0)
+        self.assertGreater(data["matured"], 0)
+        self.assertIn("US", data["by_market"])
+        self.assertTrue(all(s["symbol"] == "AAPL" for s in data["by_symbol"]))
+
+    def test_accuracy_filters(self):
+        data = self.client.get(
+            "/api/prediction-accuracy?source=backfill&horizon=30").get_json()
+        self.assertTrue(data["by_horizon"] == {} or "30" in data["by_horizon"])
+        self.assertEqual(self.client.get(
+            "/api/prediction-accuracy?market=XX").status_code, 400)
+        self.assertEqual(self.client.get(
+            "/api/prediction-accuracy?horizon=3").status_code, 400)
+        self.assertEqual(self.client.get(
+            "/api/prediction-accuracy?source=magic").status_code, 400)
+
+    def test_live_prediction_is_logged(self):
+        self.assertEqual(self.client.get("/api/stocks/TCS/prediction").status_code, 200)
+        data = self.client.get("/api/prediction-accuracy?source=live").get_json()
+        self.assertGreaterEqual(data["total"], 4)
+        self.assertTrue(any(s["symbol"] == "TCS" for s in data["by_symbol"])
+                        or data["pending"] >= 4)
+
+    def test_backfill_endpoint(self):
+        res = self.client.post("/api/prediction-accuracy/backfill?symbol=TCS")
+        self.assertEqual(res.status_code, 200)
+        self.assertGreater(res.get_json()["total"], 0)
+        # Idempotent: a second run inserts nothing new.
+        again = self.client.post("/api/prediction-accuracy/backfill?symbol=TCS").get_json()
+        self.assertEqual(again["inserted"], 0)
+        self.assertEqual(self.client.post(
+            "/api/prediction-accuracy/backfill?symbol=NOPE").status_code, 400)
+
+    def test_accuracy_page_loads(self):
+        self.assertEqual(self.client.get("/accuracy").status_code, 200)
+
+
+if __name__ == "__main__":
+    unittest.main()

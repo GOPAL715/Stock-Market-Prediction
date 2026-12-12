@@ -1,0 +1,108 @@
+import tempfile
+import unittest
+
+from app import create_app
+from market import MarketEngine
+
+
+class TestApp(unittest.TestCase):
+    def setUp(self):
+        self.db = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        self.db.close()
+        app = create_app(db_path=self.db.name, market=MarketEngine(), start_live=False)
+        app.config["TESTING"] = True
+        self.client = app.test_client()
+
+    def test_pages_load(self):
+        for path in ("/", "/portfolio", "/predictions", "/stock/AAPL"):
+            self.assertEqual(self.client.get(path).status_code, 200, path)
+        self.assertEqual(self.client.get("/stock/NOPE").status_code, 404)
+
+    def test_health_and_stocks_api(self):
+        data = self.client.get("/api/health").get_json()
+        self.assertEqual(data["status"], "ok")
+        rows = self.client.get("/api/stocks?q=apple").get_json()
+        self.assertEqual([r["symbol"] for r in rows], ["AAPL"])
+        self.assertEqual(self.client.get("/api/stocks/NOPE").status_code, 404)
+
+    def test_market_filter(self):
+        in_rows = self.client.get("/api/stocks?market=IN").get_json()
+        self.assertTrue(in_rows)
+        self.assertTrue(all(r["country"] == "IN" for r in in_rows))
+        us_rows = self.client.get("/api/stocks?market=US").get_json()
+        self.assertTrue(all(r["country"] == "US" for r in us_rows))
+        self.assertEqual(len(in_rows) + len(us_rows),
+                         len(self.client.get("/api/stocks").get_json()))
+
+    def test_prediction_api(self):
+        data = self.client.get("/api/stocks/RELIANCE/prediction?horizon=7").get_json()
+        self.assertEqual(data["symbol"], "RELIANCE")
+        self.assertEqual(data["country"], "IN")
+        self.assertEqual(data["selected_horizon_days"], 7)
+        self.assertEqual(self.client.get("/api/stocks/NOPE/prediction").status_code, 404)
+        self.assertEqual(self.client.get(
+            "/api/stocks/AAPL/prediction?horizon=3").status_code, 400)
+
+    def test_predictions_list_api(self):
+        data = self.client.get("/api/predictions?market=US&horizon=30").get_json()
+        self.assertEqual(data["horizon_days"], 30)
+        self.assertTrue(data["predictions"])
+        self.assertTrue(all(r["country"] == "US" for r in data["predictions"]))
+        changes = [r["change_pct"] for r in data["predictions"]]
+        self.assertEqual(changes, sorted(changes, reverse=True))
+        self.assertEqual(self.client.get("/api/predictions?market=XX").status_code, 400)
+
+    def test_history_api(self):
+        series = self.client.get("/api/stocks/AAPL/history?range=1W").get_json()["series"]
+        self.assertEqual(len(series), 7)
+
+    def test_watchlist_roundtrip(self):
+        res = self.client.post("/api/watchlist", json={"symbol": "tsla"})
+        self.assertEqual(res.status_code, 201)
+        watched = self.client.get("/api/watchlist").get_json()
+        self.assertEqual([w["symbol"] for w in watched], ["TSLA"])
+        self.client.delete("/api/watchlist/TSLA")
+        self.assertEqual(self.client.get("/api/watchlist").get_json(), [])
+        self.assertEqual(self.client.post("/api/watchlist", json={"symbol": "NOPE"}).status_code, 400)
+
+    def test_portfolio_pnl_and_averaging(self):
+        self.client.post("/api/portfolio", json={"symbol": "AAPL", "qty": 10, "buy_price": 100})
+        self.client.post("/api/portfolio", json={"symbol": "AAPL", "qty": 10, "buy_price": 200})
+        data = self.client.get("/api/portfolio").get_json()
+        self.assertEqual(data["holdings"][0]["qty"], 20)
+        self.assertEqual(data["holdings"][0]["avg_buy_price"], 150)
+        self.assertEqual(data["total_cost"], 3000)
+
+    def test_portfolio_forecast(self):
+        self.client.post("/api/portfolio", json={"symbol": "AAPL", "qty": 10, "buy_price": 100})
+        self.client.post("/api/portfolio", json={"symbol": "RELIANCE", "qty": 5, "buy_price": 2500})
+        data = self.client.get("/api/portfolio/forecast?horizon=7").get_json()
+        self.assertEqual(data["horizon_days"], 7)
+        self.assertEqual({h["symbol"] for h in data["holdings"]}, {"AAPL", "RELIANCE"})
+        # Currencies are never mixed: separate USD and INR buckets.
+        self.assertEqual(set(data["by_currency"]), {"USD", "INR"})
+        aapl = next(h for h in data["holdings"] if h["symbol"] == "AAPL")
+        self.assertEqual(aapl["predicted_value"], round(aapl["predicted_price"] * 10, 2))
+        self.assertEqual(aapl["value"], round(aapl["price"] * 10, 2))
+        self.assertLess(aapl["low_value"], aapl["predicted_value"])
+        self.assertEqual(data["by_currency"]["USD"]["predicted_value"],
+                         aapl["predicted_value"])
+        self.assertEqual(self.client.get(
+            "/api/portfolio/forecast?horizon=3").status_code, 400)
+
+    def test_portfolio_forecast_empty(self):
+        data = self.client.get("/api/portfolio/forecast").get_json()
+        self.assertEqual(data["holdings"], [])
+        self.assertEqual(data["by_currency"], {})
+
+    def test_portfolio_validation(self):
+        self.assertEqual(self.client.post("/api/portfolio",
+                         json={"symbol": "NOPE", "qty": 1}).status_code, 400)
+        self.assertEqual(self.client.post("/api/portfolio",
+                         json={"symbol": "AAPL", "qty": -1}).status_code, 400)
+        self.assertEqual(self.client.post("/api/portfolio",
+                         json={"symbol": "AAPL"}).status_code, 400)
+
+
+if __name__ == "__main__":
+    unittest.main()

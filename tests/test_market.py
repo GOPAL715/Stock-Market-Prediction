@@ -1,0 +1,51 @@
+import unittest
+
+from market import RANGES, UNIVERSE, MarketEngine
+
+
+class TestMarketEngine(unittest.TestCase):
+    def setUp(self):
+        self.market = MarketEngine()
+
+    def test_get_known_symbol(self):
+        q = self.market.get("AAPL")
+        self.assertEqual(q["name"], "Apple Inc.")
+        self.assertGreater(q["price"], 0)
+        self.assertEqual(len(q["sparkline"]), 20)
+
+    def test_get_unknown_symbol(self):
+        self.assertIsNone(self.market.get("NOPE"))
+
+    def test_history_is_deterministic_and_sized(self):
+        a = self.market.history("TCS", "1M")
+        b = self.market.history("tcs", "1M")
+        self.assertEqual(a, b)
+        self.assertEqual(len(a), RANGES["1M"])
+
+    def test_history_ranges(self):
+        for r, days in RANGES.items():
+            if r == "1D":
+                self.assertEqual(len(self.market.history("INFY", r)), 78)
+            else:
+                self.assertEqual(len(self.market.history("INFY", r)), days)
+
+    def test_list_search_and_sort(self):
+        rows = self.market.list_all(query="tata")
+        self.assertEqual({r["symbol"] for r in rows}, {"TCS", "TATAMOTORS"})
+        rows = self.market.list_all(sort="price", order="asc")
+        prices = [r["price"] for r in rows]
+        self.assertEqual(prices, sorted(prices))
+
+    def test_tick_moves_prices(self):
+        before = self.market.get("NVDA")["price"]
+        for _ in range(50):
+            self.market.tick()
+        self.assertNotEqual(before, self.market.get("NVDA")["price"])
+
+    def test_universe_currencies(self):
+        self.assertEqual(UNIVERSE["RELIANCE"][2], "INR")
+        self.assertEqual(UNIVERSE["AAPL"][2], "USD")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}{{ quote.symbol }} — Stock Tracker{% endblock %}
+{% block content %}
+<p><a href="/">← Market</a></p>
+<h1>{{ quote.symbol }} <span class="muted">{{ quote.name }}</span></h1>
+<p class="big-price" id="price">—</p>
+<p id="changeLine" class="muted"></p>
+
+<div class="ranges" id="ranges">
+  {% for r in ["1D","1W","1M","6M","1Y","5Y"] %}
+  <button data-range="{{ r }}" class="{{ 'active' if r == '1M' }}">{{ r }}</button>
+  {% endfor %}
+</div>
+<canvas id="chart" width="1000" height="380"></canvas>
+<p id="tooltip" class="muted"></p>
+
+<dl class="stats" id="stats"></dl>
+
+<h2>Price prediction</h2>
+<div id="prediction"><p class="muted">Computing forecast…</p></div>
+
+<h2>Price alert</h2>
+<form id="alertForm" class="inline-form">
+  <select name="condition">
+    <option value="above">Price above</option>
+    <option value="below">Price below</option>
+  </select>
+  <label>Target <input name="target_price" type="number" step="any" min="0" required></label>
+  <input name="note" placeholder="Note (optional)" maxlength="200">
+  <button type="submit">Create alert</button>
+</form>
+<p id="alertMsg" class="muted">Manage alerts on the <a href="/alerts">Alerts page</a>.</p>
+
+<h2>Add to portfolio</h2>
+<form id="holdingForm" class="inline-form">
+  <input name="symbol" value="{{ quote.symbol }}" readonly>
+  <label>Qty <input name="qty" type="number" step="any" min="0" required value="1"></label>
+  <label>Buy price (optional) <input name="buy_price" type="number" step="any" min="0" placeholder="market price"></label>
+  <button type="submit">Buy / Add</button>
+</form>
+<p id="formMsg" class="muted"></p>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/chart.js') }}"></script>
+<script src="{{ url_for('static', filename='js/stock.js') }}"></script>
+{% endblock %}

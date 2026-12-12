@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Market</h1>
+<div class="toolbar">
+  <input id="search" type="search" placeholder="Search symbol or company…" autocomplete="off">
+  <select id="marketFilter">
+    <option value="ALL">All markets</option>
+    <option value="US">United States</option>
+    <option value="IN">India (NSE)</option>
+  </select>
+  <select id="sort">
+    <option value="change_pct">Sort: % change</option>
+    <option value="price">Sort: price</option>
+    <option value="name">Sort: name</option>
+    <option value="volume">Sort: volume</option>
+  </select>
+  <label><input type="checkbox" id="watchedOnly"> ★ Watchlist only</label>
+  <span id="updated" class="muted"></span>
+</div>
+<table class="stocks">
+  <thead><tr><th></th><th>Symbol</th><th>Company</th><th>Market</th><th>Price</th><th>Change</th><th>%</th><th>Trend (20d)</th></tr></thead>
+  <tbody id="rows"><tr><td colspan="8">Loading…</td></tr></tbody>
+</table>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/app.js') }}"></script>{% endblock %}

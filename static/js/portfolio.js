@@ -1,0 +1,68 @@
+"use strict";
+const fmt = (n, cur) =>
+  new Intl.NumberFormat("en", { style: "currency", currency: cur || "USD", maximumFractionDigits: 2 }).format(n);
+const sign = (n) => (n >= 0 ? "+" : "") + n.toFixed(2);
+
+async function load() {
+  const p = await (await fetch("/api/portfolio")).json();
+  const cur = p.holdings[0]?.currency;
+  document.querySelector("#summary").innerHTML = [
+    ["Total value", fmt(p.total_value, cur)], ["Total cost", fmt(p.total_cost, cur)],
+    ["P&L", `<span class="${p.total_pnl >= 0 ? "up" : "down"}">${sign(p.total_pnl)} (${sign(p.total_pnl_pct)}%)</span>`],
+  ].map(([k, v]) => `<div class="card"><h3>${k}</h3><div class="value">${v}</div></div>`).join("");
+  const rows = document.querySelector("#rows");
+  rows.innerHTML = p.holdings.length ? "" : "<tr><td colspan='8'>No holdings yet — add one below.</td></tr>";
+  for (const h of p.holdings) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td><a href="/stock/${h.symbol}">${h.symbol}</a></td><td>${h.qty}</td>
+      <td>${fmt(h.avg_buy_price, h.currency)}</td><td>${fmt(h.price, h.currency)}</td>
+      <td>${fmt(h.value, h.currency)}</td>
+      <td class="${h.pnl >= 0 ? "up" : "down"}">${sign(h.pnl)} (${sign(h.pnl_pct)}%)</td>
+      <td>${h.weight_pct}%</td>
+      <td><button data-sym="${h.symbol}">Remove</button></td>`;
+    rows.appendChild(tr);
+  }
+}
+async function loadForecast() {
+  const horizon = document.querySelector("#forecastHorizon").value;
+  const f = await (await fetch(`/api/portfolio/forecast?horizon=${horizon}`)).json();
+  const byCur = Object.values(f.by_currency || {});
+  document.querySelector("#forecastSummary").innerHTML = byCur.length
+    ? byCur.map((b) => `<div class="card"><h3>${b.currency} forecast (${horizon}d)</h3>
+        <div class="value">${fmt(b.predicted_value, b.currency)}</div>
+        <div class="${b.change_pct >= 0 ? "up" : "down"}">${sign(b.change_pct)}% · ${sign(b.forecast_change)} · range ${fmt(b.low_value, b.currency)}–${fmt(b.high_value, b.currency)}</div></div>`).join("")
+    : "";
+  const rows = document.querySelector("#forecastRows");
+  rows.innerHTML = f.holdings?.length ? "" : "<tr><td colspan='8'>No holdings to forecast yet.</td></tr>";
+  for (const h of f.holdings || []) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td><a href="/stock/${h.symbol}">${h.symbol}</a></td><td>${h.qty}</td>
+      <td>${fmt(h.price, h.currency)}</td><td>${fmt(h.predicted_price, h.currency)}</td>
+      <td class="${h.change_pct >= 0 ? "up" : "down"}">${sign(h.change_pct)}%</td>
+      <td>${fmt(h.predicted_value, h.currency)}</td>
+      <td>${fmt(h.low_value, h.currency)} – ${fmt(h.high_value, h.currency)}</td>
+      <td>${h.signal} (${h.confidence})</td>`;
+    rows.appendChild(tr);
+  }
+  document.querySelector("#forecastNote").textContent = f.disclaimer || "";
+}
+document.querySelector("#forecastHorizon").addEventListener("change", loadForecast);
+
+document.querySelector("#rows").addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-sym]"); if (!b) return;
+  await fetch(`/api/portfolio/${b.dataset.sym}`, { method: "DELETE" }); load();
+});
+document.querySelector("#holdingForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const data = Object.fromEntries(new FormData(e.target));
+  data.qty = parseFloat(data.qty); data.buy_price = parseFloat(data.buy_price) || null;
+  const res = await fetch("/api/portfolio", { method: "POST",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+  document.querySelector("#formMsg").textContent =
+    res.ok ? "Holding added." : (await res.json()).error;
+  if (res.ok) load();
+});
+load();
+loadForecast();
+setInterval(load, 5000);
+setInterval(loadForecast, 60000);

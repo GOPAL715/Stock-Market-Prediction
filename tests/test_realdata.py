@@ -1,0 +1,141 @@
+import math
+import random
+import tempfile
+import unittest
+from datetime import date, timedelta
+
+from app import create_app
+from market import MarketEngine
+from realdata import PriceCache, yahoo_symbol
+
+
+def fake_rows(start_price, n=400):
+    rng = random.Random(7)
+    rows, price = [], start_price
+    start = date(2024, 1, 1)
+    for i in range(n):
+        price *= math.exp(rng.gauss(0.0003, 0.015))
+        rows.append({
+            "date": (start + timedelta(days=i)).isoformat(),
+            "open": round(price * 0.999, 2), "high": round(price * 1.01, 2),
+            "low": round(price * 0.99, 2), "close": round(price, 2),
+            "volume": 123456,
+        })
+    return rows
+
+
+def fake_fetcher(symbol_currency):
+    """AAPL + RELIANCE get real-shaped data; INFY gets too little (fallback);
+    every other symbol gets nothing (simulated fallback)."""
+    return {
+        "AAPL": fake_rows(200.0),
+        "RELIANCE": fake_rows(3000.0),
+        "INFY": fake_rows(1800.0, n=100),
+    }
+
+
+class TestRealMode(unittest.TestCase):
+    def setUp(self):
+        self.market = MarketEngine(mode="auto", fetcher=fake_fetcher)
+
+    def test_yahoo_symbol_mapping(self):
+        self.assertEqual(yahoo_symbol("RELIANCE", "INR"), "RELIANCE.NS")
+        self.assertEqual(yahoo_symbol("AAPL", "USD"), "AAPL")
+        # TATAMOTORS.NS was delisted in the demerger; PV arm trades as TMPV.NS
+        self.assertEqual(yahoo_symbol("TATAMOTORS", "INR"), "TMPV.NS")
+
+    def test_real_symbols_replace_simulated(self):
+        self.assertEqual(self.market.real_symbols, ["AAPL", "RELIANCE"])
+        q = self.market.get("RELIANCE")
+        self.assertTrue(q["real"])
+        self.assertEqual(q["country"], "IN")
+        self.assertIn("Yahoo", q["data_source"])
+        expected = fake_rows(3000.0)[-1]["close"]
+        self.assertEqual(q["price"], expected)
+
+    def test_short_or_missing_history_falls_back(self):
+        for sym in ("INFY", "TCS"):
+            q = self.market.get(sym)
+            self.assertFalse(q["real"], sym)
+            self.assertEqual(q["data_source"], "Simulated")
+
+    def test_tick_does_not_move_real_prices(self):
+        before = self.market.get("AAPL")["price"]
+        for _ in range(5):
+            self.market.tick()
+        self.assertEqual(self.market.get("AAPL")["price"], before)
+
+    def test_history_uses_real_dates(self):
+        hist = self.market.history("AAPL", "1M")
+        self.assertEqual(len(hist), 30)
+        self.assertEqual(hist[-1]["date"], fake_rows(200.0)[-1]["date"])
+        self.assertEqual(hist[-1]["close"], fake_rows(200.0)[-1]["close"])
+
+    def test_fetcher_failure_in_auto_mode_falls_back(self):
+        def boom(_):
+            raise RuntimeError("network down")
+
+        market = MarketEngine(mode="auto", fetcher=boom)
+        self.assertEqual(market.real_symbols, [])
+        self.assertGreater(market.get("AAPL")["price"], 0)
+
+    def test_health_reports_mode_and_sources(self):
+        db = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        db.close()
+        client = create_app(db_path=db.name, market=self.market,
+                            start_live=False).test_client()
+        health = client.get("/api/health").get_json()
+        self.assertEqual(health["mode"], "auto")
+        self.assertEqual(health["real_symbols"], 2)
+        self.assertEqual(health["simulated_symbols"], health["symbols"] - 2)
+
+
+class TestPriceCache(unittest.TestCase):
+    def setUp(self):
+        self.db = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        self.db.close()
+        self.cache = PriceCache(self.db.name)
+
+    def test_save_load_and_staleness(self):
+        self.cache.save_all({"AAPL": fake_rows(200.0)})
+        loaded = self.cache.load_all(min_rows=340)
+        self.assertEqual(len(loaded["AAPL"]), 400)
+        self.assertFalse(self.cache.is_stale("AAPL"))
+        self.assertTrue(self.cache.is_stale("MSFT"))  # never fetched
+        self.assertEqual(self.cache.count_symbols(), 1)
+
+    def test_fresh_cache_skips_network_at_startup(self):
+        self.cache.save_all({"AAPL": fake_rows(200.0)})
+        calls = []
+
+        def recording_fetcher(sc):
+            calls.append(sc)
+            return {}
+
+        market = MarketEngine(mode="auto", fetcher=recording_fetcher, cache=self.cache)
+        self.assertEqual(calls, [])  # served entirely from cache
+        self.assertEqual(market.real_symbols, ["AAPL"])
+        self.assertEqual(market.get("AAPL")["price"], fake_rows(200.0)[-1]["close"])
+
+    def test_refresh_merges_short_window(self):
+        full = fake_rows(200.0)
+        last_date = date.fromisoformat(full[-1]["date"])
+        tail = [{"date": (last_date + timedelta(days=i + 1)).isoformat(),
+                 "open": 999.0, "high": 999.0, "low": 999.0, "close": 999.0,
+                 "volume": 1} for i in range(3)]
+
+        def fetcher(sc, period="2y"):
+            return {"AAPL": full if period == "2y" else tail}
+
+        market = MarketEngine(mode="auto", fetcher=fetcher)
+        self.assertEqual(market.get("AAPL")["price"], full[-1]["close"])
+        market._refresh_real()
+        closes = market.closes("AAPL")
+        self.assertEqual(len(closes), 403)
+        self.assertEqual(closes[-1], 999.0)
+        self.assertEqual(market.get("AAPL")["price"], 999.0)
+        self.assertEqual(market.history("AAPL", "1M")[-1]["date"], tail[-1]["date"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Price Alerts — Stock Tracker{% endblock %}
+{% block content %}
+<h1>Price Alerts</h1>
+<p class="muted">An alert fires once when the price crosses your target, then stops.
+Use “Reactivate” to arm it again.</p>
+
+<form id="alertForm" class="inline-form">
+  <input name="symbol" list="symbols" placeholder="Symbol (e.g. RELIANCE)" required style="text-transform:uppercase">
+  <datalist id="symbols"></datalist>
+  <select name="condition">
+    <option value="above">Price above</option>
+    <option value="below">Price below</option>
+  </select>
+  <label>Target <input name="target_price" type="number" step="any" min="0" required></label>
+  <input name="note" placeholder="Note (optional)" maxlength="200">
+  <button type="submit">Create alert</button>
+</form>
+<p id="formMsg" class="muted"></p>
+
+<table class="stocks">
+  <thead><tr><th>Symbol</th><th>Condition</th><th>Current</th><th>Distance %</th><th>Status</th><th>Note</th><th></th></tr></thead>
+  <tbody id="rows"><tr><td colspan="7">Loading…</td></tr></tbody>
+</table>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/alerts.js') }}"></script>{% endblock %}

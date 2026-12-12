@@ -1,0 +1,167 @@
+"""Real market data via Yahoo Finance (yfinance), when available.
+
+US tickers trade as-is; Indian (NSE) tickers need the ``.NS`` suffix on
+Yahoo, e.g. ``RELIANCE`` -> ``RELIANCE.NS``. Data may be delayed.
+
+The fetcher returns, per symbol, daily rows::
+
+    {"date": "YYYY-MM-DD", "open": float, "high": float,
+     "low": float, "close": float, "volume": int}
+"""
+
+import math
+import sqlite3
+from datetime import datetime, timedelta
+
+PERIOD = "2y"  # ~500 trading days — enough for the prediction backtest
+REFRESH_PERIOD = "10d"  # short fetch used for periodic quote refreshes
+
+
+class PriceCache:
+    """On-disk SQLite cache of daily OHLCV rows, shared with the app DB.
+
+    Lets startup apply yesterday's downloaded history instantly and only
+    hit Yahoo for a short refresh window. Rows older than ~3 years are
+    pruned on save.
+    """
+
+    SCHEMA = """
+    CREATE TABLE IF NOT EXISTS price_history (
+        symbol TEXT NOT NULL, date TEXT NOT NULL,
+        open REAL, high REAL, low REAL, close REAL NOT NULL, volume INTEGER,
+        PRIMARY KEY (symbol, date)
+    );
+    CREATE TABLE IF NOT EXISTS price_cache_meta (
+        symbol TEXT PRIMARY KEY, fetched_at TEXT NOT NULL
+    );
+    """
+
+    def __init__(self, path="stock.db"):
+        self.path = str(path)
+        with self._connect() as conn:
+            conn.executescript(self.SCHEMA)
+
+    def _connect(self):
+        conn = sqlite3.connect(self.path)
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    def load_all(self, min_rows=340):
+        """{symbol: rows} for symbols with at least min_rows cached days."""
+        out = {}
+        with self._connect() as conn:
+            symbols = [r[0] for r in conn.execute(
+                "SELECT DISTINCT symbol FROM price_history")]
+            for symbol in symbols:
+                rows = [dict(r) for r in conn.execute(
+                    "SELECT date, open, high, low, close, volume "
+                    "FROM price_history WHERE symbol = ? ORDER BY date", (symbol,))]
+                if len(rows) >= min_rows:
+                    out[symbol] = rows
+        return out
+
+    def save_all(self, data):
+        now = datetime.now().isoformat(timespec="seconds")
+        cutoff = (datetime.now().date() - timedelta(days=365 * 3)).isoformat()
+        with self._connect() as conn:
+            for symbol, rows in (data or {}).items():
+                conn.executemany(
+                    "INSERT OR REPLACE INTO price_history "
+                    "(symbol, date, open, high, low, close, volume) "
+                    "VALUES (:symbol, :date, :open, :high, :low, :close, :volume)",
+                    [{"symbol": symbol.upper(), **r} for r in rows])
+                conn.execute(
+                    "INSERT OR REPLACE INTO price_cache_meta (symbol, fetched_at) "
+                    "VALUES (?, ?)", (symbol.upper(), now))
+            conn.execute("DELETE FROM price_history WHERE date < ?", (cutoff,))
+
+    def count_symbols(self, min_rows=340):
+        with self._connect() as conn:
+            return conn.execute(
+                "SELECT COUNT(*) FROM (SELECT symbol FROM price_history "
+                "GROUP BY symbol HAVING COUNT(*) >= ?)", (min_rows,)).fetchone()[0]
+
+    def fetched_at(self, symbol):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT fetched_at FROM price_cache_meta WHERE symbol = ?",
+                (symbol.upper(),)).fetchone()
+        return row[0] if row else None
+
+    def is_stale(self, symbol, max_age_hours=12):
+        stamp = self.fetched_at(symbol)
+        if not stamp:
+            return True
+        try:
+            fetched = datetime.fromisoformat(stamp)
+        except ValueError:
+            return True
+        return datetime.now() - fetched > timedelta(hours=max_age_hours)
+
+
+# Post-demerger renames on Yahoo (app symbol stays the familiar one).
+YAHOO_OVERRIDES = {"TATAMOTORS": "TMPV.NS"}  # Tata Motors Passenger Vehicles
+
+
+def yahoo_symbol(symbol, currency):
+    if symbol in YAHOO_OVERRIDES:
+        return YAHOO_OVERRIDES[symbol]
+    return f"{symbol}.NS" if currency == "INR" else symbol
+
+
+def _num(row, field, fallback):
+    try:
+        v = float(row[field])
+    except (KeyError, TypeError, ValueError):
+        return fallback
+    return v if math.isfinite(v) and v > 0 else fallback
+
+
+def _rows_from_frame(frame):
+    rows = []
+    for idx, row in frame.iterrows():
+        close = _num(row, "Close", None)
+        if close is None:
+            continue
+        rows.append({
+            "date": idx.date().isoformat() if hasattr(idx, "date") else str(idx)[:10],
+            "open": _num(row, "Open", close),
+            "high": _num(row, "High", close),
+            "low": _num(row, "Low", close),
+            "close": close,
+            "volume": int(_num(row, "Volume", 0) or 0),
+        })
+    return rows
+
+
+def fetch_all_daily(symbol_currency, period=PERIOD):
+    """Batch-download daily OHLCV for {symbol: currency}.
+
+    Returns {symbol: rows}. Symbols that fail simply come back empty —
+    the caller falls back to simulated data for those.
+    """
+    import yfinance as yf  # lazy: only needed in real/auto mode
+
+    tickers = {s: yahoo_symbol(s, c) for s, c in symbol_currency.items()}
+    frame = yf.download(
+        list(tickers.values()), period=period, interval="1d",
+        group_by="ticker", auto_adjust=False, threads=False, progress=False,
+    )
+    out = {}
+    for symbol, ticker in tickers.items():
+        try:
+            sub = frame[ticker] if ticker in frame.columns.get_level_values(0) else frame
+            sub = sub.dropna(subset=["Close"])
+            rows = _rows_from_frame(sub)
+        except Exception:
+            rows = []
+        if not rows:  # batch hiccup for one symbol — retry it on its own
+            try:
+                hist = yf.Ticker(ticker).history(
+                    period=period, interval="1d", auto_adjust=False)
+                rows = _rows_from_frame(hist.dropna(subset=["Close"]))
+            except Exception:
+                rows = []
+        if rows:
+            out[symbol] = rows
+    return out

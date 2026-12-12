@@ -1,0 +1,148 @@
+"""Forecast accuracy tracking.
+
+Every freshly computed prediction is logged (one row per horizon).
+Historical rows can also be *backfilled*: predictions generated at past
+origins using only data available then (walk-forward), which can be
+scored immediately against the actual closes that followed.
+
+A logged forecast is "mature" once the history contains at least
+``horizon`` further trading days after its ``as_of_date``; until then it
+is pending. Scoring reports directional accuracy (did the price move the
+way predicted?), MAPE and RMSE — overall, per horizon, per market and
+per symbol.
+"""
+
+import math
+
+from prediction import HORIZONS, predict_symbol
+
+MIN_TRAIN = 340  # origins need this much prior history (matches predict needs)
+LOOKBACK = 360   # trading days of origins to backfill
+STEP = 30        # one origin every 30 trading days (non-overlapping 30d windows)
+
+
+def rows_from_payload(symbol, payload, as_of_date, source):
+    rows = []
+    for e in payload["predictions"]:
+        h = e["horizon_days"]
+        rows.append({
+            "symbol": symbol.upper(),
+            "as_of_date": as_of_date,
+            "horizon_days": h,
+            "base_price": payload["current_price"],
+            "predicted_price": e["predicted_price"],
+            "signal": payload["signals"][str(h)],
+            "confidence": payload["confidence"],
+            "source": source,
+        })
+    return rows
+
+
+def backfill(engine, store, symbols=None):
+    """Generate walk-forward predictions at past origins and log them.
+
+    Returns the number of prediction rows attempted (duplicates ignored
+    by the store). Idempotent: re-running inserts nothing new.
+    """
+    symbols = [s.upper() for s in (symbols or engine.symbols())]
+    attempted = 0
+    for symbol in symbols:
+        dated = engine.dated_closes(symbol)
+        if not dated:
+            continue
+        dates = [d for d, _ in dated]
+        closes = [c for _, c in dated]
+        start = max(MIN_TRAIN, len(closes) - LOOKBACK)
+        stop = len(closes) - max(HORIZONS) - 1  # last origin whose 90d horizon exists
+        for idx in range(start, stop + 1, STEP):
+            if idx + 1 < MIN_TRAIN:
+                continue
+            try:
+                payload = predict_symbol(symbol, closes[: idx + 1])
+            except ValueError:
+                continue
+            rows = rows_from_payload(symbol, payload, dates[idx], "backfill")
+            store.log_predictions(rows)
+            attempted += len(rows)
+    return attempted
+
+
+def _aggregate(items):
+    """items: list of dicts with correct(bool), ape, err — summarise."""
+    matured = len(items)
+    if not matured:
+        return {"matured": 0, "directional_accuracy_pct": None,
+                "mape_pct": None, "rmse_pct": None}
+    return {
+        "matured": matured,
+        "directional_accuracy_pct": round(
+            sum(1 for i in items if i["correct"]) / matured * 100, 1),
+        "mape_pct": round(sum(i["ape"] for i in items) / matured, 2),
+        "rmse_pct": round(math.sqrt(sum(i["err"] ** 2 for i in items) / matured), 2),
+    }
+
+
+def evaluate(rows, dated_by_symbol, meta_by_symbol):
+    """Score logged predictions against actual closes in the engine history."""
+    scored, pending = [], 0
+    for r in rows:
+        dated = dated_by_symbol.get(r["symbol"])
+        if not dated:
+            pending += 1
+            continue
+        dates = [d for d, _ in dated]
+        try:
+            idx = dates.index(r["as_of_date"])
+        except ValueError:
+            pending += 1
+            continue
+        target = idx + r["horizon_days"]
+        if target >= len(dated):
+            pending += 1
+            continue
+        actual = dated[target][1]
+        correct = (r["predicted_price"] >= r["base_price"]) == (actual >= r["base_price"])
+        item = {
+            **r,
+            "actual_price": actual,
+            "correct": correct,
+            "ape": abs(r["predicted_price"] - actual) / actual * 100 if actual else 0.0,
+            "err": r["predicted_price"] - actual,
+            "country": (meta_by_symbol.get(r["symbol"]) or {}).get("country", ""),
+        }
+        scored.append(item)
+
+    def group(keyfn):
+        groups = {}
+        for item in scored:
+            groups.setdefault(keyfn(item), []).append(item)
+        return groups
+
+    by_horizon = {
+        str(h): _aggregate(items)
+        for h, items in sorted(group(lambda i: i["horizon_days"]).items())
+    }
+    by_market = {}
+    for country, items in sorted(group(lambda i: i["country"] or "?").items()):
+        by_market[country] = _aggregate(items)
+    by_symbol = []
+    for symbol, items in group(lambda i: i["symbol"]).items():
+        agg = _aggregate(items)
+        by_symbol.append({
+            "symbol": symbol,
+            "country": (meta_by_symbol.get(symbol) or {}).get("country", ""),
+            "name": (meta_by_symbol.get(symbol) or {}).get("name", ""),
+            **agg,
+        })
+    by_symbol.sort(key=lambda s: (-(s["directional_accuracy_pct"] or 0),
+                                  -s["matured"], s["symbol"]))
+    overall = _aggregate(scored)
+    return {
+        "total": len(rows),
+        "matured": overall["matured"],
+        "pending": pending,
+        **{k: overall[k] for k in ("directional_accuracy_pct", "mape_pct", "rmse_pct")},
+        "by_horizon": by_horizon,
+        "by_market": by_market,
+        "by_symbol": by_symbol,
+    }

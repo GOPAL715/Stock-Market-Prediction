@@ -1,0 +1,341 @@
+"""Simulated live market data.
+
+No API key or network access is required: prices are generated with a
+seeded random walk (one seed per symbol, so history is stable across
+restarts) and then ticked live by a background thread.
+"""
+
+import hashlib
+import math
+import random
+import threading
+import time
+from datetime import date, datetime, timedelta
+
+# symbol -> (company name, sector, currency, base price, daily volatility)
+UNIVERSE = {
+    "AAPL": ("Apple Inc.", "Technology", "USD", 227.0, 0.016),
+    "MSFT": ("Microsoft Corp.", "Technology", "USD", 428.0, 0.014),
+    "NVDA": ("NVIDIA Corp.", "Technology", "USD", 131.0, 0.028),
+    "AMZN": ("Amazon.com Inc.", "Consumer", "USD", 197.0, 0.017),
+    "GOOGL": ("Alphabet Inc.", "Technology", "USD", 166.0, 0.016),
+    "META": ("Meta Platforms", "Technology", "USD", 585.0, 0.020),
+    "TSLA": ("Tesla Inc.", "Automotive", "USD", 248.0, 0.030),
+    "AVGO": ("Broadcom Inc.", "Technology", "USD", 172.0, 0.018),
+    "JPM": ("JPMorgan Chase", "Finance", "USD", 218.0, 0.013),
+    "V": ("Visa Inc.", "Finance", "USD", 290.0, 0.011),
+    "WMT": ("Walmart Inc.", "Consumer", "USD", 92.0, 0.012),
+    "RELIANCE": ("Reliance Industries", "Energy", "INR", 2985.0, 0.014),
+    "TCS": ("Tata Consultancy Svcs", "Technology", "INR", 4120.0, 0.013),
+    "INFY": ("Infosys Ltd.", "Technology", "INR", 1850.0, 0.015),
+    "HDFCBANK": ("HDFC Bank Ltd.", "Finance", "INR", 1680.0, 0.012),
+    "ITC": ("ITC Ltd.", "Consumer", "INR", 510.0, 0.010),
+    "SBIN": ("State Bank of India", "Finance", "INR", 810.0, 0.016),
+    "TATAMOTORS": ("Tata Motors (Passenger Vehicles)", "Automotive", "INR", 980.0, 0.020),
+    "ADANIENT": ("Adani Enterprises", "Conglomerate", "INR", 3200.0, 0.022),
+    "HINDUNILVR": ("Hindustan Unilever", "Consumer", "INR", 2450.0, 0.009),
+    "AMD": ("Advanced Micro Devices", "Technology", "USD", 155.0, 0.024),
+    "NFLX": ("Netflix Inc.", "Technology", "USD", 765.0, 0.018),
+    "PLTR": ("Palantir Technologies", "Technology", "USD", 65.0, 0.030),
+    "KO": ("Coca-Cola Co.", "Consumer", "USD", 63.0, 0.010),
+    "XOM": ("Exxon Mobil Corp.", "Energy", "USD", 118.0, 0.013),
+    "KOTAKBANK": ("Kotak Mahindra Bank", "Finance", "INR", 1850.0, 0.014),
+    "AXISBANK": ("Axis Bank Ltd.", "Finance", "INR", 1220.0, 0.015),
+    "BAJFINANCE": ("Bajaj Finance Ltd.", "Finance", "INR", 6900.0, 0.018),
+    "SUNPHARMA": ("Sun Pharmaceutical", "Healthcare", "INR", 1720.0, 0.014),
+    "TITAN": ("Titan Company Ltd.", "Consumer", "INR", 3350.0, 0.016),
+}
+
+# currency -> (country code, market label)
+MARKETS = {"USD": ("US", "United States"), "INR": ("IN", "India (NSE)")}
+
+RANGES = {"1D": 1, "1W": 7, "1M": 30, "6M": 182, "1Y": 365, "5Y": 1825}
+HISTORY_DAYS = 365 * 5 + 10
+
+
+def _seed(symbol):
+    return int(hashlib.md5(symbol.encode()).hexdigest()[:8], 16)
+
+
+def _daily_closes(symbol, days=HISTORY_DAYS):
+    """Deterministic daily closes, generated backwards from today's price."""
+    _, _, _, base, vol = UNIVERSE[symbol]
+    rng = random.Random(_seed(symbol))
+    closes = [base]
+    for _ in range(days - 1):
+        drift = rng.gauss(0.0002, vol)
+        closes.append(max(closes[-1] / math.exp(drift), base * 0.05))
+    closes.reverse()
+    # Rescale so the last close is exactly the base price.
+    factor = base / closes[-1]
+    return [round(c * factor, 2) for c in closes]
+
+
+class MarketEngine:
+    """Thread-safe live quotes with a background ticking thread."""
+
+    # Minimum real-history length to replace simulated data (prediction
+    # backtest needs ~340 sessions; 2y of Yahoo data is ~500).
+    REAL_MIN_HISTORY = 340
+
+    def __init__(self, tick_interval=3.0, mode="simulated", fetcher=None,
+                 cache=None, cache_hours=12, on_tick=None):
+        """mode: "simulated" (default), "auto" (real data where available,
+        simulated fallback per symbol), or "real" (raise if unavailable).
+        fetcher: optional callable {symbol: currency} -> {symbol: rows}
+        used instead of Yahoo Finance (mainly for tests).
+        cache: optional PriceCache; fresh cached history is applied
+        instantly at startup without hitting the network."""
+        if mode not in {"simulated", "auto", "real"}:
+            raise ValueError(f"Unknown market mode: {mode!r}")
+        self.mode = mode
+        self.on_tick = on_tick  # optional callable run after each tick/refresh
+        self._fetcher = fetcher
+        self._cache = cache
+        self._cache_hours = cache_hours
+        self._real_symbols = set()
+        self._dates = {s: None for s in UNIVERSE}
+        self._tick_count = 0
+        self.tick_interval = tick_interval
+        self._lock = threading.Lock()
+        self._thread = None
+        self._closes = {s: _daily_closes(s) for s in UNIVERSE}
+        self._quotes = {}
+        for symbol, (name, sector, currency, base, _vol) in UNIVERSE.items():
+            rng = random.Random(_seed(symbol) ^ 0x5EED)
+            prev_close = self._closes[symbol][-2]
+            day_open = round(prev_close * (1 + rng.gauss(0, 0.004)), 2)
+            price = round(day_open * (1 + rng.gauss(0, 0.006)), 2)
+            self._quotes[symbol] = {
+                "symbol": symbol,
+                "name": name,
+                "sector": sector,
+                "currency": currency,
+                "price": price,
+                "open": day_open,
+                "prev_close": prev_close,
+                "high": max(day_open, price),
+                "low": min(day_open, price),
+                "volume": rng.randint(900_000, 28_000_000),
+                "updated_at": datetime.now().isoformat(timespec="seconds"),
+                "data_source": "Simulated",
+            }
+            self._closes[symbol][-1] = price
+        if mode != "simulated":
+            self._load_real(raise_on_error=(mode == "real"))
+
+    # -- real data ---------------------------------------------------------
+    def _call_fetcher(self, period):
+        from realdata import PERIOD, fetch_all_daily
+
+        fetcher = self._fetcher or fetch_all_daily
+        sc = {s: UNIVERSE[s][2] for s in UNIVERSE}
+        try:
+            return fetcher(sc, period=period) or {}
+        except TypeError:
+            return fetcher(sc) or {}
+
+    def _load_real(self, raise_on_error=False, force_fetch=False, period=None):
+        from realdata import PERIOD
+
+        period = period or PERIOD
+        if self._cache is not None and not force_fetch:
+            cached = self._cache.load_all(self.REAL_MIN_HISTORY)
+            if cached:
+                self._apply_real(cached)
+                # Fresh enough? Skip the network entirely on startup.
+                if all(not self._cache.is_stale(s, self._cache_hours) for s in cached):
+                    return
+        try:
+            data = self._call_fetcher(period)
+        except Exception:
+            if raise_on_error and not self._real_symbols:
+                raise
+            return  # cached/simulated data already in place
+        if self._cache is not None:
+            try:
+                self._cache.save_all(data)
+            except Exception:
+                pass  # cache is best-effort; live data still applies
+        self._apply_real(data, merge=(period != PERIOD))
+
+    def _apply_real(self, data, merge=False):
+        with self._lock:
+            for symbol, rows in (data or {}).items():
+                symbol = str(symbol).upper()
+                if symbol not in UNIVERSE or not rows:
+                    continue
+                if merge and symbol in self._real_symbols and self._dates.get(symbol):
+                    by_date = dict(zip(self._dates[symbol], self._closes[symbol]))
+                    for r in rows:
+                        by_date[r["date"]] = round(float(r["close"]), 2)
+                    dates = sorted(by_date)
+                    closes = [by_date[d] for d in dates]
+                    last, last_is_new = rows[-1], rows[-1]["date"] >= dates[-1]
+                else:
+                    if len(rows) < self.REAL_MIN_HISTORY:
+                        continue
+                    closes = [round(float(r["close"]), 2) for r in rows]
+                    dates = [r["date"] for r in rows]
+                    last, last_is_new = rows[-1], True
+                self._closes[symbol] = closes
+                self._dates[symbol] = dates
+                if last_is_new:
+                    q = self._quotes[symbol]
+                    q.update({
+                        "price": closes[-1],
+                        "prev_close": closes[-2] if len(closes) > 1 else closes[-1],
+                        "open": round(float(last.get("open") or closes[-1]), 2),
+                        "high": round(max(float(last.get("high") or closes[-1]), closes[-1]), 2),
+                        "low": round(min(float(last.get("low") or closes[-1]), closes[-1]), 2),
+                        "volume": int(last.get("volume") or q["volume"]),
+                        "updated_at": datetime.now().isoformat(timespec="seconds"),
+                        "data_source": "Yahoo Finance (delayed)",
+                    })
+                self._real_symbols.add(symbol)
+
+    def _refresh_real(self):
+        """Fetch only the last ~10 days and merge them into history."""
+        from realdata import REFRESH_PERIOD
+
+        try:
+            self._load_real(force_fetch=True, period=REFRESH_PERIOD)
+        except Exception:
+            pass  # keep last good real quotes; next refresh retries
+
+    @property
+    def real_symbols(self):
+        return sorted(self._real_symbols)
+
+    # -- live ticking ---------------------------------------------------
+    def start(self):
+        if self._thread is None or not self._thread.is_alive():
+            self._thread = threading.Thread(target=self._loop, daemon=True)
+            self._thread.start()
+        return self._thread
+
+    def _loop(self):
+        while True:
+            time.sleep(self.tick_interval)
+            self.tick()
+            self._tick_count += 1
+            # Refresh real quotes about every minute (20 ticks x 3s) with a
+            # short 10-day fetch; real symbols are not random-walked.
+            if self._real_symbols and self._tick_count % 20 == 0:
+                self._refresh_real()
+            if self.on_tick is not None:
+                try:
+                    self.on_tick()
+                except Exception:
+                    pass  # a faulty callback must never kill the live loop
+
+    def tick(self):
+        """Advance simulated prices by one random-walk step (also used by
+        tests). Real-data symbols are left untouched until refresh."""
+        with self._lock:
+            for symbol, q in self._quotes.items():
+                if symbol in self._real_symbols:
+                    continue
+                vol = UNIVERSE[symbol][4]
+                q["price"] = round(max(q["price"] * math.exp(random.gauss(0, vol / 22)), 0.01), 2)
+                q["high"] = max(q["high"], q["price"])
+                q["low"] = min(q["low"], q["price"])
+                q["volume"] += random.randint(0, 120_000)
+                q["updated_at"] = datetime.now().isoformat(timespec="seconds")
+                self._closes[symbol][-1] = q["price"]
+
+    # -- queries ---------------------------------------------------------
+    @staticmethod
+    def symbols():
+        return list(UNIVERSE)
+
+    def has(self, symbol):
+        return symbol in UNIVERSE
+
+    def get(self, symbol):
+        symbol = symbol.upper()
+        if symbol not in UNIVERSE:
+            return None
+        with self._lock:
+            q = dict(self._quotes[symbol])
+            q["sparkline"] = list(self._closes[symbol][-20:])
+        q["change"] = round(q["price"] - q["prev_close"], 2)
+        q["change_pct"] = round(q["change"] / q["prev_close"] * 100, 2) if q["prev_close"] else 0.0
+        country, market = MARKETS.get(q["currency"], ("", q["currency"]))
+        q["country"], q["market"] = country, market
+        q["real"] = q["symbol"] in self._real_symbols
+        return q
+
+    def closes(self, symbol):
+        """Copy of the full daily-close history for one symbol."""
+        symbol = symbol.upper()
+        if symbol not in UNIVERSE:
+            return None
+        with self._lock:
+            return list(self._closes[symbol])
+
+    def dated_closes(self, symbol):
+        """[(date_iso, close), ...] — real trading dates when available;
+        for simulated data, the same calendar dates history() fabricates."""
+        symbol = symbol.upper()
+        closes = self.closes(symbol)
+        if closes is None:
+            return None
+        dates = self._dates.get(symbol)
+        if dates:
+            return list(zip(dates, closes))
+        today = date.today()
+        n = len(closes)
+        return [((today - timedelta(days=n - 1 - i)).isoformat(), c)
+                for i, c in enumerate(closes)]
+
+    def list_all(self, query="", sort="change_pct", order="desc", market="ALL"):
+        q = (query or "").strip().upper()
+        market = (market or "ALL").strip().upper()
+        rows = [
+            self.get(s)
+            for s in UNIVERSE
+            if (not q or q in s or q in UNIVERSE[s][0].upper())
+            and (market == "ALL" or MARKETS[UNIVERSE[s][2]][0] == market)
+        ]
+        reverse = order != "asc"
+        key = sort if sort in {"change_pct", "change", "price", "name", "symbol", "volume"} else "change_pct"
+        rows.sort(key=lambda r: r[key], reverse=reverse)
+        return rows
+
+    def history(self, symbol, range_name="1M"):
+        """Series of {date, close} for a range: 1D, 1W, 1M, 6M, 1Y, 5Y."""
+        symbol = symbol.upper()
+        if symbol not in UNIVERSE:
+            return None
+        range_name = (range_name or "1M").upper()
+        if range_name not in RANGES:
+            range_name = "1M"
+        quote = self.get(symbol)
+        if range_name == "1D":
+            rng = random.Random(_seed(symbol) ^ int(quote["updated_at"][:10].replace("-", "")))
+            points, price = [], quote["open"]
+            steps = 78  # 5-minute bars, 6.5h session
+            for i in range(steps):
+                frac = (i + 1) / steps
+                price = quote["open"] + (quote["price"] - quote["open"]) * frac
+                price *= math.exp(rng.gauss(0, 0.0008))
+                points.append({
+                    "date": (datetime.now().replace(hour=9, minute=30)
+                             + timedelta(minutes=5 * i)).strftime("%H:%M"),
+                    "close": round(price, 2),
+                })
+            points[-1]["close"] = quote["price"]
+            return points
+        days = RANGES[range_name]
+        closes = self._closes[symbol][-days:]
+        dates = self._dates.get(symbol)
+        if dates:  # real data: use the actual trading dates
+            return [{"date": d, "close": round(c, 2)}
+                    for d, c in zip(dates[-days:], closes)]
+        today = datetime.now().date()
+        return [
+            {"date": (today - timedelta(days=days - 1 - i)).isoformat(),
+             "close": round(c, 2)}
+            for i, c in enumerate(closes)
+        ]

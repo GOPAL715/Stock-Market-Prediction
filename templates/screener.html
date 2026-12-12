@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}Screener — Stock Tracker{% endblock %}
+{% block content %}
+<h1>Stock Screener</h1>
+<p class="muted">Filter US &amp; Indian stocks by forecast signal, RSI, predicted
+change and trend. Runs on the same ensemble forecasts as the Predictions page.</p>
+
+<form id="screenerForm" class="inline-form">
+  <select name="market">
+    <option value="ALL">All markets</option>
+    <option value="US">United States</option>
+    <option value="IN">India (NSE)</option>
+  </select>
+  <select name="horizon">
+    <option value="1">1d</option><option value="7">7d</option>
+    <option value="30" selected>30d</option><option value="90">90d</option>
+  </select>
+  <select name="signal">
+    <option value="any">Any signal</option>
+    <option value="bullish">Bullish</option>
+    <option value="bearish">Bearish</option>
+    <option value="neutral">Neutral</option>
+  </select>
+  <select name="confidence">
+    <option value="any">Any confidence</option>
+    <option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option>
+  </select>
+  <select name="trend">
+    <option value="any">Any trend</option>
+    <option value="uptrend">Uptrend</option>
+    <option value="downtrend">Downtrend</option>
+    <option value="sideways / mixed">Sideways</option>
+  </select>
+  <label>RSI min <input name="min_rsi" type="number" step="any" min="0" max="100" placeholder="0"></label>
+  <label>RSI max <input name="max_rsi" type="number" step="any" min="0" max="100" placeholder="100"></label>
+  <label>Pred % min <input name="min_change_pct" type="number" step="any" placeholder="any"></label>
+  <label>Pred % max <input name="max_change_pct" type="number" step="any" placeholder="any"></label>
+  <label>Sort
+    <select name="sort">
+      <option value="change_pct">Predicted %</option>
+      <option value="day_change_pct">Day %</option>
+      <option value="rsi_14">RSI</option>
+      <option value="price">Price</option>
+    </select>
+  </label>
+  <label>Order
+    <select name="order"><option value="desc">High → low</option><option value="asc">Low → high</option></select>
+  </label>
+  <button type="submit">Screen</button>
+</form>
+<p id="count" class="muted"></p>
+
+<table class="stocks">
+  <thead><tr>
+    <th>Symbol</th><th>Company</th><th>Market</th><th>Price</th><th>Day %</th>
+    <th>Predicted %</th><th>Signal</th><th>RSI</th><th>Trend</th><th>Confidence</th>
+  </tr></thead>
+  <tbody id="rows"><tr><td colspan="10">Running screener…</td></tr></tbody>
+</table>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/screener.js') }}"></script>{% endblock %}

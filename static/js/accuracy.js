@@ -1,0 +1,43 @@
+"use strict";
+const pct = (v) => (v === null || v === undefined ? "—" : v + "%");
+
+async function load() {
+  const m = document.querySelector("#marketFilter").value;
+  const s = document.querySelector("#sourceFilter").value;
+  document.querySelector("#status").textContent = "Scoring forecasts…";
+  const d = await (await fetch(`/api/prediction-accuracy?market=${m}&source=${s}`)).json();
+  document.querySelector("#status").textContent = "";
+  const card = (k, v) => `<div class="card"><h3>${k}</h3><div class="value">${v}</div></div>`;
+  document.querySelector("#summary").innerHTML = [
+    card("Predictions logged", d.total),
+    card("Matured (scored)", d.matured),
+    card("Pending", d.pending),
+    card("Directional accuracy", pct(d.directional_accuracy_pct)),
+    card("MAPE", pct(d.mape_pct)),
+  ].join("");
+
+  document.querySelector("#byHorizon").innerHTML = Object.entries(d.by_horizon || {})
+    .map(([h, a]) => `<tr><td>${h}d</td><td>${a.matured}</td><td>${pct(a.directional_accuracy_pct)}</td><td>${pct(a.mape_pct)}</td><td>${a.rmse_pct ?? "—"}</td></tr>`)
+    .join("") || "<tr><td colspan='5'>No matured forecasts yet.</td></tr>";
+
+  document.querySelector("#byMarket").innerHTML = Object.entries(d.by_market || {})
+    .map(([c, a]) => card(c === "IN" ? "India" : c === "US" ? "United States" : c,
+      `${pct(a.directional_accuracy_pct)} <small>(${a.matured} scored)</small>`))
+    .join("");
+
+  document.querySelector("#bySymbol").innerHTML = (d.by_symbol || [])
+    .map((r) => `<tr><td><a href="/stock/${r.symbol}">${r.symbol}</a></td><td>${r.name || ""}</td>
+      <td>${r.country === "IN" ? "India" : "US"}</td><td>${r.matured}</td>
+      <td>${pct(r.directional_accuracy_pct)}</td><td>${pct(r.mape_pct)}</td><td>${r.rmse_pct ?? "—"}</td></tr>`)
+    .join("") || "<tr><td colspan='7'>No matured forecasts yet.</td></tr>";
+}
+document.querySelector("#marketFilter").addEventListener("change", load);
+document.querySelector("#sourceFilter").addEventListener("change", load);
+document.querySelector("#backfillBtn").addEventListener("click", async () => {
+  document.querySelector("#status").textContent = "Backfilling from history…";
+  const res = await (await fetch("/api/prediction-accuracy/backfill", { method: "POST" })).json();
+  document.querySelector("#status").textContent =
+    `Backfill done: ${res.inserted} new forecast(s), ${res.total} total.`;
+  load();
+});
+load();

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Stock Tracker{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+  <header>
+    <a class="brand" href="/">📈 Stock Tracker</a>
+    <nav>
+      <a href="/">Market</a>
+      <a href="/predictions">Predictions</a>
+      <a href="/screener">Screener</a>
+      <a href="/accuracy">Accuracy</a>
+      <a href="/alerts">Alerts <span id="alertBadge" class="badge" hidden></span></a>
+      <a href="/portfolio">Portfolio</a>
+    </nav>
+  </header>
+  <main>{% block content %}{% endblock %}</main>
+  <footer>US &amp; India prices via Yahoo Finance (delayed) when available, simulated fallback otherwise — not investment advice.</footer>
+  {% block scripts %}{% endblock %}
+  <script>
+    fetch("/api/alerts").then((r) => r.json()).then((alerts) => {
+      const watching = alerts.filter((a) => a.status === "watching").length;
+      const badge = document.querySelector("#alertBadge");
+      if (watching) { badge.hidden = false; badge.textContent = watching; }
+    }).catch(() => {});
+  </script>
+</body>
+</html>

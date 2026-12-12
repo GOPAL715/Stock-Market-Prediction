@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Portfolio — Stock Tracker{% endblock %}
+{% block content %}
+<h1>Portfolio</h1>
+<div class="cards" id="summary"><p class="muted">Loading…</p></div>
+<table class="stocks">
+  <thead><tr><th>Symbol</th><th>Qty</th><th>Avg buy</th><th>Price</th><th>Value</th><th>P&amp;L</th><th>Weight</th><th></th></tr></thead>
+  <tbody id="rows"></tbody>
+</table>
+
+<h2>Portfolio forecast</h2>
+<div class="toolbar">
+  <label>Horizon
+    <select id="forecastHorizon">
+      <option value="1">1 day</option>
+      <option value="7">7 days</option>
+      <option value="30" selected>30 days</option>
+      <option value="90">90 days</option>
+    </select>
+  </label>
+  <span class="muted">Forecast value per holding and per currency (USD/INR are never mixed).</span>
+</div>
+<div class="cards" id="forecastSummary"></div>
+<table class="stocks">
+  <thead><tr><th>Symbol</th><th>Qty</th><th>Now</th><th>Predicted</th><th>Change %</th><th>Forecast value</th><th>Range</th><th>Signal</th></tr></thead>
+  <tbody id="forecastRows"><tr><td colspan="8">Loading forecast…</td></tr></tbody>
+</table>
+<p id="forecastNote" class="muted"></p>
+
+<h2>Add holding</h2>
+<form id="holdingForm" class="inline-form">
+  <input name="symbol" placeholder="Symbol (e.g. AAPL)" required style="text-transform:uppercase">
+  <label>Qty <input name="qty" type="number" step="any" min="0" required></label>
+  <label>Buy price (optional) <input name="buy_price" type="number" step="any" min="0" placeholder="market price"></label>
+  <button type="submit">Add</button>
+</form>
+<p id="formMsg" class="muted"></p>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/portfolio.js') }}"></script>{% endblock %}
