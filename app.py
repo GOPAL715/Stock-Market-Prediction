@@ -23,7 +23,7 @@ from market import MarketEngine
 from prediction import HORIZONS, predict_symbol
 from tracking import backfill as backfill_predictions
 from tracking import evaluate as evaluate_log
-from tracking import rows_from_payload
+from tracking import log_live_predictions, rows_from_payload
 
 
 def create_app(db_path="stock.db", market=None, start_live=True,
@@ -85,8 +85,27 @@ def create_app(db_path="stock.db", market=None, start_live=True,
                 fired.append(alert["id"])
         return fired
 
-    market.on_tick = evaluate_alerts_now
+    _last_live_log = {"at": 0.0}
+
+    def maybe_log_live_predictions(force=False):
+        """Hourly (throttled) background logging of today's live forecasts."""
+        now = time.time()
+        if not force and now - _last_live_log["at"] < 3600:
+            return False
+        _last_live_log["at"] = now
+        try:
+            log_live_predictions(market, store)
+        except Exception:
+            return False
+        return True
+
+    def _on_tick():
+        evaluate_alerts_now()
+        maybe_log_live_predictions()
+
+    market.on_tick = _on_tick
     app.config["EVALUATE_ALERTS"] = evaluate_alerts_now
+    app.config["LOG_LIVE_PREDICTIONS"] = maybe_log_live_predictions
     if start_live:
         market.start()
 
@@ -206,7 +225,8 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         return jsonify(status="ok", symbols=len(market.symbols()),
                        mode=market.mode, real_symbols=len(market.real_symbols),
                        simulated_symbols=len(market.symbols()) - len(market.real_symbols),
-                       cached_symbols=cache.count_symbols() if cache else 0)
+                       cached_symbols=cache.count_symbols() if cache else 0,
+                       prediction_logs=store.prediction_log_count())
 
     @app.get("/api/stocks")
     def api_stocks():

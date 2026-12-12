@@ -96,6 +96,19 @@ class TestAccuracyApi(unittest.TestCase):
         self.assertEqual(self.client.post(
             "/api/prediction-accuracy/backfill?symbol=NOPE").status_code, 400)
 
+    def test_scheduled_live_logging(self):
+        store = Store(self.db_path)
+        before = store.prediction_log_count()
+        fn = self.client.application.config["LOG_LIVE_PREDICTIONS"]
+        self.assertTrue(fn(force=True))
+        live = [r for r in store.prediction_log() if r["source"] == "live"]
+        self.assertEqual(len(live), 30 * 4)  # every symbol x every horizon
+        # Throttled second call: no-op without force.
+        self.assertFalse(fn())
+        # Forced re-run dedupes by (user, symbol, date, horizon).
+        fn(force=True)
+        self.assertEqual(store.prediction_log_count(), before + len(live))
+
     def test_accuracy_page_loads(self):
         self.assertEqual(self.client.get("/accuracy").status_code, 200)
 

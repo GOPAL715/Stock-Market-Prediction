@@ -68,6 +68,26 @@ def backfill(engine, store, symbols=None, user_id=-1):
     return attempted
 
 
+def log_live_predictions(engine, store, symbols=None):
+    """Compute today's forecast for every symbol and log it (user_id=0,
+    shared). Deduped by the store, so calling it repeatedly per day is
+    harmless — this is what makes the live accuracy track grow without
+    anyone opening a stock page. Returns rows attempted."""
+    attempted = 0
+    for symbol in [s.upper() for s in (symbols or engine.symbols())]:
+        dated = engine.dated_closes(symbol)
+        if not dated:
+            continue
+        try:
+            payload = predict_symbol(symbol, [c for _, c in dated])
+        except ValueError:
+            continue
+        store.log_predictions(rows_from_payload(
+            symbol, payload, dated[-1][0], "live", user_id=0))
+        attempted += len(payload["predictions"])
+    return attempted
+
+
 def _aggregate(items):
     """items: list of dicts with correct(bool), ape, err — summarise."""
     matured = len(items)
