@@ -127,6 +127,30 @@ class TestPriceCache(unittest.TestCase):
         self.assertEqual(market.real_symbols, ["AAPL"])
         self.assertEqual(market.get("AAPL")["price"], fake_rows(200.0)[-1]["close"])
 
+    def test_stale_cache_defers_fetch_to_background(self):
+        import sqlite3
+        import threading
+
+        self.cache.save_all({"AAPL": fake_rows(200.0)})
+        conn = sqlite3.connect(self.db.name)
+        conn.execute("UPDATE price_cache_meta SET fetched_at = '2000-01-01T00:00:00'")
+        conn.commit(); conn.close()
+        gate = threading.Event()
+
+        def slow_fetcher(sc, period="2y"):
+            gate.wait(10)
+            return {"AAPL": fake_rows(300.0)}
+
+        market = MarketEngine(mode="auto", fetcher=slow_fetcher, cache=self.cache)
+        # Startup returned immediately, serving the cached (stale) price
+        # while the refresh is still blocked in the background.
+        self.assertIsNotNone(market._defer_thread)
+        self.assertTrue(market._defer_thread.is_alive())
+        self.assertEqual(market.get("AAPL")["price"], fake_rows(200.0)[-1]["close"])
+        gate.set()
+        market._defer_thread.join(10)
+        self.assertEqual(market.get("AAPL")["price"], fake_rows(300.0)[-1]["close"])
+
     def test_refresh_merges_short_window(self):
         full = fake_rows(200.0)
         last_date = date.fromisoformat(full[-1]["date"])

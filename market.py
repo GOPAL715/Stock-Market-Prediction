@@ -96,6 +96,7 @@ class MarketEngine:
         self._real_symbols = set()
         self._dates = {s: None for s in UNIVERSE}
         self._ohlc = {s: None for s in UNIVERSE}  # real OHLC rows when available
+        self._defer_thread = None  # background stale-cache refresh, if any
         self._tick_count = 0
         self.tick_interval = tick_interval
         self._lock = threading.Lock()
@@ -147,6 +148,13 @@ class MarketEngine:
                 # Fresh enough? Skip the network entirely on startup.
                 if all(not self._cache.is_stale(s, self._cache_hours) for s in cached):
                     return
+                # Stale but usable: serve it now, refresh in the background
+                # rather than blocking startup on a full Yahoo download.
+                self._defer_thread = threading.Thread(
+                    target=lambda: self._load_real(force_fetch=True),
+                    daemon=True)
+                self._defer_thread.start()
+                return
         try:
             data = self._call_fetcher(period)
         except Exception:
