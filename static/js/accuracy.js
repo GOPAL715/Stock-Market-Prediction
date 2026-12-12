@@ -57,7 +57,17 @@ async function loadRelative() {
       .join("") || "<tr><td colspan='4'>No data.</td></tr>";
   } catch { /* relative table is best-effort */ }
 }
-document.querySelector("#marketFilter").addEventListener("change", () => { load(); loadModels(); loadRelative(); });
+async function loadEarnCov() {
+  const m = document.querySelector("#marketFilter").value;
+  try {
+    const d = await (await fetch(`/api/earnings-coverage?market=${m}`)).json();
+    document.querySelector("#earnCovRows").innerHTML = Object.entries(d.by_horizon || {})
+      .map(([h, a]) => `<tr><td>${h}d</td><td>${a.n}</td>
+        <td>${pct(a.coverage_raw_pct)}</td><td>${pct(a.coverage_widened_pct)}</td></tr>`)
+      .join("") || "<tr><td colspan='4'>No data.</td></tr>";
+  } catch { /* best-effort */ }
+}
+document.querySelector("#marketFilter").addEventListener("change", () => { load(); loadModels(); loadRelative(); loadEarnCov(); });
 document.querySelector("#sourceFilter").addEventListener("change", load);
 document.querySelector("#backfillBtn").addEventListener("click", async () => {
   document.querySelector("#status").textContent = "Backfilling from history…";
@@ -69,3 +79,4 @@ document.querySelector("#backfillBtn").addEventListener("click", async () => {
 load();
 loadModels();
 loadRelative();
+loadEarnCov();

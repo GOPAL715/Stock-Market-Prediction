@@ -6,6 +6,7 @@ Values are in each symbol's listing currency (USD for US, INR for India);
 dividend_yield is a percentage (e.g. 1.81 means 1.81%).
 """
 
+import json
 import math
 import sqlite3
 from datetime import date, datetime
@@ -93,6 +94,27 @@ def fetch_earnings(symbol_currency):
     return out
 
 
+def fetch_earnings_history(symbol_currency):
+    """{symbol: currency} -> {symbol: [all earnings dates ISO, ascending]}."""
+    import yfinance as yf  # lazy: only needed when refreshing
+
+    from realdata import yahoo_symbol
+
+    out = {}
+    for symbol, currency in symbol_currency.items():
+        try:
+            frame = yf.Ticker(yahoo_symbol(symbol, currency)).earnings_dates
+        except Exception:
+            continue
+        if frame is None or len(frame) == 0:
+            continue
+        dates = sorted({idx.date().isoformat() for idx in frame.index
+                        if hasattr(idx, "date")})
+        if dates:
+            out[symbol.upper()] = dates
+    return out
+
+
 class FundamentalsCache:
     """SQLite-backed fundamentals cache (shares the app DB file)."""
 
@@ -118,6 +140,9 @@ class FundamentalsCache:
             if "avg_abs_surprise_pct" not in cols:
                 conn.execute(
                     "ALTER TABLE earnings_cache ADD COLUMN avg_abs_surprise_pct REAL")
+            if "history_json" not in cols:
+                conn.execute(
+                    "ALTER TABLE earnings_cache ADD COLUMN history_json TEXT")
 
     def _connect(self):
         conn = sqlite3.connect(self.path)
@@ -166,6 +191,29 @@ class FundamentalsCache:
                 "SELECT symbol, next_earnings_date, eps_estimate, "
                 "last_earnings_date, last_surprise_pct, avg_abs_surprise_pct, "
                 "fetched_at FROM earnings_cache")}
+
+    def save_earnings_history(self, symbol, dates):
+        now = datetime.now().isoformat(timespec="seconds")
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO earnings_cache (symbol, history_json, fetched_at) "
+                "VALUES (?, ?, ?) ON CONFLICT(symbol) DO UPDATE SET "
+                "history_json = excluded.history_json, "
+                "fetched_at = excluded.fetched_at",
+                (symbol.upper(), json.dumps(dates), now))
+
+    def load_all_earnings_history(self):
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT symbol, history_json FROM earnings_cache "
+                "WHERE history_json IS NOT NULL").fetchall()
+        out = {}
+        for sym, hist in rows:
+            try:
+                out[sym] = json.loads(hist)
+            except (TypeError, ValueError):
+                pass
+        return out
 
     def save(self, symbol, row):
         now = datetime.now().isoformat(timespec="seconds")

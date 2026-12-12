@@ -247,6 +247,63 @@ def relative_accuracy(engine, symbols=None):
     }
 
 
+def earnings_coverage(engine, histories, surprises=None):
+    """Do forecast intervals cover actuals around earnings?
+
+    At backfill origins where an earnings date falls inside the horizon,
+    compare coverage of the raw interval vs the surprise-calibrated
+    widened interval (same widening the live payload applies)."""
+    surprises = surprises or {}
+    agg = {h: [] for h in HORIZONS}
+    for symbol, earn_dates in (histories or {}).items():
+        symbol = symbol.upper()
+        dated = engine.dated_closes(symbol)
+        if not dated or not earn_dates:
+            continue
+        dates = [d for d, _ in dated]
+        closes = [c for _, c in dated]
+        earn_dates = sorted(earn_dates)
+        sur = surprises.get(symbol)
+        factor = 1 + min(1.0, max(0.25, sur / 10)) if sur is not None else 1.5
+        start = max(MIN_TRAIN, len(closes) - LOOKBACK)
+        for idx in range(start, len(closes) - max(HORIZONS), STEP):
+            ei = bisect.bisect_right(earn_dates, dates[idx])
+            if ei >= len(earn_dates):
+                continue
+            ti = bisect.bisect_left(dates, earn_dates[ei])
+            if ti <= idx:
+                continue
+            try:
+                payload = predict_symbol(symbol, closes[: idx + 1])
+            except ValueError:
+                continue
+            for e in payload["predictions"]:
+                h = e["horizon_days"]
+                if ti > idx + h:
+                    continue
+                actual = closes[idx + h]
+                pred = e["predicted_price"]
+                raw = e["low"] <= actual <= e["high"]
+                wl = pred * math.exp(math.log(e["low"] / pred) * factor) if e["low"] > 0 else e["low"]
+                wh = pred * math.exp(math.log(e["high"] / pred) * factor) if e["high"] > 0 else e["high"]
+                agg[h].append((raw, wl <= actual <= wh))
+    by_horizon = {}
+    for h in HORIZONS:
+        items = agg[h]
+        by_horizon[str(h)] = {
+            "n": len(items),
+            "coverage_raw_pct": round(sum(r for r, _ in items) / len(items) * 100, 1) if items else None,
+            "coverage_widened_pct": round(sum(w for _, w in items) / len(items) * 100, 1) if items else None,
+        }
+    all_items = [x for h in HORIZONS for x in agg[h]]
+    overall = {
+        "n": len(all_items),
+        "coverage_raw_pct": round(sum(r for r, _ in all_items) / len(all_items) * 100, 1) if all_items else None,
+        "coverage_widened_pct": round(sum(w for _, w in all_items) / len(all_items) * 100, 1) if all_items else None,
+    }
+    return {"by_horizon": by_horizon, "overall": overall}
+
+
 def _aggregate(items):
     """items: list of dicts with correct(bool), ape, err — summarise."""
     matured = len(items)

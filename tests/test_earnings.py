@@ -27,8 +27,14 @@ class TestEarnings(unittest.TestCase):
         f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
         f.close()
         self.market = MarketEngine()
+
+        def fake_history(symbol_currency):
+            return {s: [d for d, _ in self.market.dated_closes(s)[::63]]
+                    for s in symbol_currency}
+
         self.app = create_app(db_path=f.name, market=self.market, start_live=False,
-                              auth_required=False, earnings_fetcher=fake_earnings)
+                              auth_required=False, earnings_fetcher=fake_earnings,
+                              earnings_history_fetcher=fake_history)
         self.client = self.app.test_client()
 
     def test_refresh_and_get(self):
@@ -91,6 +97,28 @@ class TestEarnings(unittest.TestCase):
         for sym in MarketEngine().symbols():
             data.setdefault(sym, {"fetched_at": datetime.now().isoformat()})
         self.assertFalse(fn())  # all fresh -> not due
+
+
+    def test_earnings_coverage_direct_and_endpoint(self):
+        from tracking import earnings_coverage
+
+        hist = {s: [d for d, _ in self.market.dated_closes(s)[::63]]
+                for s in ("AAPL", "TCS")}
+        out = earnings_coverage(self.market, hist, {"AAPL": 6.5, "TCS": 2.0})
+        for h in ("1", "7", "30", "90"):
+            row = out["by_horizon"][h]
+            if h in ("30", "90"):
+                self.assertGreater(row["n"], 0, h)
+            if row["n"]:
+                self.assertTrue(0 <= row["coverage_raw_pct"] <= 100)
+                # Widened intervals are supersets of raw ones.
+                self.assertGreaterEqual(row["coverage_widened_pct"],
+                                        row["coverage_raw_pct"])
+        data = self.client.get("/api/earnings-coverage?market=US").get_json()
+        self.assertGreater(data["overall"]["n"], 0)
+        body = self.client.get(
+            "/api/reports/earnings-coverage.csv?market=US").get_data(as_text=True)
+        self.assertIn("coverage_widened_pct", body.splitlines()[0])
 
 
 if __name__ == "__main__":

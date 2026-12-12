@@ -22,18 +22,21 @@ from alerts import CONDITIONS, condition_met, enrich as enrich_alert
 from auth import hash_password, verify_password
 from db import Store
 from fundamentals import (FundamentalsCache, fetch_earnings as _fetch_earnings_yahoo,
+                          fetch_earnings_history as _fetch_earnings_history_yahoo,
                           fetch_fundamentals as _fetch_fundamentals_yahoo)
 from market import MarketEngine
 from prediction import HORIZONS, predict_symbol
 from tracking import backfill as backfill_predictions
 from tracking import evaluate as evaluate_log
-from tracking import (compare_snapshots, log_live_predictions, model_accuracy,
+from tracking import (compare_snapshots, earnings_coverage,
+                      log_live_predictions, model_accuracy,
                       relative_accuracy, rows_from_payload)
 
 
 def create_app(db_path="stock.db", market=None, start_live=True,
                market_mode="simulated", fetcher=None, auth_required=True,
-               fundamentals_fetcher=None, earnings_fetcher=None):
+               fundamentals_fetcher=None, earnings_fetcher=None,
+               earnings_history_fetcher=None):
     app = Flask(__name__)
     # Sessions sign cookies with this — set STOCK_SECRET_KEY in production.
     app.secret_key = os.environ.get("STOCK_SECRET_KEY", "dev-only-change-me-in-production")
@@ -1222,6 +1225,7 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             try:
                 cached_relative_accuracy("US")
                 cached_relative_accuracy("IN")
+                cached_earnings_coverage("ALL")
             except Exception:
                 pass
             finally:
@@ -1235,6 +1239,38 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         return True
 
     app.config["PRECOMPUTE_RELATIVE"] = maybe_precompute_relative
+
+    _earn_cov_cache = {}
+
+    def cached_earnings_coverage(market_filter):
+        hit = _earn_cov_cache.get(market_filter)
+        if hit and hit[0] > time.time():
+            return hit[1]
+        quotes = market.list_all(market=market_filter)
+        histories = fundamentals_cache.load_all_earnings_history()
+        missing = [q for q in quotes if q["symbol"] not in histories]
+        if missing:
+            fetcher = earnings_history_fetcher or _fetch_earnings_history_yahoo
+            try:
+                fetched = fetcher({q["symbol"]: q["currency"] for q in missing}) or {}
+            except Exception:
+                fetched = {}
+            for sym, dates in fetched.items():
+                fundamentals_cache.save_earnings_history(sym, dates)
+            histories.update(fetched)
+        surprises = {s: (earnings_data.get(s) or {}).get("avg_abs_surprise_pct")
+                     for s in histories}
+        payload = {"market": market_filter,
+                   **earnings_coverage(market, histories, surprises)}
+        _earn_cov_cache[market_filter] = (time.time() + 300, payload)
+        return payload
+
+    @app.get("/api/earnings-coverage")
+    def api_earnings_coverage():
+        market_filter = request.args.get("market", "ALL").upper()
+        if market_filter not in {"ALL", "US", "IN"}:
+            return jsonify(error="market must be ALL, US or IN"), 400
+        return jsonify(cached_earnings_coverage(market_filter))
 
     @app.get("/api/relative-accuracy")
     def api_relative_accuracy():
@@ -1375,6 +1411,17 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         return csv_response(f"relative_accuracy_{market_filter}.csv",
                             ["horizon_days", "matured",
                              "directional_accuracy_pct", "mae_pp"], rows)
+
+    @app.get("/api/reports/earnings-coverage.csv")
+    def report_earnings_coverage():
+        market_filter = request.args.get("market", "ALL").upper()
+        if market_filter not in {"ALL", "US", "IN"}:
+            return jsonify(error="market must be ALL, US or IN"), 400
+        payload = cached_earnings_coverage(market_filter)
+        rows = [{"horizon_days": h, **a} for h, a in payload["by_horizon"].items()]
+        return csv_response(f"earnings_coverage_{market_filter}.csv",
+                            ["horizon_days", "n", "coverage_raw_pct",
+                             "coverage_widened_pct"], rows)
 
     @app.errorhandler(404)
     def not_found(_err):
