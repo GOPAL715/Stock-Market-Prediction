@@ -47,6 +47,30 @@ class TestNotificationCenter(unittest.TestCase):
         self.assertEqual(self.client.get("/api/notifications").get_json()["notifications"], [])
         self.assertEqual(self.client.post(f"/api/notifications/{nid}/read").status_code, 404)
 
+    def test_pagination_total_and_indexes(self):
+        import sqlite3
+
+        from db import Store
+
+        self.fire_alert()
+        self.fire_alert()
+        data = self.client.get("/api/notifications?limit=1").get_json()
+        self.assertEqual(len(data["notifications"]), 1)
+        self.assertEqual(data["total"], 2)
+        page2 = self.client.get("/api/notifications?limit=1&offset=1").get_json()
+        self.assertEqual(len(page2["notifications"]), 1)
+        self.assertNotEqual(data["notifications"][0]["id"],
+                            page2["notifications"][0]["id"])
+        # Indexes exist on the app DB (checked via a fresh Store on same file
+        # is not possible here; use the notifications DB path from the app).
+        conn = sqlite3.connect(self.client.application.config["STORE"].path)
+        names = {r[0] for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='index'")}
+        conn.close()
+        self.assertTrue({"idx_prediction_log_user_date", "idx_alerts_user_active",
+                         "idx_notifications_user_id",
+                         "idx_digest_snapshots_user"} <= names)
+
     def test_page_loads(self):
         self.assertEqual(self.client.get("/notifications").status_code, 200)
 

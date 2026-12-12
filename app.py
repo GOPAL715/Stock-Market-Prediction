@@ -1529,7 +1529,8 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         return jsonify(
             notifications=store.notifications(uid, unread_only=unread_only,
                                               limit=limit, offset=offset),
-            unread_count=store.unread_notification_count(uid))
+            unread_count=store.unread_notification_count(uid),
+            total=store.count_notifications(uid, unread_only=unread_only))
 
     @app.post("/api/notifications/<int:nid>/read")
     def api_notification_read(nid):

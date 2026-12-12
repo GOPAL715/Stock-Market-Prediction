@@ -2,7 +2,8 @@
 async function load() {
   const unread = document.querySelector("#unreadOnly").checked ? "&unread=1" : "";
   const d = await (await fetch(`/api/notifications?limit=100${unread}`)).json();
-  document.querySelector("#count").textContent = `${d.unread_count} unread`;
+  document.querySelector("#count").textContent =
+    `${d.unread_count} unread · showing ${d.notifications.length} of ${d.total}`;
   const rows = document.querySelector("#rows");
   rows.innerHTML = d.notifications.length ? "" : "<tr><td colspan='5'>No notifications.</td></tr>";
   for (const n of d.notifications) {

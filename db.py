@@ -77,6 +77,13 @@ CREATE TABLE IF NOT EXISTS screener_presets (
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE (user_id, name)
 );
+CREATE INDEX IF NOT EXISTS idx_prediction_log_user_date
+    ON prediction_log (user_id, as_of_date);
+CREATE INDEX IF NOT EXISTS idx_prediction_log_symbol_date
+    ON prediction_log (symbol, as_of_date);
+CREATE INDEX IF NOT EXISTS idx_alerts_user_active ON alerts (user_id, active);
+CREATE INDEX IF NOT EXISTS idx_notifications_user_id
+    ON notifications (user_id, id DESC);
 CREATE TABLE IF NOT EXISTS digest_snapshots (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL DEFAULT 0,
@@ -84,6 +91,8 @@ CREATE TABLE IF NOT EXISTS digest_snapshots (
     payload TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE INDEX IF NOT EXISTS idx_digest_snapshots_user
+    ON digest_snapshots (user_id, id DESC);
 """
 
 
@@ -382,6 +391,13 @@ class Store:
         params += [limit, offset]
         with self._connect() as conn:
             return [dict(r) for r in conn.execute(sql, params)]
+
+    def count_notifications(self, user_id, unread_only=False):
+        sql = "SELECT COUNT(*) FROM notifications WHERE user_id = ?"
+        if unread_only:
+            sql += " AND read_at IS NULL"
+        with self._connect() as conn:
+            return conn.execute(sql, (user_id,)).fetchone()[0]
 
     def unread_notification_count(self, user_id):
         with self._connect() as conn:
