@@ -23,6 +23,16 @@ document.querySelector("#keyForm").addEventListener("submit", async (e) => {
     ? `New key (copy it now, shown once): ${key.key}` : key.error;
   load();
 });
+document.querySelector("#backupRows").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-restore]");
+  if (!b) return;
+  if (!confirm(`Restore ${b.dataset.restore}? A safety backup of the current DB is taken first. You will need to log in again.`)) return;
+  const res = await fetch("/api/backups/restore", { method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: b.dataset.restore }) });
+  if (res.ok) location.href = "/login";
+  else document.querySelector("#backupMsg").textContent = (await res.json()).error;
+});
 document.querySelector("#rows").addEventListener("click", async (e) => {
   const b = e.target.closest("[data-del]");
   if (!b) return;
@@ -68,7 +78,8 @@ async function loadBackups() {
     document.querySelector("#backupRows").innerHTML = Array.isArray(rows) && rows.length
       ? rows.map((b) => `<tr><td>${b.name}</td><td>${(b.size_bytes / 1024).toFixed(0)} KB</td>
           <td>${new Date(b.created_at).toLocaleString()}</td>
-          <td><a href="/api/backups/${b.name}">Download</a></td></tr>`).join("")
+          <td><a href="/api/backups/${b.name}">Download</a>
+          <button data-restore="${b.name}">Restore</button></td></tr>`).join("")
       : "<tr><td colspan='4'>No backups yet.</td></tr>";
   } catch { document.querySelector("#backupRows").innerHTML =
     "<tr><td colspan='4'>Backup list unavailable.</td></tr>"; }

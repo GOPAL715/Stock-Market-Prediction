@@ -61,6 +61,40 @@ class TestBackupsApi(unittest.TestCase):
                 self.assertEqual(client.get("/api/backups/nope.db").status_code, 404)
 
 
+class TestBackupRestore(unittest.TestCase):
+    def test_restore_rolls_back_with_safety_snapshot(self):
+        import os
+        from unittest.mock import patch
+
+        from app import create_app
+        from market import MarketEngine
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            app = create_app(db_path=str(Path(td) / "stock.db"),
+                             market=MarketEngine(), start_live=False,
+                             auth_required=False)
+            client = app.test_client()
+            with patch.dict(os.environ, {"STOCK_BACKUP_DIR": td}):
+                client.post("/api/watchlist", json={"symbol": "AAPL"})
+                created = client.post("/api/backups").get_json()
+                client.post("/api/watchlist", json={"symbol": "MSFT"})
+                self.assertEqual(len(client.get("/api/watchlist").get_json()), 2)
+                out = client.post("/api/backups/restore",
+                                  json={"name": created["name"]})
+                self.assertEqual(out.status_code, 200, out.get_json())
+                self.assertTrue((Path(td) / out.get_json()["safety_backup"]).exists())
+                symbols = [w["symbol"] for w in client.get("/api/watchlist").get_json()]
+                self.assertEqual(symbols, ["AAPL"])  # MSFT rolled back
+                # Corrupt backup is rejected by the integrity check.
+                (Path(td) / "stock-bad.db").write_bytes(b"not sqlite")
+                self.assertEqual(client.post("/api/backups/restore",
+                                             json={"name": "stock-bad.db"}).status_code, 400)
+                self.assertEqual(client.post("/api/backups/restore",
+                                             json={"name": "stock-nope.db"}).status_code, 404)
+            del client, app
+            gc.collect()
+
+
 class TestSmokeScript(unittest.TestCase):
     def test_smoke_passes(self):
         res = subprocess.run([sys.executable, str(ROOT / "scripts" / "smoke.py")],

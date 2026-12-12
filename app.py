@@ -15,6 +15,7 @@ import math
 import os
 import urllib.request
 import re
+import shutil
 import sqlite3
 import threading
 import time
@@ -35,6 +36,7 @@ from fundamentals import (FundamentalsCache, fetch_dividends as _fetch_dividends
                           fetch_fundamentals as _fetch_fundamentals_yahoo,
                           fetch_news as _fetch_news_yahoo)
 from market import MarketEngine
+import prediction as _prediction_mod
 from planner import required_sip, sip_projection
 from prediction import HORIZONS, monte_carlo_fan, predict_symbol, widening_factor
 from tracking import backfill as backfill_predictions
@@ -2743,6 +2745,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Account", "GET", "/api/backups", "List DB backups"),
         ("Account", "POST", "/api/backups", "Create a backup now"),
         ("Account", "GET", "/api/backups/<name>", "Download a backup file"),
+        ("Account", "POST", "/api/backups/restore", "Restore a backup (safety snapshot first)"),
         ("Portfolio", "GET", "/api/portfolio/health", "Diversification health (HHI, effective positions)"),
     ]
 
@@ -2933,6 +2936,47 @@ def create_app(db_path=None, market=None, start_live=True,
                 or not name.endswith(".db") or not (outdir / name).exists():
             return jsonify(error="Unknown backup"), 404
         return send_from_directory(outdir, name, as_attachment=True)
+
+    @app.post("/api/backups/restore")
+    def api_backup_restore():
+        data = request.get_json(silent=True) or {}
+        name = str(data.get("name", ""))
+        outdir = _backups_dir()
+        src = outdir / name
+        if Path(name).name != name or not name.startswith("stock-") \
+                or not name.endswith(".db") or not src.exists():
+            return jsonify(error="Unknown backup"), 404
+        if _backup_state["running"]:
+            return jsonify(error="A backup is already running"), 409
+        try:
+            conn = sqlite3.connect(f"file:{src}?mode=ro", uri=True)
+            try:
+                ok = conn.execute("PRAGMA integrity_check").fetchone()[0]
+            finally:
+                conn.close()
+        except Exception:
+            return jsonify(error="Backup file is not a readable SQLite database"), 400
+        if ok != "ok":
+            return jsonify(error="Backup integrity check failed"), 400
+        try:  # safety snapshot of the pre-restore state first
+            safety = _write_backup_file()
+        except Exception as exc:
+            return jsonify(error=f"Safety backup failed, restore aborted: {exc}"), 500
+        shutil.copyfile(src, db_path)
+        # Reload in-memory caches from the restored DB.
+        fund_data.clear(); fund_data.update(fundamentals_cache.load_all())
+        earnings_data.clear(); earnings_data.update(fundamentals_cache.load_all_earnings())
+        dividends_data.clear(); dividends_data.update(fundamentals_cache.load_all_dividends())
+        news_data.clear(); news_data.update(fundamentals_cache.load_all_news())
+        for cache in (_pred_cache, _sector_cache, _rel_acc_cache, _corr_cache,
+                      _cal_cache, _earn_cov_cache, _earn_react_cache,
+                      _leader_cache, _breadth_cache, _peer_cache, _model_acc_cache):
+            cache.clear()
+        _index_cache.update(at=0.0, data=[])
+        _prediction_mod._PREDICT_CACHE.clear()
+        _prediction_mod._MC_CACHE.clear()
+        audit("backup_restored", name)
+        return jsonify(restored=name, safety_backup=safety.name)
 
     @app.errorhandler(404)
     def not_found(_err):
