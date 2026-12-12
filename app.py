@@ -2608,6 +2608,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Earnings", "POST", "/api/earnings/refresh?market=", "Bulk earnings refresh"),
         ("Earnings", "GET", "/api/earnings-coverage?market=", "Raw vs widened interval coverage at earnings"),
         ("Earnings", "GET", "/api/earnings-reactions?market=", "Avg earnings-day moves + 5d drift"),
+        ("Earnings", "GET", "/api/earnings/upcoming?days=", "Next 30d earnings countdown (cached)"),
         ("Dividends", "GET", "/api/stocks/<symbol>/dividend", "Next ex-dividend date (cached)"),
         ("Dividends", "POST", "/api/stocks/<symbol>/dividend/refresh", "Refresh dividend for one symbol"),
         ("Dividends", "POST", "/api/dividends/refresh?market=", "Bulk dividend refresh"),
@@ -2740,6 +2741,29 @@ def create_app(db_path=None, market=None, start_live=True,
                                    mimetype="application/javascript")
         resp.headers["Service-Worker-Allowed"] = "/"
         return resp
+
+    @app.get("/api/earnings/upcoming")
+    def api_earnings_upcoming():
+        try:
+            days = int(request.args.get("days", 30))
+        except ValueError:
+            return jsonify(error="days must be a number"), 400
+        if days < 0:
+            return jsonify(error="days must be >= 0"), 400
+        rows = []
+        for sym in earnings_data:
+            row, d = earnings_days(sym)
+            if d is None or not (0 <= d <= days):
+                continue
+            q = market.get(sym)
+            rows.append({
+                "symbol": sym, "name": q["name"] if q else "",
+                "country": q["country"] if q else "",
+                "next_date": (row or {}).get("next_earnings_date"),
+                "days_to": d, "eps_estimate": (row or {}).get("eps_estimate"),
+            })
+        rows.sort(key=lambda r: r["days_to"])
+        return jsonify(days=days, upcoming=rows)
 
     @app.errorhandler(404)
     def not_found(_err):

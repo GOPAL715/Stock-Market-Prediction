@@ -54,6 +54,18 @@ async function loadIndices() {
   } catch { /* strip is best-effort */ }
 }
 
+async function loadEarningsStrip() {
+  try {
+    const d = await (await fetch("/api/earnings/upcoming?days=30")).json();
+    const rows = (d.upcoming || []).slice(0, 8);
+    $("#earningsStrip").innerHTML = rows.length
+      ? rows.map((r) => `<div class="card"><h3>${r.symbol} · in ${r.days_to}d</h3>
+          <div class="value">${r.next_date}</div>
+          <div class="muted">${r.name}${r.eps_estimate != null ? " · EPS est " + r.eps_estimate : ""}</div></div>`).join("")
+      : `<p class="muted">No earnings in the next 30 days (from cache).</p>`;
+  } catch { /* strip is best-effort */ }
+}
+
 async function loadBreadth() {
   try {
     const d = await (await fetch(`/api/market-breadth?market=${$("#marketFilter").value}`)).json();
@@ -151,6 +163,7 @@ loadDigest();
 loadGroups();
 loadBreadth();
 loadIndices();
+loadEarningsStrip();
 setInterval(load, 5000);
 setInterval(loadDigest, 60000);
 setInterval(loadBreadth, 300000);

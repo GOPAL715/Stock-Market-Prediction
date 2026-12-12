@@ -135,5 +135,16 @@ class TestEarnings(unittest.TestCase):
             "/api/earnings-reactions?market=XX").status_code, 400)
 
 
+    def test_earnings_upcoming(self):
+        self.client.post("/api/stocks/AAPL/earnings/refresh")
+        self.client.post("/api/stocks/RELIANCE/earnings/refresh")
+        rows = self.client.get("/api/earnings/upcoming?days=30").get_json()["upcoming"]
+        self.assertEqual([r["symbol"] for r in rows], ["AAPL"])
+        rows90 = self.client.get("/api/earnings/upcoming?days=90").get_json()["upcoming"]
+        self.assertEqual([r["symbol"] for r in rows90], ["AAPL", "RELIANCE"])
+        self.assertEqual(self.client.get(
+            "/api/earnings/upcoming?days=-1").status_code, 400)
+
+
 if __name__ == "__main__":
     unittest.main()
