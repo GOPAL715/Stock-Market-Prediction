@@ -65,7 +65,20 @@ class TestScreenerApi(unittest.TestCase):
         self.assertIsNotNone(rel)
         self.assertEqual(rel["sector"], "Technology")
         self.assertEqual(set(rel["by_horizon"]), {"1", "7", "30", "90"})
-        self.assertIn(rel["signal_30d"], {"Outperform", "Underperform", "Neutral"})
+        self.assertIn(rel["signal_30d"],
+                      {"Outperform", "Underperform", "Neutral", "Inconclusive"})
+        # Suppression consistency: horizons measured <45% (enough origins)
+        # must read Inconclusive, others must not.
+        racc = self.client.get("/api/relative-accuracy?market=US").get_json()
+        for h, entry in rel["by_horizon"].items():
+            acc = racc["by_horizon"][h]["directional_accuracy_pct"]
+            matured = racc["by_horizon"][h]["matured"]
+            self.assertEqual(entry["backtest_directional_accuracy_pct"], acc)
+            if acc is not None and acc < 45 and matured >= 30:
+                self.assertEqual(entry["signal"], "Inconclusive", h)
+                self.assertTrue(entry["suppressed"], h)
+            else:
+                self.assertNotEqual(entry["signal"], "Inconclusive", h)
         # Single-name sector/market group -> no relative signal.
         p2 = self.client.get("/api/stocks/RELIANCE/prediction").get_json()
         self.assertIsNone(p2["sector_relative"])

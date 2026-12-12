@@ -308,6 +308,12 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             else:
                 basket = predict_symbol("SECTOR", closes)
                 _sector_cache[key] = (time.time() + 60, basket)
+            # Suppress signals at horizons where measured relative-signal
+            # accuracy is poor (<45% with enough origins) — evidence first.
+            try:
+                racc = cached_relative_accuracy(quote["country"])
+            except Exception:
+                racc = None
             rel_by_h = {}
             for e in payload["predictions"]:
                 h = e["horizon_days"]
@@ -317,9 +323,17 @@ def create_app(db_path="stock.db", market=None, start_live=True,
                              / (1 + be["change_pct"] / 100) - 1) * 100, 2)
                 sig = ("Outperform" if rel > 1 else
                        "Underperform" if rel < -1 else "Neutral")
+                acc_row = ((racc or {}).get("by_horizon") or {}).get(str(h)) or {}
+                acc = acc_row.get("directional_accuracy_pct")
+                suppressed = (acc is not None and acc < 45
+                              and (acc_row.get("matured") or 0) >= 30)
+                if suppressed:
+                    sig = "Inconclusive"
                 rel_by_h[str(h)] = {
                     "sector_predicted_change_pct": be["change_pct"],
                     "relative_change_pct": rel, "signal": sig,
+                    "backtest_directional_accuracy_pct": acc,
+                    "suppressed": suppressed,
                 }
             payload["sector_relative"] = {
                 "sector": quote["sector"], "peers": peers,
@@ -981,9 +995,9 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             return jsonify(error="confidence must be any, High, Medium or Low"), 400
         if sector != "any" and sector not in {s.lower() for s in market.sectors()}:
             return jsonify(error=f"sector must be any or one of {market.sectors()}"), 400
-        if relative not in {"any", "outperform", "underperform", "neutral"}:
+        if relative not in {"any", "outperform", "underperform", "neutral", "inconclusive"}:
             return jsonify(error="relative_signal must be any, Outperform, "
-                                 "Underperform or Neutral"), 400
+                                 "Underperform, Neutral or Inconclusive"), 400
         if sort not in {"change_pct", "price", "rsi_14", "day_change_pct",
                         "market_cap", "pe_ratio", "sector_relative_change_pct"}:
             return jsonify(error="sort must be change_pct, price, rsi_14, "
