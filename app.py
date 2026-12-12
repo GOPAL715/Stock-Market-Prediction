@@ -41,7 +41,7 @@ from tracking import (compare_snapshots, correlation_matrix, earnings_coverage,
                       earnings_reactions, interval_calibration,
                       log_live_predictions, market_breadth, model_accuracy,
                       momentum_leaderboard, most_correlated_peers, portfolio_backtest,
-                      portfolio_risk, relative_accuracy,
+                      portfolio_health, portfolio_risk, relative_accuracy,
                       relative_bucket_accuracy, rows_from_payload)
 
 
@@ -1339,6 +1339,10 @@ def create_app(db_path=None, market=None, start_live=True,
                        **portfolio_backtest(market, summary["holdings"],
                                             fast=fast, slow=slow, fee_pct=fee))
 
+    @app.get("/api/portfolio/health")
+    def api_portfolio_health():
+        return jsonify(**portfolio_health(portfolio_summary()["holdings"]))
+
     @app.post("/api/portfolio")
     def api_holding_add():
         data = request.get_json(silent=True) or {}
@@ -2632,6 +2636,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Account", "GET", "/api/export", "Download all your data as JSON"),
         ("Account", "POST", "/api/import", "Import exported JSON (invalid entries skipped)"),
         ("Account", "GET", "/api/data-quality", "Per-symbol source/history/cache freshness"),
+        ("Portfolio", "GET", "/api/portfolio/health", "Diversification health (HHI, effective positions)"),
     ]
 
     @app.get("/api/docs.json")

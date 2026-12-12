@@ -206,8 +206,22 @@ async function loadTax() {
   } catch { /* tax table is best-effort */ }
 }
 
+async function loadHealth() {
+  try {
+    const d = await (await fetch("/api/portfolio/health")).json();
+    const groups = Object.entries(d.by_currency || {});
+    document.querySelector("#healthCards").innerHTML = groups.length
+      ? groups.map(([cur, g]) => `<div class="card"><h3>${cur} health</h3>
+          <div class="value">${g.label}</div>
+          <div class="muted">HHI ${g.hhi} · ${g.effective_positions} effective positions ·
+          top ${g.top_holding.symbol} ${g.top_holding.weight_pct}%</div></div>`).join("")
+      : `<p class="muted">No holdings.</p>`;
+  } catch { /* health is best-effort */ }
+}
+
 loadRisk();
 loadTax();
+loadHealth();
 loadPortBacktest();
 load();
 loadDrift();

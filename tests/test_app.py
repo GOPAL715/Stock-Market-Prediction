@@ -225,6 +225,21 @@ class TestApp(unittest.TestCase):
         self.assertEqual(by_sym["RELIANCE"]["bucket"], "long (>365d)")
         self.assertIn("long (>365d)", data["by_currency"]["INR"])
 
+    def test_portfolio_health(self):
+        from tracking import portfolio_health
+
+        direct = portfolio_health([
+            {"symbol": "AAPL", "value": 75.0, "currency": "USD", "sector": "Technology"},
+            {"symbol": "MSFT", "value": 25.0, "currency": "USD", "sector": "Technology"},
+        ])
+        usd = direct["by_currency"]["USD"]
+        self.assertAlmostEqual(usd["hhi"], 0.625, places=3)
+        self.assertEqual(usd["label"], "Concentrated")
+        self.assertEqual(usd["top_holding"]["symbol"], "AAPL")
+        self.client.post("/api/portfolio", json={"symbol": "AAPL", "qty": 1, "buy_price": 100})
+        data = self.client.get("/api/portfolio/health").get_json()
+        self.assertIn("USD", data["by_currency"])
+
     def test_portfolio_validation(self):
         self.assertEqual(self.client.post("/api/portfolio",
                          json={"symbol": "NOPE", "qty": 1}).status_code, 400)

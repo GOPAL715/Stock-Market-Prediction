@@ -731,6 +731,39 @@ def portfolio_backtest(engine, holdings, fast=20, slow=50, fee_pct=0.1):
     return {"by_currency": out}
 
 
+def portfolio_health(holdings):
+    """Diversification health per currency group: Herfindahl index of
+    value weights, effective number of positions, top holding, sectors."""
+    groups = {}
+    for h in holdings:
+        groups.setdefault(h["currency"], []).append(h)
+    out = {}
+    for currency, rows in groups.items():
+        total = sum(r["value"] for r in rows)
+        if total <= 0:
+            continue
+        hhi = sum((r["value"] / total) ** 2 for r in rows)
+        sectors = {}
+        for r in rows:
+            ent = sectors.setdefault(r["sector"], {"value": 0.0})
+            ent["value"] = round(ent["value"] + r["value"], 2)
+        for ent in sectors.values():
+            ent["weight_pct"] = round(ent["value"] / total * 100, 2)
+        top = max(rows, key=lambda r: r["value"])
+        label = ("Highly diversified" if hhi < 0.15 else
+                 "Moderately diversified" if hhi < 0.25 else "Concentrated")
+        out[currency] = {
+            "hhi": round(hhi, 4),
+            "effective_positions": round(1 / hhi, 1) if hhi else None,
+            "holdings_count": len(rows),
+            "top_holding": {"symbol": top["symbol"],
+                            "weight_pct": round(top["value"] / total * 100, 2)},
+            "sectors": sectors,
+            "label": label,
+        }
+    return {"by_currency": out}
+
+
 def _aggregate(items):
     """items: list of dicts with correct(bool), ape, err — summarise."""
     matured = len(items)
