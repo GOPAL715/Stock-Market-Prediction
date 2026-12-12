@@ -715,6 +715,13 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         hit = _pred_cache.get(symbol)
         if hit and hit[0] > time.time():
             return hit[1]
+        try:  # disk cache survives restarts (same 60s TTL as memory)
+            disk = store.get_cached_prediction(symbol)
+        except Exception:
+            disk = None
+        if disk is not None:
+            _pred_cache[symbol] = (time.time() + 60, disk)
+            return disk
         quote = market.get(symbol)
         payload = predict_symbol(symbol, market.closes(symbol),
                                  quote["price"], quote=quote)
@@ -733,6 +740,10 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         except Exception:
             pass
         _pred_cache[symbol] = (time.time() + 60, payload)
+        try:
+            store.set_cached_prediction(symbol, payload)
+        except Exception:
+            pass
         return payload
 
     # -- pages -----------------------------------------------------------
@@ -2186,6 +2197,7 @@ def create_app(db_path="stock.db", market=None, start_live=True,
                 "with_fundamentals": sum(1 for r in rows if r["fundamentals_cached"]),
                 "with_earnings": sum(1 for r in rows if r["earnings_cached"]),
                 "with_price_cache": sum(1 for r in rows if r["price_cached"]),
+                "with_prediction_cache": store.prediction_cache_count(),
                 "avg_history_days": round(sum(r["history_days"] for r in rows) / len(rows), 1) if rows else 0,
             },
             rows=rows)

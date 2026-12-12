@@ -92,6 +92,11 @@ CREATE TABLE IF NOT EXISTS signal_state (
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (user_id, symbol)
 );
+CREATE TABLE IF NOT EXISTS prediction_cache (
+    symbol TEXT PRIMARY KEY,
+    payload TEXT NOT NULL,
+    computed_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS user_settings (
     user_id INTEGER NOT NULL DEFAULT 0,
     key TEXT NOT NULL,
@@ -662,6 +667,38 @@ class Store:
     def clear_pending(self, user_id):
         with self._connect() as conn:
             conn.execute("DELETE FROM pending_digest WHERE user_id = ?", (user_id,))
+
+    # -- prediction disk cache -----------------------------------------------------
+    def get_cached_prediction(self, symbol, max_age_seconds=60):
+        from datetime import datetime, timedelta
+
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT payload, computed_at FROM prediction_cache WHERE symbol = ?",
+                (symbol.upper(),)).fetchone()
+        if row is None:
+            return None
+        try:
+            stamp = datetime.fromisoformat(row["computed_at"])
+        except ValueError:
+            return None
+        if datetime.now() - stamp > timedelta(seconds=max_age_seconds):
+            return None
+        return json.loads(row["payload"])
+
+    def set_cached_prediction(self, symbol, payload):
+        from datetime import datetime
+
+        now = datetime.now().isoformat(timespec="seconds")
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO prediction_cache (symbol, payload, computed_at) "
+                "VALUES (?, ?, ?)", (symbol.upper(), json.dumps(payload), now))
+
+    def prediction_cache_count(self):
+        with self._connect() as conn:
+            return conn.execute(
+                "SELECT COUNT(*) FROM prediction_cache").fetchone()[0]
 
     def alert_reactivate(self, alert_id):
         with self._connect() as conn:
