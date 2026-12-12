@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}SIP / Goal Planner — Stock Tracker{% endblock %}
+{% block content %}
+<h1>SIP &amp; Goal Planner</h1>
+<p class="muted">Illustrative projections at a constant assumed return — markets don't move in straight lines.</p>
+
+<h2>Monthly investment growth</h2>
+<form id="sipForm" class="inline-form">
+  <label>Monthly <input name="monthly" type="number" step="any" min="0" value="500" required></label>
+  <label>Years <input name="years" type="number" step="any" min="0.5" max="40" value="10" required></label>
+  <label>Return %/yr <input name="annual_return_pct" type="number" step="any" min="-20" max="50" value="12" required></label>
+  <label>Initial <input name="initial" type="number" step="any" min="0" value="0"></label>
+  <button type="submit">Project</button>
+</form>
+<div class="cards" id="sipStats"></div>
+<canvas id="sipChart" width="1000" height="260"></canvas>
+
+<h2>Goal planner</h2>
+<form id="goalForm" class="inline-form">
+  <label>Target <input name="target" type="number" step="any" min="0" value="100000" required></label>
+  <label>Years <input name="years" type="number" step="any" min="0.5" max="40" value="10" required></label>
+  <label>Return %/yr <input name="annual_return_pct" type="number" step="any" min="-20" max="50" value="12" required></label>
+  <label>Initial <input name="initial" type="number" step="any" min="0" value="0"></label>
+  <button type="submit">Compute required monthly</button>
+</form>
+<div class="cards" id="goalStats"></div>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/planner.js') }}"></script>{% endblock %}

@@ -25,7 +25,7 @@ class TestRouteAudit(unittest.TestCase):
                    "/screener", "/accuracy", "/alerts", "/digest",
                    "/data-quality", "/correlations", "/leaderboards",
                    "/dividends", "/notifications", "/account", "/settings",
-                   "/api-docs", "/login", "/register", "/logout"}
+                   "/api-docs", "/planner", "/login", "/register", "/logout"}
 
     def test_every_route_documented(self):
         f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)

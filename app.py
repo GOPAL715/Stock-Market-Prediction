@@ -33,6 +33,7 @@ from fundamentals import (FundamentalsCache, fetch_dividends as _fetch_dividends
                           fetch_fundamentals as _fetch_fundamentals_yahoo,
                           fetch_news as _fetch_news_yahoo)
 from market import MarketEngine
+from planner import required_sip, sip_projection
 from prediction import HORIZONS, monte_carlo_fan, predict_symbol
 from tracking import backfill as backfill_predictions
 from tracking import evaluate as evaluate_log
@@ -2612,6 +2613,8 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         ("News", "GET", "/api/stocks/<symbol>/news", "Cached headlines + keyword sentiment"),
         ("News", "POST", "/api/stocks/<symbol>/news/refresh", "Refresh headlines"),
         ("Account", "GET", "/api/account/settings", "User settings"),
+        ("Planner", "GET", "/api/planner/sip", "SIP growth projection"),
+        ("Planner", "GET", "/api/planner/goal", "Required monthly SIP for a target"),
         ("Account", "GET", "/api/account/audit-log", "Security audit trail (own actions)"),
         ("Account", "POST", "/api/account/password", "Change password (revokes other sessions)"),
         ("Account", "POST", "/api/account/revoke-sessions", "Revoke all browser sessions"),
@@ -2678,6 +2681,50 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         store.delete_user(uid)
         session.clear()
         return jsonify(deleted=True)
+
+    # -- API: planner ---------------------------------------------------------------
+    def _planner_params():
+        try:
+            annual = float(request.args.get("annual_return_pct", 12))
+            years = float(request.args.get("years", 10))
+            initial = float(request.args.get("initial", 0))
+        except ValueError:
+            return None
+        if not (-20 <= annual <= 50 and 0 < years <= 40 and initial >= 0):
+            return None
+        return annual, years, initial
+
+    @app.get("/api/planner/sip")
+    def api_planner_sip():
+        parsed = _planner_params()
+        if parsed is None:
+            return jsonify(error="annual_return_pct -20..50, years 0..40, initial >= 0 required"), 400
+        try:
+            monthly = float(request.args.get("monthly", 0))
+        except ValueError:
+            return jsonify(error="monthly must be a number"), 400
+        if monthly < 0:
+            return jsonify(error="monthly must be >= 0"), 400
+        annual, years, initial = parsed
+        return jsonify(sip_projection(monthly, annual, years, initial))
+
+    @app.get("/api/planner/goal")
+    def api_planner_goal():
+        parsed = _planner_params()
+        if parsed is None:
+            return jsonify(error="annual_return_pct -20..50, years 0..40, initial >= 0 required"), 400
+        try:
+            target = float(request.args.get("target", 0))
+        except ValueError:
+            return jsonify(error="target must be a number"), 400
+        if target <= 0:
+            return jsonify(error="target must be > 0"), 400
+        annual, years, initial = parsed
+        return jsonify(required_sip(target, annual, years, initial))
+
+    @app.get("/planner")
+    def planner_page():
+        return render_template("planner.html")
 
     @app.errorhandler(404)
     def not_found(_err):
