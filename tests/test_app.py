@@ -100,6 +100,18 @@ class TestApp(unittest.TestCase):
         rel = next(r for r in rows if r["symbol"] == "RELIANCE")
         self.assertIsNone(rel["nearest_alert"])
 
+    def test_digest_endpoint(self):
+        self.client.post("/api/watchlist", json={"symbol": "AAPL"})
+        self.client.post("/api/portfolio", json={"symbol": "RELIANCE", "qty": 2, "buy_price": 2000})
+        data = self.client.get("/api/digest?horizon=7").get_json()
+        self.assertEqual(data["horizon_days"], 7)
+        self.assertEqual([r["symbol"] for r in data["watchlist"]], ["AAPL"])
+        self.assertEqual([h["symbol"] for h in data["portfolio_forecast"]["holdings"]],
+                         ["RELIANCE"])
+        self.assertIn("matured", data["accuracy"])
+        self.assertEqual(self.client.get("/api/digest?horizon=3").status_code, 400)
+        self.assertEqual(self.client.get("/digest").status_code, 200)
+
     def test_portfolio_pnl_and_averaging(self):
         self.client.post("/api/portfolio", json={"symbol": "AAPL", "qty": 10, "buy_price": 100})
         self.client.post("/api/portfolio", json={"symbol": "AAPL", "qty": 10, "buy_price": 200})

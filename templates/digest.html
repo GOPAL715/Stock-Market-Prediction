@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Digest — Stock Tracker{% endblock %}
+{% block content %}
+<h1>Weekly Digest</h1>
+<p class="muted" id="generated"></p>
+<div class="toolbar no-print">
+  <label>Horizon
+    <select id="horizonSelect">
+      <option value="1">1 day</option><option value="7">7 days</option>
+      <option value="30" selected>30 days</option><option value="90">90 days</option>
+    </select>
+  </label>
+  <button type="button" id="printBtn">Print / Save as PDF</button>
+</div>
+
+<h2>Watchlist</h2>
+<div class="cards" id="watchlist"><p class="muted">Loading…</p></div>
+
+<h2>Portfolio forecast</h2>
+<div class="cards" id="forecastSummary"></div>
+<table class="stocks">
+  <thead><tr><th>Symbol</th><th>Qty</th><th>Now</th><th>Predicted</th><th>Change %</th><th>Forecast value</th><th>Signal</th></tr></thead>
+  <tbody id="forecastRows"></tbody>
+</table>
+
+<h2>Model accuracy</h2>
+<div class="cards" id="accuracySummary"></div>
+<p class="muted">Statistical forecasts on historical data — not financial advice.</p>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/digest.js') }}"></script>{% endblock %}

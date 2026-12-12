@@ -45,3 +45,7 @@ table.stocks th:nth-child(3), table.stocks td:nth-child(3) { text-align: left; }
 .stats div { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: .7rem .9rem; }
 .stats dt { color: var(--muted); font-size: .8rem; } .stats dd { margin: .2rem 0 0; font-weight: 600; }
 @media (max-width: 640px) { table.stocks .hide-sm { display: none; } }
+@media print {
+  header, footer, .no-print { display: none; }
+  body { background: #fff; color: #111; }
+}

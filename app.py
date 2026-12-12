@@ -224,6 +224,10 @@ def create_app(db_path="stock.db", market=None, start_live=True,
     def accuracy_page():
         return render_template("accuracy.html")
 
+    @app.get("/digest")
+    def digest_page():
+        return render_template("digest.html")
+
     # -- auth --------------------------------------------------------------
     def _safe_next(target):
         if target and target.startswith("/") and not target.startswith("//"):
@@ -405,8 +409,7 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         store.watchlist_remove(symbol.upper(), user_id=current_user_id())
         return jsonify(symbol=symbol.upper(), watched=False)
 
-    @app.get("/api/watchlist/digest")
-    def api_watchlist_digest():
+    def watchlist_digest_rows():
         """One-glance summary of the user's watchlist: live quote, 30d
         forecast, and the nearest active price alert (if any)."""
         evaluate_alerts_now()
@@ -445,7 +448,11 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             except ValueError:
                 pass
             rows.append(row)
-        return jsonify(rows)
+        return rows
+
+    @app.get("/api/watchlist/digest")
+    def api_watchlist_digest():
+        return jsonify(watchlist_digest_rows())
 
     # -- API: portfolio -------------------------------------------------------
     def portfolio_rows():
@@ -487,14 +494,7 @@ def create_app(db_path="stock.db", market=None, start_live=True,
     def api_portfolio():
         return jsonify(portfolio_summary())
 
-    @app.get("/api/portfolio/forecast")
-    def api_portfolio_forecast():
-        try:
-            horizon = int(request.args.get("horizon", 30))
-        except ValueError:
-            horizon = None
-        if horizon not in HORIZONS:
-            return jsonify(error=f"horizon must be one of {list(HORIZONS)}"), 400
+    def portfolio_forecast_result(horizon):
         holdings, by_currency = [], {}
         conf_wsum, conf_wchange = {}, {}  # currency -> Σweight, Σweight·value·change%
         for h in store.holdings(current_user_id()):
@@ -547,9 +547,19 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             bucket["confidence_weighted_change_pct"] = round(
                 conf_wchange.get(cur, 0.0) / conf_wsum[cur], 2) if conf_wsum.get(cur) else 0.0
         holdings.sort(key=lambda r: r["predicted_value"], reverse=True)
-        return jsonify(horizon_days=horizon, holdings=holdings,
-                       by_currency=by_currency,
-                       disclaimer="Statistical forecast — not financial advice.")
+        return {"horizon_days": horizon, "holdings": holdings,
+                "by_currency": by_currency,
+                "disclaimer": "Statistical forecast — not financial advice."}
+
+    @app.get("/api/portfolio/forecast")
+    def api_portfolio_forecast():
+        try:
+            horizon = int(request.args.get("horizon", 30))
+        except ValueError:
+            horizon = None
+        if horizon not in HORIZONS:
+            return jsonify(error=f"horizon must be one of {list(HORIZONS)}"), 400
+        return jsonify(portfolio_forecast_result(horizon))
 
     @app.post("/api/portfolio")
     def api_holding_add():
@@ -864,6 +874,31 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         return jsonify(symbol=symbol or "ALL", attempted=attempted,
                        inserted=store.prediction_log_count() - before,
                        total=store.prediction_log_count())
+
+    # -- API: combined digest ------------------------------------------------------
+    @app.get("/api/digest")
+    def api_digest():
+        try:
+            horizon = int(request.args.get("horizon", 30))
+        except ValueError:
+            horizon = None
+        if horizon not in HORIZONS:
+            return jsonify(error=f"horizon must be one of {list(HORIZONS)}"), 400
+        accuracy, err = accuracy_result()
+        if err:
+            return err
+        return jsonify(
+            generated_at=datetime.now().isoformat(timespec="seconds"),
+            horizon_days=horizon,
+            watchlist=watchlist_digest_rows(),
+            portfolio_forecast=portfolio_forecast_result(horizon),
+            accuracy={
+                "total": accuracy["total"], "matured": accuracy["matured"],
+                "pending": accuracy["pending"],
+                "directional_accuracy_pct": accuracy["directional_accuracy_pct"],
+                "mape_pct": accuracy["mape_pct"],
+            },
+        )
 
     # -- API: CSV reports ---------------------------------------------------------
     def csv_response(filename, fieldnames, rows):
