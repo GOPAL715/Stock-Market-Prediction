@@ -643,6 +643,33 @@ def portfolio_risk(engine, holdings):
     return {"by_currency": out}
 
 
+def portfolio_backtest(engine, holdings, fast=20, slow=50, fee_pct=0.1):
+    """SMA-crossover backtest on each currency group's reconstructed
+    constant-quantity value series."""
+    from backtest import sma_crossover
+
+    groups = {}
+    for h in holdings:
+        groups.setdefault(h["currency"], []).append(h)
+    out = {}
+    for currency, rows in groups.items():
+        maps = []
+        for h in rows:
+            dated = engine.dated_closes(h["symbol"])
+            if dated:
+                maps.append((h["qty"], dict(dated)))
+        if not maps:
+            continue
+        common = sorted(set.intersection(*[set(m) for _, m in maps]))
+        if len(common) <= slow + 1:
+            continue
+        series = [(d, sum(q * m[d] for q, m in maps)) for d in common]
+        result = sma_crossover(series, fast=fast, slow=slow, fee_pct=fee_pct)
+        result["current_value"] = round(series[-1][1], 2)
+        out[currency] = result
+    return {"by_currency": out}
+
+
 def _aggregate(items):
     """items: list of dicts with correct(bool), ape, err — summarise."""
     matured = len(items)

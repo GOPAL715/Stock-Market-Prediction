@@ -21,6 +21,16 @@
 <canvas id="riskChart" width="1000" height="260"></canvas>
 <p class="muted">Curve assumes today's quantities held throughout (constant-quantity reconstruction), per currency group.</p>
 
+<h2>Portfolio backtest (SMA crossover)</h2>
+<form id="portBacktestForm" class="inline-form">
+  <label>Fast <input name="fast" type="number" min="2" max="249" value="20"></label>
+  <label>Slow <input name="slow" type="number" min="3" max="250" value="50"></label>
+  <label>Fee % <input name="fee" type="number" step="any" min="0" max="5" value="0.1"></label>
+  <button type="submit">Run portfolio backtest</button>
+</form>
+<div class="cards" id="portBacktestStats"></div>
+<canvas id="portBacktestChart" width="1000" height="260"></canvas>
+
 <h2>Equal-weight drift</h2>
 <p class="muted">Suggested trades to bring each currency group back to equal weight. Reference only — not advice.</p>
 <table class="stocks">

@@ -142,7 +142,7 @@ document.querySelector("#importBtn").addEventListener("click", async () => {
 
 function drawRiskCurve(canvas, curve) {
   const ctx = canvas.getContext("2d"), W = canvas.width, H = canvas.height;
-  const vals = curve.map((p) => p.value);
+  const vals = curve.flatMap((p) => (p.buyhold != null ? [p.value, p.buyhold] : [p.value]));
   const min = Math.min(...vals), max = Math.max(...vals), span = max - min || 1;
   const X = (i) => 8 + (i / (curve.length - 1)) * (W - 72);
   const Y = (v) => 10 + (1 - (v - min) / span) * (H - 30);
@@ -156,7 +156,30 @@ function drawRiskCurve(canvas, curve) {
   ctx.beginPath();
   curve.forEach((p, i) => (i ? ctx.lineTo(X(i), Y(p.value)) : ctx.moveTo(X(i), Y(p.value))));
   ctx.strokeStyle = "#388bfd"; ctx.lineWidth = 2; ctx.stroke();
+  if (curve[0] && curve[0].buyhold != null) {
+    ctx.beginPath();
+    curve.forEach((p, i) => (i ? ctx.lineTo(X(i), Y(p.buyhold)) : ctx.moveTo(X(i), Y(p.buyhold))));
+    ctx.strokeStyle = "#8b98a5"; ctx.setLineDash([6, 5]); ctx.stroke(); ctx.setLineDash([]);
+  }
 }
+
+async function loadPortBacktest() {
+  const data = Object.fromEntries(new FormData(document.querySelector("#portBacktestForm")));
+  const res = await fetch(`/api/portfolio/backtest?fast=${data.fast}&slow=${data.slow}&fee=${data.fee}`);
+  const d = await res.json();
+  const stats = document.querySelector("#portBacktestStats");
+  if (!res.ok) { stats.innerHTML = `<p class="down">${d.error}</p>`; return; }
+  const groups = Object.entries(d.by_currency || {});
+  const card = (k, v) => `<div class="card"><h3>${k}</h3><div class="value">${v}</div></div>`;
+  stats.innerHTML = groups.length
+    ? groups.map(([cur, g]) => card(`${cur} strategy`,
+        `${sign(g.total_return_pct)}% (B&H ${sign(g.buyhold_return_pct)}%, ${g.n_trades} trades)`)).join("")
+    : `<p class="muted">No holdings long enough to backtest.</p>`;
+  if (groups.length) drawRiskCurve(document.querySelector("#portBacktestChart"), groups[0][1].equity);
+}
+document.querySelector("#portBacktestForm").addEventListener("submit", (e) => {
+  e.preventDefault(); loadPortBacktest();
+});
 
 async function loadRisk() {
   try {
@@ -185,6 +208,7 @@ async function loadTax() {
 
 loadRisk();
 loadTax();
+loadPortBacktest();
 load();
 loadDrift();
 loadSectorAllocation();

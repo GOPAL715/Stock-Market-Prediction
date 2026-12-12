@@ -69,5 +69,22 @@ class TestBacktestApi(unittest.TestCase):
             "/api/stocks/NOPE/backtest/optimize").status_code, 404)
 
 
+class TestPortfolioBacktest(unittest.TestCase):
+    def test_portfolio_backtest_endpoint(self):
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        c = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                       auth_required=False).test_client()
+        empty = c.get("/api/portfolio/backtest").get_json()
+        self.assertEqual(empty["by_currency"], {})
+        c.post("/api/portfolio", json={"symbol": "AAPL", "qty": 2, "buy_price": 100})
+        c.post("/api/portfolio", json={"symbol": "MSFT", "qty": 1, "buy_price": 100})
+        data = c.get("/api/portfolio/backtest?fast=10&slow=30").get_json()
+        usd = data["by_currency"]["USD"]
+        self.assertIn("final_value", usd)
+        self.assertGreater(usd["current_value"], 0)
+        self.assertEqual(c.get("/api/portfolio/backtest?fast=30&slow=10").status_code, 400)
+
+
 if __name__ == "__main__":
     unittest.main()

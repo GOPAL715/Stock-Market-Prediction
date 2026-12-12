@@ -39,8 +39,8 @@ from tracking import evaluate as evaluate_log
 from tracking import (compare_snapshots, correlation_matrix, earnings_coverage,
                       earnings_reactions, interval_calibration,
                       log_live_predictions, market_breadth, model_accuracy,
-                      momentum_leaderboard, most_correlated_peers, portfolio_risk,
-                      relative_accuracy,
+                      momentum_leaderboard, most_correlated_peers, portfolio_backtest,
+                      portfolio_risk, relative_accuracy,
                       relative_bucket_accuracy, rows_from_payload)
 
 
@@ -1292,6 +1292,23 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             g["holdings"] += 1
         return jsonify(by_currency=groups, holdings=rows,
                        disclaimer="Holding-period buckets are indicative only — not tax advice.")
+
+    @app.get("/api/portfolio/backtest")
+    def api_portfolio_backtest():
+        try:
+            fast = int(request.args.get("fast", 20))
+            slow = int(request.args.get("slow", 50))
+            fee = float(request.args.get("fee", 0.1))
+        except ValueError:
+            return jsonify(error="fast/slow must be integers, fee a number"), 400
+        if not (2 <= fast < slow <= 250):
+            return jsonify(error="Require 2 <= fast < slow <= 250"), 400
+        if not 0 <= fee <= 5:
+            return jsonify(error="fee must be between 0 and 5 (%)"), 400
+        summary = portfolio_summary()
+        return jsonify(generated_at=datetime.now().isoformat(timespec="seconds"),
+                       **portfolio_backtest(market, summary["holdings"],
+                                            fast=fast, slow=slow, fee_pct=fee))
 
     @app.post("/api/portfolio")
     def api_holding_add():
