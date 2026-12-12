@@ -402,6 +402,30 @@ class MarketEngine:
         _BASKET_CACHE[cache_key] = dated
         return list(dated), peers
 
+    def country_basket_dated(self, country):
+        """Equal-weight basket (base 100) of ALL symbols in a country
+        market (US/IN), on common dates. Returns dated list or None."""
+        symbols = [s for s in UNIVERSE
+                   if MARKETS[UNIVERSE[s][2]][0] == country.upper()]
+        if len(symbols) < 2:
+            return None
+        maps = {p: dict(self.dated_closes(p)) for p in symbols}
+        fingerprint = tuple(
+            (p, len(maps[p]), round(sum(maps[p].values()), 2)) for p in symbols)
+        cache_key = ("country", country.upper(), fingerprint)
+        if cache_key in _BASKET_CACHE:
+            return list(_BASKET_CACHE[cache_key])
+        common = sorted(set.intersection(*[set(m) for m in maps.values()]))
+        if len(common) < 340:
+            return None
+        base = {p: maps[p][common[0]] for p in symbols}
+        dated = [(d, round(sum(maps[p][d] / base[p] for p in symbols)
+                            / len(symbols) * 100, 4)) for d in common]
+        if len(_BASKET_CACHE) >= 1024:
+            _BASKET_CACHE.pop(next(iter(_BASKET_CACHE)))
+        _BASKET_CACHE[cache_key] = dated
+        return list(dated)
+
     def peer_basket_closes(self, symbol):
         """Equal-weight peer-basket closes (base 100); see peer_basket_dated."""
         dated, peers = self.peer_basket_dated(symbol)

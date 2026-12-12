@@ -70,6 +70,12 @@ class TestMarketEngine(unittest.TestCase):
             self.assertEqual(bars[-1]["close"], daily[-1]["close"])
             self.assertLessEqual(bars[-1]["date"], daily[-1]["date"])
 
+    def test_country_basket(self):
+        dated = self.market.country_basket_dated("US")
+        self.assertIsNotNone(dated)
+        self.assertGreater(len(dated), 340)
+        self.assertAlmostEqual(dated[0][1], 100.0, places=3)
+
     def test_universe_currencies(self):
         self.assertEqual(UNIVERSE["RELIANCE"][2], "INR")
         self.assertEqual(UNIVERSE["AAPL"][2], "USD")

@@ -135,6 +135,13 @@ class TestScreenerApi(unittest.TestCase):
         self.assertEqual(vals, sorted(vals, reverse=True))
         self.assertTrue(all(0 <= v <= 100 for v in vals))
 
+    def test_beta_vs_country(self):
+        p = self.client.get("/api/stocks/AAPL/prediction").get_json()
+        self.assertIsNotNone(p["beta_vs_country"])
+        self.assertIsInstance(p["beta_vs_country"]["beta"], (int, float))
+        rows = self.get().get_json()["results"]
+        self.assertTrue(any(r["beta_vs_country"] is not None for r in rows))
+
     def test_screener_page_loads(self):
         self.assertEqual(self.client.get("/screener").status_code, 200)
 

@@ -828,6 +828,33 @@ def create_app(db_path=None, market=None, start_live=True,
             }
         except Exception:
             payload["sector_relative"] = None
+        # Beta vs the equal-weight country basket (252d log-returns).
+        try:
+            from tracking import _pearson
+
+            basket = market.country_basket_dated(quote["country"]) or []
+            stock_map = dict(market.dated_closes(symbol) or [])
+            basket_map = dict(basket)
+            common = sorted(set(stock_map) & set(basket_map))[-253:]
+            if len(common) > 100:
+                xs = [math.log(basket_map[common[i]] / basket_map[common[i - 1]])
+                      for i in range(1, len(common))]
+                ys = [math.log(stock_map[common[i]] / stock_map[common[i - 1]])
+                      for i in range(1, len(common))]
+                mx = sum(xs) / len(xs)
+                var = sum((x - mx) ** 2 for x in xs)
+                beta = None
+                if var > 0:
+                    my = sum(ys) / len(ys)
+                    beta = round(sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / var, 3)
+                payload["beta_vs_country"] = {
+                    "beta": beta, "correlation": _pearson(xs, ys),
+                    "lookback_days": len(xs),
+                }
+            else:
+                payload["beta_vs_country"] = None
+        except Exception:
+            payload["beta_vs_country"] = None
         return payload
 
     def enrich_earnings(symbol, payload):
@@ -1976,6 +2003,7 @@ def create_app(db_path=None, market=None, start_live=True,
                 "trend_strength_label": ind["trend_strength_label"],
                 "high_52w": ind["high_52w"], "low_52w": ind["low_52w"],
                 "pct_from_52w_high": ind["pct_from_52w_high"],
+                "beta_vs_country": (p.get("beta_vs_country") or {}).get("beta"),
                 "market_cap": fund.get("market_cap"),
                 "pe_ratio": fund.get("pe_ratio"),
                 "dividend_yield": fund.get("dividend_yield"),
