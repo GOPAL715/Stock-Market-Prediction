@@ -70,5 +70,28 @@ document.querySelector("#holdingForm").addEventListener("submit", async (e) => {
   document.querySelector("#formMsg").textContent =
     res.ok ? `Added ${data.qty} × ${symbol} to your portfolio.` : (await res.json()).error;
 });
-Promise.all([loadQuote(), loadPrediction()]).then(loadChart);
+async function loadFundamentals() {
+  const f = await (await fetch(`/api/stocks/${symbol}/fundamentals`)).json();
+  const cur = quote?.currency || "USD";
+  const cap = f.market_cap == null ? "—" :
+    new Intl.NumberFormat("en", { style: "currency", currency: cur,
+      notation: "compact", maximumFractionDigits: 2 }).format(f.market_cap);
+  document.querySelector("#fundamentals").innerHTML = `
+    <dl class="stats">
+      <div><dt>Market cap</dt><dd>${cap}</dd></div>
+      <div><dt>P/E ratio</dt><dd>${f.pe_ratio ?? "—"}</dd></div>
+      <div><dt>Dividend yield</dt><dd>${f.dividend_yield == null ? "—" : f.dividend_yield + "%"}</dd></div>
+      <div><dt>Data</dt><dd>${f.cached ? "Cached " + new Date(f.fetched_at).toLocaleString() : "Not fetched yet"}</dd></div>
+    </dl>
+    <p><button id="fundRefreshBtn" type="button">Refresh fundamentals</button>
+    <span id="fundMsg" class="muted"></span></p>`;
+}
+document.querySelector("#fundamentals").addEventListener("click", async (e) => {
+  if (!e.target.closest("#fundRefreshBtn")) return;
+  const msg = document.querySelector("#fundMsg");
+  msg.textContent = "Fetching from Yahoo Finance…";
+  await fetch(`/api/stocks/${symbol}/fundamentals/refresh`, { method: "POST" });
+  loadFundamentals();
+});
+Promise.all([loadQuote(), loadPrediction()]).then(() => Promise.all([loadChart(), loadFundamentals()]));
 setInterval(loadQuote, 5000);

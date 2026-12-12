@@ -1,0 +1,72 @@
+import tempfile
+import unittest
+
+from app import create_app
+from fundamentals import FundamentalsCache
+from market import MarketEngine
+
+FAKE = {
+    "AAPL": {"market_cap": 3.0e12, "pe_ratio": 30.0, "dividend_yield": 0.5},
+    "RELIANCE": {"market_cap": 1.7e13, "pe_ratio": 20.0, "dividend_yield": 0.4},
+    "NVDA": {"market_cap": 2.0e12, "pe_ratio": None, "dividend_yield": 0.1},
+}
+
+
+def fake_fetcher(symbol_currency):
+    return {s: FAKE[s] for s in symbol_currency if s in FAKE}
+
+
+class TestFundamentals(unittest.TestCase):
+    def setUp(self):
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        self.db_path = f.name
+        self.client = create_app(
+            db_path=f.name, market=MarketEngine(), start_live=False,
+            auth_required=False, fundamentals_fetcher=fake_fetcher).test_client()
+
+    def test_cache_roundtrip(self):
+        cache = FundamentalsCache(self.db_path)
+        cache.save("AAPL", FAKE["AAPL"])
+        self.assertEqual(cache.load("AAPL")["pe_ratio"], 30.0)
+        self.assertEqual(cache.load_all()["AAPL"]["market_cap"], 3.0e12)
+
+    def test_get_before_refresh_is_empty(self):
+        data = self.client.get("/api/stocks/AAPL/fundamentals").get_json()
+        self.assertFalse(data["cached"])
+        self.assertIsNone(data["market_cap"])
+
+    def test_refresh_single_then_cached(self):
+        res = self.client.post("/api/stocks/AAPL/fundamentals/refresh")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.get_json()["pe_ratio"], 30.0)
+        again = self.client.get("/api/stocks/AAPL/fundamentals").get_json()
+        self.assertTrue(again["cached"])
+        self.assertEqual(self.client.post(
+            "/api/stocks/NOPE/fundamentals/refresh").status_code, 404)
+        self.assertEqual(self.client.get(
+            "/api/stocks/NOPE/fundamentals").status_code, 404)
+
+    def test_bulk_refresh_and_screener_filters(self):
+        res = self.client.post("/api/fundamentals/refresh?market=ALL").get_json()
+        self.assertEqual(res["updated"], 3)
+        # P/E >= 25 keeps AAPL (30) only; NVDA unknown P/E is excluded.
+        data = self.client.get("/api/screener?min_pe=25").get_json()
+        self.assertEqual([r["symbol"] for r in data["results"]], ["AAPL"])
+        # Market-cap floor in listing currency: only RELIANCE (INR 1.7e13) >= 1e13.
+        data = self.client.get("/api/screener?min_market_cap=1e13").get_json()
+        self.assertEqual([r["symbol"] for r in data["results"]], ["RELIANCE"])
+        # Sort by P/E descending puts known values first, unknowns last.
+        data = self.client.get("/api/screener?sort=pe_ratio&order=desc").get_json()
+        pes = [r["pe_ratio"] for r in data["results"]]
+        self.assertEqual(pes[:2], [30.0, 20.0])
+        self.assertIsNone(pes[-1])
+
+    def test_screener_fundamentals_validation(self):
+        for qs in ("min_pe=30&max_pe=10", "min_market_cap=9e12&max_market_cap=1e12",
+                   "min_pe=abc"):
+            self.assertEqual(self.client.get(f"/api/screener?{qs}").status_code, 400, qs)
+
+
+if __name__ == "__main__":
+    unittest.main()

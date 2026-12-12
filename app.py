@@ -19,6 +19,7 @@ from flask import (Flask, Response, jsonify, redirect, render_template,
 from alerts import CONDITIONS, condition_met, enrich as enrich_alert
 from auth import hash_password, verify_password
 from db import Store
+from fundamentals import FundamentalsCache, fetch_fundamentals as _fetch_fundamentals_yahoo
 from market import MarketEngine
 from prediction import HORIZONS, predict_symbol
 from tracking import backfill as backfill_predictions
@@ -27,7 +28,8 @@ from tracking import log_live_predictions, model_accuracy, rows_from_payload
 
 
 def create_app(db_path="stock.db", market=None, start_live=True,
-               market_mode="simulated", fetcher=None, auth_required=True):
+               market_mode="simulated", fetcher=None, auth_required=True,
+               fundamentals_fetcher=None):
     app = Flask(__name__)
     # Sessions sign cookies with this — set STOCK_SECRET_KEY in production.
     app.secret_key = os.environ.get("STOCK_SECRET_KEY", "dev-only-change-me-in-production")
@@ -46,6 +48,20 @@ def create_app(db_path="stock.db", market=None, start_live=True,
     store = Store(db_path)
     app.config["MARKET"] = market
     app.config["STORE"] = store
+
+    fundamentals_cache = FundamentalsCache(db_path)
+    fund_data = fundamentals_cache.load_all()
+    app.config["FUNDAMENTALS"] = fund_data
+
+    def refresh_fundamentals(symbol):
+        fetcher = fundamentals_fetcher or _fetch_fundamentals_yahoo
+        data = fetcher({symbol: market.get(symbol)["currency"]}) or {}
+        row = data.get(symbol.upper())
+        if not row:
+            return None
+        saved = fundamentals_cache.save(symbol, row)
+        fund_data[symbol.upper()] = saved
+        return saved
 
     def current_user_id():
         return session.get("user_id", 0)
@@ -515,6 +531,46 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         store.alert_remove(alert_id)
         return jsonify(id=alert_id, removed=True)
 
+    # -- API: fundamentals -------------------------------------------------------
+    def fundamentals_payload(symbol):
+        row = fund_data.get(symbol) or {}
+        return {
+            "symbol": symbol,
+            "market_cap": row.get("market_cap"),
+            "pe_ratio": row.get("pe_ratio"),
+            "dividend_yield": row.get("dividend_yield"),
+            "fetched_at": row.get("fetched_at"),
+            "cached": bool(row),
+        }
+
+    @app.get("/api/stocks/<symbol>/fundamentals")
+    def api_fundamentals(symbol):
+        if not market.has(symbol.upper()):
+            return jsonify(error="Unknown symbol"), 404
+        return jsonify(fundamentals_payload(symbol.upper()))
+
+    @app.post("/api/stocks/<symbol>/fundamentals/refresh")
+    def api_fundamentals_refresh(symbol):
+        if not market.has(symbol.upper()):
+            return jsonify(error="Unknown symbol"), 404
+        if refresh_fundamentals(symbol.upper()) is None:
+            return jsonify(error="Fundamentals unavailable from provider"), 502
+        return jsonify(fundamentals_payload(symbol.upper()))
+
+    @app.post("/api/fundamentals/refresh")
+    def api_fundamentals_refresh_bulk():
+        market_filter = request.args.get("market", "ALL").upper()
+        if market_filter not in {"ALL", "US", "IN"}:
+            return jsonify(error="market must be ALL, US or IN"), 400
+        fetcher = fundamentals_fetcher or _fetch_fundamentals_yahoo
+        quotes = market.list_all(market=market_filter)
+        data = fetcher({q["symbol"]: q["currency"] for q in quotes}) or {}
+        updated = 0
+        for sym, row in data.items():
+            fund_data[sym.upper()] = fundamentals_cache.save(sym, row)
+            updated += 1
+        return jsonify(market=market_filter, updated=updated, symbols=len(quotes))
+
     # -- API: screener ---------------------------------------------------------
     @app.get("/api/screener")
     def api_screener():
@@ -531,6 +587,8 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             horizon = int(request.args.get("horizon", 30))
             min_rsi, max_rsi = num("min_rsi"), num("max_rsi")
             min_change, max_change = num("min_change_pct"), num("max_change_pct")
+            min_cap, max_cap = num("min_market_cap"), num("max_market_cap")
+            min_pe, max_pe = num("min_pe"), num("max_pe")
         except ValueError as exc:
             return jsonify(error=str(exc)), 400
         market_filter = request.args.get("market", "ALL").upper()
@@ -547,8 +605,10 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             return jsonify(error="signal must be any, Bullish, Bearish or Neutral"), 400
         if confidence not in {"any", "high", "medium", "low"}:
             return jsonify(error="confidence must be any, High, Medium or Low"), 400
-        if sort not in {"change_pct", "price", "rsi_14", "day_change_pct"}:
-            return jsonify(error="sort must be change_pct, price, rsi_14 or day_change_pct"), 400
+        if sort not in {"change_pct", "price", "rsi_14", "day_change_pct",
+                        "market_cap", "pe_ratio"}:
+            return jsonify(error="sort must be change_pct, price, rsi_14, "
+                                 "day_change_pct, market_cap or pe_ratio"), 400
         if min_rsi is not None and not 0 <= min_rsi <= 100:
             return jsonify(error="min_rsi must be between 0 and 100"), 400
         if max_rsi is not None and not 0 <= max_rsi <= 100:
@@ -557,6 +617,10 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             return jsonify(error="min_rsi must not exceed max_rsi"), 400
         if min_change is not None and max_change is not None and min_change > max_change:
             return jsonify(error="min_change_pct must not exceed max_change_pct"), 400
+        if min_cap is not None and max_cap is not None and min_cap > max_cap:
+            return jsonify(error="min_market_cap must not exceed max_market_cap"), 400
+        if min_pe is not None and max_pe is not None and min_pe > max_pe:
+            return jsonify(error="min_pe must not exceed max_pe"), 400
 
         rows = []
         for quote in market.list_all(market=market_filter):
@@ -581,6 +645,19 @@ def create_app(db_path="stock.db", market=None, start_live=True,
                 continue
             if max_change is not None and e["change_pct"] > max_change:
                 continue
+            fund = fund_data.get(quote["symbol"]) or {}
+            if min_cap is not None and (fund.get("market_cap") is None
+                                        or fund["market_cap"] < min_cap):
+                continue
+            if max_cap is not None and (fund.get("market_cap") is None
+                                        or fund["market_cap"] > max_cap):
+                continue
+            if min_pe is not None and (fund.get("pe_ratio") is None
+                                       or fund["pe_ratio"] < min_pe):
+                continue
+            if max_pe is not None and (fund.get("pe_ratio") is None
+                                       or fund["pe_ratio"] > max_pe):
+                continue
             rows.append({
                 "symbol": quote["symbol"], "name": quote["name"],
                 "country": quote["country"], "market": quote["market"],
@@ -593,9 +670,17 @@ def create_app(db_path="stock.db", market=None, start_live=True,
                 "rsi_14": ind["rsi_14"], "trend": ind["trend"],
                 "sma_50": ind["sma_50"], "sma_200": ind["sma_200"],
                 "volatility_30d_annualized_pct": ind["volatility_30d_annualized_pct"],
+                "market_cap": fund.get("market_cap"),
+                "pe_ratio": fund.get("pe_ratio"),
+                "dividend_yield": fund.get("dividend_yield"),
                 "data_source": quote["data_source"], "real": quote["real"],
             })
-        rows.sort(key=lambda r: r[sort], reverse=(order != "asc"))
+        if sort in {"market_cap", "pe_ratio"}:  # unknowns last, either direction
+            known = [r for r in rows if r[sort] is not None]
+            known.sort(key=lambda r: r[sort], reverse=(order != "asc"))
+            rows = known + [r for r in rows if r[sort] is None]
+        else:
+            rows.sort(key=lambda r: r[sort], reverse=(order != "asc"))
         return jsonify(horizon_days=horizon, market=market_filter,
                        count=len(rows), results=rows)
 

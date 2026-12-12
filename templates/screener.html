@@ -35,12 +35,18 @@ change and trend. Runs on the same ensemble forecasts as the Predictions page.</
   <label>RSI max <input name="max_rsi" type="number" step="any" min="0" max="100" placeholder="100"></label>
   <label>Pred % min <input name="min_change_pct" type="number" step="any" placeholder="any"></label>
   <label>Pred % max <input name="max_change_pct" type="number" step="any" placeholder="any"></label>
+  <label>Mkt cap ≥ <input name="min_market_cap" type="number" step="any" placeholder="local ccy, e.g. 1e11"></label>
+  <label>Mkt cap ≤ <input name="max_market_cap" type="number" step="any" placeholder="local ccy"></label>
+  <label>P/E min <input name="min_pe" type="number" step="any" placeholder="any"></label>
+  <label>P/E max <input name="max_pe" type="number" step="any" placeholder="any"></label>
   <label>Sort
     <select name="sort">
       <option value="change_pct">Predicted %</option>
       <option value="day_change_pct">Day %</option>
       <option value="rsi_14">RSI</option>
       <option value="price">Price</option>
+      <option value="market_cap">Market cap</option>
+      <option value="pe_ratio">P/E</option>
     </select>
   </label>
   <label>Order
@@ -53,9 +59,9 @@ change and trend. Runs on the same ensemble forecasts as the Predictions page.</
 <table class="stocks">
   <thead><tr>
     <th>Symbol</th><th>Company</th><th>Market</th><th>Price</th><th>Day %</th>
-    <th>Predicted %</th><th>Signal</th><th>RSI</th><th>Trend</th><th>Confidence</th>
+    <th>Predicted %</th><th>Signal</th><th>RSI</th><th>Trend</th><th>Confidence</th><th>Mkt cap</th><th>P/E</th>
   </tr></thead>
-  <tbody id="rows"><tr><td colspan="10">Running screener…</td></tr></tbody>
+  <tbody id="rows"><tr><td colspan="12">Running screener…</td></tr></tbody>
 </table>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='js/screener.js') }}"></script>{% endblock %}

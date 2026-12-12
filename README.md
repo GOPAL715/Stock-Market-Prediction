@@ -20,8 +20,10 @@ falling back to simulated prices per symbol if a fetch fails. Set
 - **Portfolio** — holdings with quantity, weighted-average buy price, live
   value, P&L, and allocation weight. Persisted in SQLite (`stock.db`).
 - **Screener** — filter all stocks by market (US/India), forecast signal,
-  confidence, trend, RSI range, and predicted-change range for any horizon,
-  with configurable sorting.
+  confidence, trend, RSI range, predicted-change range, and fundamentals
+  (market cap / P/E in listing currency) for any horizon, with sorting.
+- **Fundamentals** — market cap, P/E and dividend yield from Yahoo Finance,
+  cached in SQLite; shown on stock pages with a manual refresh button.
 - **Accounts** — register/login required; watchlist, portfolio, alerts and
   live prediction logs are per-user (first account claims pre-auth data).
 - **Reports** — one-click CSV downloads (portfolio, forecasts, alerts,
@@ -92,7 +94,8 @@ python -m unittest discover -s tests -v
 | `GET /api/health` | Liveness + symbol count |
 | `GET /api/stocks?q=&sort=&order=&market=` | All quotes (`sort`: `change_pct`, `price`, `name`, `volume`; `market`: `ALL`/`US`/`IN`) |
 | `GET /api/predictions?market=&horizon=` | Forecasts for all stocks (`horizon`: 1/7/30/90) |
-| `GET /api/screener?...` | Filtered stocks (`market`, `signal`, `confidence`, `trend`, `min/max_rsi`, `min/max_change_pct`, `sort`, `order`) |
+| `GET /api/screener?...` | Filtered stocks (`market`, `signal`, `confidence`, `trend`, `min/max_rsi`, `min/max_change_pct`, `min/max_market_cap`, `min/max_pe`, `sort`, `order`) |
+| `GET /api/stocks/<symbol>/fundamentals`, `POST .../refresh`, `POST /api/fundamentals/refresh?market=` | Cached fundamentals (market cap/P/E/yield) + refresh from Yahoo |
 | `GET /api/stocks/<symbol>/prediction?horizon=30` | Full forecast: horizons, 80% range, signal, backtest, indicators |
 | `GET /api/stocks/<symbol>` | Single quote |
 | `GET /api/stocks/<symbol>/history?range=1M` | Series (`1D` `1W` `1M` `6M` `1Y` `5Y`) |
@@ -122,6 +125,7 @@ app.py            Flask app factory, pages + JSON API
 market.py         Ticker universe (US + India), seeded history, live ticks
 prediction.py     Forecast ensemble (drift/linear/AR1/momentum, per-horizon weights) + backtest + RSI/SMA
 realdata.py       Yahoo Finance (yfinance) fetch + SQLite price cache (price_history)
+fundamentals.py   Market cap/P/E/dividend-yield fetch + SQLite cache
 db.py             SQLite store (watchlist + holdings + alerts)
 alerts.py         Alert condition/distance/status evaluation logic
 tracking.py       Prediction logging, walk-forward backfill, accuracy scoring
