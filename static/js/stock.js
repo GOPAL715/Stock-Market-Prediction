@@ -136,6 +136,20 @@ async function loadBacktest() {
 document.querySelector("#backtestForm").addEventListener("submit", (e) => {
   e.preventDefault(); loadBacktest();
 });
+document.querySelector("#optimizeBtn").addEventListener("click", async () => {
+  const fee = document.querySelector("#backtestForm [name=fee]").value;
+  const out = document.querySelector("#optResults");
+  out.innerHTML = `<p class="muted">Searching parameter grid…</p>`;
+  const d = await (await fetch(`/api/stocks/${symbol}/backtest/optimize?fee=${fee}`)).json();
+  if (d.error) { out.innerHTML = `<p class="down">${d.error}</p>`; return; }
+  out.innerHTML = `<p class="muted">Top parameters by first-half (train) return — trust only those that also held up on the second half (test). ${d.warning}</p>
+    <table class="stocks"><thead><tr><th>Fast</th><th>Slow</th><th>Train %</th><th>Test %</th><th>Full %</th><th>Max DD %</th></tr></thead>
+    <tbody>${d.top.map((r) => `<tr><td>${r.fast}</td><td>${r.slow}</td>
+      <td class="${r.train_return_pct >= 0 ? "up" : "down"}">${sign(r.train_return_pct)}%</td>
+      <td class="${r.test_return_pct >= 0 ? "up" : "down"}">${sign(r.test_return_pct)}%</td>
+      <td class="${r.full_return_pct >= 0 ? "up" : "down"}">${sign(r.full_return_pct)}%</td>
+      <td>${r.max_drawdown_pct}%</td></tr>`).join("")}</tbody></table>`;
+});
 
 document.querySelector("#alertForm").addEventListener("submit", async (e) => {
   e.preventDefault();

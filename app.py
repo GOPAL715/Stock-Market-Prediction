@@ -20,7 +20,7 @@ from flask import (Flask, Response, g, jsonify, redirect, render_template,
                    request, session, url_for)
 
 from alerts import CONDITIONS, condition_met, enrich as enrich_alert
-from backtest import sma_crossover
+from backtest import optimize_sma, sma_crossover
 from auth import (LoginThrottle, generate_api_key, hash_api_key, hash_password,
                   verify_password)
 from db import Store
@@ -1775,6 +1775,18 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             return jsonify(error="Unknown API key"), 404
         store.delete_api_key(kid, current_user_id())
         return jsonify(id=kid, removed=True)
+
+    @app.get("/api/stocks/<symbol>/backtest/optimize")
+    def api_backtest_optimize(symbol):
+        if not market.has(sym := symbol.upper()):
+            return jsonify(error="Unknown symbol"), 404
+        try:
+            fee = float(request.args.get("fee", 0.1))
+        except ValueError:
+            return jsonify(error="fee must be a number"), 400
+        if not 0 <= fee <= 5:
+            return jsonify(error="fee must be between 0 and 5 (%)"), 400
+        return jsonify(symbol=sym, **optimize_sma(market.dated_closes(sym), fee_pct=fee))
 
     @app.errorhandler(404)
     def not_found(_err):

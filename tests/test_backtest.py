@@ -3,7 +3,7 @@ import unittest
 from datetime import date, timedelta
 
 from app import create_app
-from backtest import sma_crossover
+from backtest import optimize_sma, sma_crossover
 from market import MarketEngine
 
 
@@ -35,6 +35,16 @@ class TestSmaCrossover(unittest.TestCase):
             sma_crossover(series(range(100, 130)), fast=20, slow=50)
 
 
+class TestOptimize(unittest.TestCase):
+    def test_optimizer_ranks_and_splits(self):
+        out = optimize_sma(series(range(100, 700)), fee_pct=0.1)
+        self.assertGreater(out["evaluated"], 0)
+        self.assertEqual(len(out["top"]), 5)
+        trains = [r["train_return_pct"] for r in out["top"]]
+        self.assertEqual(trains, sorted(trains, reverse=True))
+        self.assertEqual(out["best_train"], out["top"][0])
+
+
 class TestBacktestApi(unittest.TestCase):
     def setUp(self):
         f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
@@ -52,6 +62,11 @@ class TestBacktestApi(unittest.TestCase):
             "/api/stocks/AAPL/backtest?fast=1&slow=20").status_code, 400)
         self.assertEqual(self.client.get(
             "/api/stocks/NOPE/backtest").status_code, 404)
+        opt = self.client.get("/api/stocks/AAPL/backtest/optimize").get_json()
+        self.assertGreater(opt["evaluated"], 0)
+        self.assertIn("test_return_pct", opt["best_train"])
+        self.assertEqual(self.client.get(
+            "/api/stocks/NOPE/backtest/optimize").status_code, 404)
 
 
 if __name__ == "__main__":

@@ -76,3 +76,36 @@ def sma_crossover(dated_closes, fast=20, slow=50, fee_pct=0.1, initial=100.0,
         "trades": trades,
         "equity": equity,
     }
+
+
+def optimize_sma(dated_closes, fee_pct=0.1,
+                 fasts=(5, 10, 20, 30), slows=(20, 50, 100, 200)):
+    """Grid-search SMA pairs on the first half (train), then report the
+    top-5 by train return with their second-half (test) and full-history
+    returns. Split-half validation exposes overfit parameter choices."""
+    mid = len(dated_closes) // 2
+    train, test = dated_closes[:mid], dated_closes[mid:]
+    results = []
+    for fast in fasts:
+        for slow in slows:
+            if fast >= slow or len(train) <= slow + 1 or len(test) <= slow + 1:
+                continue
+            tr = sma_crossover(train, fast=fast, slow=slow, fee_pct=fee_pct, max_points=10)
+            te = sma_crossover(test, fast=fast, slow=slow, fee_pct=fee_pct, max_points=10)
+            full = sma_crossover(dated_closes, fast=fast, slow=slow,
+                                 fee_pct=fee_pct, max_points=2)
+            results.append({
+                "fast": fast, "slow": slow,
+                "train_return_pct": tr["total_return_pct"],
+                "test_return_pct": te["total_return_pct"],
+                "full_return_pct": full["total_return_pct"],
+                "max_drawdown_pct": full["max_drawdown_pct"],
+            })
+    results.sort(key=lambda r: r["train_return_pct"], reverse=True)
+    return {
+        "evaluated": len(results),
+        "best_train": results[0] if results else None,
+        "top": results[:5],
+        "warning": "Only parameters that also held up on the second half "
+                   "(test) deserve trust; train-only winners are overfit.",
+    }
