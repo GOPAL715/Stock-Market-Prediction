@@ -38,5 +38,14 @@ class TestNews(unittest.TestCase):
         self.assertEqual(self.client.get("/api/stocks/NOPE/news").status_code, 404)
 
 
+    def test_screener_news_sentiment_filter(self):
+        self.client.post("/api/stocks/AAPL/news/refresh")
+        rows = self.client.get("/api/screener?min_news_sentiment=0.3").get_json()["results"]
+        self.assertEqual([r["symbol"] for r in rows], ["AAPL"])
+        self.assertGreater(rows[0]["news_sentiment"], 0.3)
+        self.assertEqual(self.client.get(
+            "/api/screener?min_news_sentiment=2").status_code, 400)
+
+
 if __name__ == "__main__":
     unittest.main()

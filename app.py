@@ -1870,6 +1870,7 @@ def create_app(db_path=None, market=None, start_live=True,
             min_yield = num("min_dividend_yield")
             ex_within = num("ex_dividend_within_days")
             min_upside = num("min_target_upside_pct")
+            min_sentiment = num("min_news_sentiment")
         except ValueError as exc:
             return jsonify(error=str(exc)), 400
         market_filter = request.args.get("market", "ALL").upper()
@@ -1899,11 +1900,12 @@ def create_app(db_path=None, market=None, start_live=True,
         if sort not in {"change_pct", "price", "rsi_14", "day_change_pct",
                         "market_cap", "pe_ratio", "sector_relative_change_pct",
                         "trend_strength", "target_upside_pct",
-                        "pct_from_52w_high"}:
+                        "pct_from_52w_high", "news_sentiment"}:
             return jsonify(error="sort must be change_pct, price, rsi_14, "
                                  "day_change_pct, market_cap, pe_ratio, "
                                  "sector_relative_change_pct, trend_strength, "
-                                 "target_upside_pct or pct_from_52w_high"), 400
+                                 "target_upside_pct, pct_from_52w_high or "
+                                 "news_sentiment"), 400
         if min_rsi is not None and not 0 <= min_rsi <= 100:
             return jsonify(error="min_rsi must be between 0 and 100"), 400
         if max_rsi is not None and not 0 <= max_rsi <= 100:
@@ -1922,6 +1924,8 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error="min_dividend_yield must be >= 0"), 400
         if ex_within is not None and ex_within < 0:
             return jsonify(error="ex_dividend_within_days must be >= 0"), 400
+        if min_sentiment is not None and not -1 <= min_sentiment <= 1:
+            return jsonify(error="min_news_sentiment must be between -1 and 1"), 400
 
         rows = []
         for quote in market.list_all(market=market_filter):
@@ -1988,6 +1992,13 @@ def create_app(db_path=None, market=None, start_live=True,
                 upside = round((fund["target_mean"] / quote["price"] - 1) * 100, 2)
             if min_upside is not None and (upside is None or upside < min_upside):
                 continue
+            _news_items = (news_data.get(quote["symbol"]) or {}).get("items") or []
+            _sentiments = [i["sentiment"] for i in _news_items
+                           if i.get("sentiment") is not None]
+            news_sentiment = round(sum(_sentiments) / len(_sentiments), 2) if _sentiments else None
+            if min_sentiment is not None and (news_sentiment is None
+                                              or news_sentiment < min_sentiment):
+                continue
             rows.append({
                 "symbol": quote["symbol"], "name": quote["name"],
                 "sector": quote["sector"],
@@ -2008,6 +2019,7 @@ def create_app(db_path=None, market=None, start_live=True,
                 "high_52w": ind["high_52w"], "low_52w": ind["low_52w"],
                 "pct_from_52w_high": ind["pct_from_52w_high"],
                 "beta_vs_country": (p.get("beta_vs_country") or {}).get("beta"),
+                "news_sentiment": news_sentiment,
                 "market_cap": fund.get("market_cap"),
                 "pe_ratio": fund.get("pe_ratio"),
                 "dividend_yield": fund.get("dividend_yield"),
@@ -2025,7 +2037,7 @@ def create_app(db_path=None, market=None, start_live=True,
                 "data_source": quote["data_source"], "real": quote["real"],
             })
         if sort in {"market_cap", "pe_ratio", "sector_relative_change_pct",
-                    "target_upside_pct"}:  # unknowns last
+                    "target_upside_pct", "news_sentiment"}:  # unknowns last
             known = [r for r in rows if r[sort] is not None]
             known.sort(key=lambda r: r[sort], reverse=(order != "asc"))
             rows = known + [r for r in rows if r[sort] is None]
