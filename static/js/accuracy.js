@@ -32,7 +32,22 @@ async function load() {
       <td>${pct(r.directional_accuracy_pct)}</td><td>${pct(r.mape_pct)}</td><td>${r.rmse_pct ?? "—"}</td></tr>`)
     .join("") || "<tr><td colspan='7'>No matured forecasts yet.</td></tr>";
 }
-document.querySelector("#marketFilter").addEventListener("change", load);
+async function loadModels() {
+  const m = document.querySelector("#marketFilter").value;
+  try {
+    const d = await (await fetch(`/api/model-accuracy?market=${m}`)).json();
+    document.querySelector("#modelRows").innerHTML = Object.entries(d.models || {})
+      .map(([name, md]) => `<tr><td>${name}</td>
+        <td>${pct(md.by_horizon["1"].directional_accuracy_pct)}</td>
+        <td>${pct(md.by_horizon["7"].directional_accuracy_pct)}</td>
+        <td>${pct(md.by_horizon["30"].directional_accuracy_pct)}</td>
+        <td>${pct(md.by_horizon["90"].directional_accuracy_pct)}</td>
+        <td>${pct(md.overall.directional_accuracy_pct)}</td>
+        <td>${pct(md.overall.mape_pct)}</td></tr>`)
+      .join("") || "<tr><td colspan='7'>No data.</td></tr>";
+  } catch { /* table stays on its loading message */ }
+}
+document.querySelector("#marketFilter").addEventListener("change", () => { load(); loadModels(); });
 document.querySelector("#sourceFilter").addEventListener("change", load);
 document.querySelector("#backfillBtn").addEventListener("click", async () => {
   document.querySelector("#status").textContent = "Backfilling from history…";
@@ -42,3 +57,4 @@ document.querySelector("#backfillBtn").addEventListener("click", async () => {
   load();
 });
 load();
+loadModels();

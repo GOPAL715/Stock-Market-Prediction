@@ -88,6 +88,42 @@ def log_live_predictions(engine, store, symbols=None):
     return attempted
 
 
+def model_accuracy(engine, symbols=None):
+    """Score each ensemble member at the same walk-forward origins used for
+    backfilling, per horizon. Computed on demand from price history (the
+    caller caches it) — this shows which models earn their weight."""
+    from prediction import HORIZONS, MODEL_NAMES, _model_paths
+
+    agg = {m: {h: [] for h in HORIZONS} for m in MODEL_NAMES}
+    origins = 0
+    for symbol in [s.upper() for s in (symbols or engine.symbols())]:
+        dated = engine.dated_closes(symbol)
+        if not dated:
+            continue
+        closes = [c for _, c in dated]
+        start = max(MIN_TRAIN, len(closes) - LOOKBACK)
+        for idx in range(start, len(closes) - max(HORIZONS), STEP):
+            origins += 1
+            base = closes[idx]
+            paths = _model_paths(closes[: idx + 1], horizon=max(HORIZONS))
+            for m in MODEL_NAMES:
+                for h in HORIZONS:
+                    actual = closes[idx + h]
+                    pred = paths[m][h - 1]
+                    agg[m][h].append({
+                        "correct": (pred >= base) == (actual >= base),
+                        "ape": abs(pred - actual) / actual * 100 if actual else 0.0,
+                        "err": pred - actual,
+                    })
+    models = {}
+    for m in MODEL_NAMES:
+        per_h = {str(h): _aggregate(agg[m][h]) for h in HORIZONS}
+        overall = _aggregate([i for h in HORIZONS for i in agg[m][h]])
+        models[m] = {"by_horizon": per_h, "overall": overall}
+    return {"models": models, "origins_per_symbol": origins,
+            "symbols": len(symbols) if symbols else len(engine.symbols())}
+
+
 def _aggregate(items):
     """items: list of dicts with correct(bool), ape, err — summarise."""
     matured = len(items)

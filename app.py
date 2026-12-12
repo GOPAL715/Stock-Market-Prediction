@@ -23,7 +23,7 @@ from market import MarketEngine
 from prediction import HORIZONS, predict_symbol
 from tracking import backfill as backfill_predictions
 from tracking import evaluate as evaluate_log
-from tracking import log_live_predictions, rows_from_payload
+from tracking import log_live_predictions, model_accuracy, rows_from_payload
 
 
 def create_app(db_path="stock.db", market=None, start_live=True,
@@ -640,6 +640,25 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         payload, err = accuracy_result()
         return err or jsonify(payload)
 
+    _model_acc_cache = {}
+
+    def cached_model_accuracy(market_filter):
+        hit = _model_acc_cache.get(market_filter)
+        if hit and hit[0] > time.time():
+            return hit[1]
+        symbols = [q["symbol"] for q in market.list_all(market=market_filter)]
+        payload = {"market": market_filter,
+                   **model_accuracy(market, symbols)}
+        _model_acc_cache[market_filter] = (time.time() + 300, payload)
+        return payload
+
+    @app.get("/api/model-accuracy")
+    def api_model_accuracy():
+        market_filter = request.args.get("market", "ALL").upper()
+        if market_filter not in {"ALL", "US", "IN"}:
+            return jsonify(error="market must be ALL, US or IN"), 400
+        return jsonify(cached_model_accuracy(market_filter))
+
     @app.post("/api/prediction-accuracy/backfill")
     def api_prediction_backfill():
         symbol = request.args.get("symbol", "").upper()
@@ -701,6 +720,19 @@ def create_app(db_path="stock.db", market=None, start_live=True,
                             ["symbol", "name", "country", "matured",
                              "directional_accuracy_pct", "mape_pct", "rmse_pct"],
                             payload["by_symbol"])
+
+    @app.get("/api/reports/model-accuracy.csv")
+    def report_model_accuracy():
+        market_filter = request.args.get("market", "ALL").upper()
+        if market_filter not in {"ALL", "US", "IN"}:
+            return jsonify(error="market must be ALL, US or IN"), 400
+        payload = cached_model_accuracy(market_filter)
+        rows = [{"model": m, "horizon_days": h, **a}
+                for m, md in payload["models"].items()
+                for h, a in md["by_horizon"].items()]
+        return csv_response(f"model_accuracy_{market_filter}.csv",
+                            ["model", "horizon_days", "matured",
+                             "directional_accuracy_pct", "mape_pct", "rmse_pct"], rows)
 
     @app.errorhandler(404)
     def not_found(_err):

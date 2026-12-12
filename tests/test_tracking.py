@@ -109,6 +109,21 @@ class TestAccuracyApi(unittest.TestCase):
         fn(force=True)
         self.assertEqual(store.prediction_log_count(), before + len(live))
 
+    def test_model_accuracy_endpoint(self):
+        data = self.client.get("/api/model-accuracy?market=IN").get_json()
+        self.assertEqual(set(data["models"]),
+                         {"drift", "linear", "holt", "ar1", "momentum"})
+        for md in data["models"].values():
+            self.assertEqual(set(md["by_horizon"]), {"1", "7", "30", "90"})
+            self.assertGreater(md["overall"]["matured"], 0)
+        # Simulated history: 9 origins x 14 Indian symbols per model/horizon
+        self.assertEqual(data["models"]["momentum"]["by_horizon"]["30"]["matured"], 126)
+        self.assertEqual(self.client.get(
+            "/api/model-accuracy?market=XX").status_code, 400)
+        csv_body = self.client.get(
+            "/api/reports/model-accuracy.csv?market=IN").get_data(as_text=True)
+        self.assertIn("momentum", csv_body)
+
     def test_accuracy_page_loads(self):
         self.assertEqual(self.client.get("/accuracy").status_code, 200)
 
