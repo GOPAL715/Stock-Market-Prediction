@@ -75,6 +75,8 @@ $("#search").addEventListener("input", load);
 $("#sort").addEventListener("change", load);
 $("#marketFilter").addEventListener("change", load);
 $("#watchedOnly").addEventListener("change", (e) => { watchedOnly = e.target.checked; load(); });
+const _q = new URLSearchParams(location.search).get("q");
+if (_q) $("#search").value = _q;
 load();
 loadDigest();
 setInterval(load, 5000);

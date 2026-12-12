@@ -8,6 +8,7 @@ body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
 header { display: flex; justify-content: space-between; align-items: center;
          padding: .8rem 1.2rem; background: var(--panel); border-bottom: 1px solid var(--border); }
 header .brand { font-weight: 700; font-size: 1.15rem; }
+.global-search input { width: 11rem; }
 nav a { margin-left: 1.2rem; }
 a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }

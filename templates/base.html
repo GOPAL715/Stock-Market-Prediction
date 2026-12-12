@@ -9,6 +9,10 @@
 <body>
   <header>
     <a class="brand" href="/">📈 Stock Tracker</a>
+    <form id="globalSearchForm" class="global-search">
+      <input id="globalSearch" list="globalSymbols" placeholder="Search symbol…" autocomplete="off">
+      <datalist id="globalSymbols"></datalist>
+    </form>
     <nav>
       <a href="/">Market</a>
       <a href="/predictions">Predictions</a>
@@ -32,6 +36,7 @@
   <main>{% block content %}{% endblock %}</main>
   <footer>US &amp; India prices via Yahoo Finance (delayed) when available, simulated fallback otherwise — not investment advice.</footer>
   {% block scripts %}{% endblock %}
+  <script src="{{ url_for('static', filename='js/search.js') }}"></script>
   <script src="{{ url_for('static', filename='js/notifications.js') }}"></script>
 </body>
 </html>

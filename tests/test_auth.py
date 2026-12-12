@@ -105,6 +105,11 @@ class TestAuthFlow(unittest.TestCase):
         self.assertEqual(self.client.delete(
             f"/api/alerts/{alice_alert_id}").status_code, 404)
 
+    def test_global_search_present(self):
+        body = self.client.get("/login").get_data(as_text=True)
+        self.assertIn('id="globalSearch"', body)
+        self.assertIn('id="globalSymbols"', body)
+
     def test_security_headers(self):
         resp = self.client.get("/login")
         self.assertEqual(resp.headers.get("X-Content-Type-Options"), "nosniff")
