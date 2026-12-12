@@ -25,6 +25,51 @@ async function load() {
     rows.appendChild(tr);
   }
 }
+const DONUT_COLORS = ["#388bfd", "#2ea043", "#d29922", "#da3633", "#8957e5", "#39c5cf", "#db6d28", "#a371f7"];
+
+function drawDonut(canvas, entries) {
+  const ctx = canvas.getContext("2d");
+  const cx = canvas.width / 2, cy = canvas.height / 2, r = Math.min(cx, cy) - 8;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const total = entries.reduce((s, e) => s + e.value, 0) || 1;
+  let angle = -Math.PI / 2;
+  entries.forEach((e, i) => {
+    const slice = (e.value / total) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, r, angle, angle + slice);
+    ctx.closePath();
+    ctx.fillStyle = DONUT_COLORS[i % DONUT_COLORS.length];
+    ctx.fill();
+    angle += slice;
+  });
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 0.55, 0, Math.PI * 2);
+  ctx.fillStyle = "#1a2129";
+  ctx.fill();
+}
+
+async function loadSectorAllocation() {
+  try {
+    const d = await (await fetch("/api/portfolio/sector-allocation")).json();
+    let entries = d.combined_usd;
+    let label = "combined (USD)";
+    if (!entries || !entries.length) {
+      const first = Object.values(d.by_currency || {})[0];
+      entries = first ? Object.values(first).sort((a, b) => b.value - a.value) : [];
+      label = first ? `first currency group` : "";
+    }
+    const canvas = document.querySelector("#sectorDonut");
+    if (!entries || !entries.length) {
+      document.querySelector("#sectorLegend").textContent = "No holdings yet.";
+      return;
+    }
+    drawDonut(canvas, entries);
+    document.querySelector("#sectorLegend").textContent =
+      `${label}: ` + entries.map((e) => `${e.sector} ${e.weight_pct}%`).join(" · ");
+  } catch { /* allocation is best-effort */ }
+}
+
 async function loadDrift() {
   try {
     const d = await (await fetch("/api/portfolio/drift")).json();
@@ -91,13 +136,15 @@ document.querySelector("#importBtn").addEventListener("click", async () => {
     msg.textContent = res.ok
       ? `Imported: ${out.watchlist_added} watchlist, ${out.holdings_imported} holdings, ${out.alerts_imported} alerts, ${out.presets_imported} presets (${out.skipped} skipped).`
       : out.error;
-    if (res.ok) { load(); loadForecast(); loadDrift(); }
+    if (res.ok) { load(); loadForecast(); loadDrift(); loadSectorAllocation(); }
   } catch { msg.textContent = "That file is not valid JSON."; }
 });
 
 load();
 loadForecast();
 loadDrift();
+loadSectorAllocation();
 setInterval(load, 5000);
 setInterval(loadForecast, 60000);
 setInterval(loadDrift, 60000);
+setInterval(loadSectorAllocation, 60000);

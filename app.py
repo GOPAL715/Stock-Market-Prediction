@@ -1065,6 +1065,7 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             holdings.append({
                 **h,
                 "name": quote["name"],
+                "sector": quote["sector"], "country": quote["country"],
                 "currency": quote["currency"],
                 "price": quote["price"],
                 "value": round(value, 2),
@@ -1195,6 +1196,35 @@ def create_app(db_path="stock.db", market=None, start_live=True,
                                 "holdings_count": len(rows), "holdings": enriched}
         return jsonify(by_currency=by_currency,
                        generated_at=datetime.now().isoformat(timespec="seconds"))
+
+    @app.get("/api/portfolio/sector-allocation")
+    def api_sector_allocation():
+        summary = portfolio_summary()
+        rate = usdinr_rate()
+        by_currency = {}
+        combined = {}
+        for h in summary["holdings"]:
+            bucket = by_currency.setdefault(h["currency"], {})
+            ent = bucket.setdefault(h["sector"], {"sector": h["sector"], "value": 0.0})
+            ent["value"] = round(ent["value"] + h["value"], 2)
+            if rate:
+                usd_value = h["value"] if h["currency"] == "USD" else h["value"] / rate
+                cent = combined.setdefault(h["sector"],
+                                           {"sector": h["sector"], "value": 0.0})
+                cent["value"] = round(cent["value"] + usd_value, 2)
+        for bucket in by_currency.values():
+            total = sum(e["value"] for e in bucket.values())
+            for e in bucket.values():
+                e["weight_pct"] = round(e["value"] / total * 100, 2) if total else 0.0
+        combined_list = None
+        if rate and combined:
+            total = sum(e["value"] for e in combined.values())
+            combined_list = sorted(
+                ({**e, "weight_pct": round(e["value"] / total * 100, 2) if total else 0.0}
+                 for e in combined.values()),
+                key=lambda e: e["value"], reverse=True)
+        return jsonify(by_currency=by_currency, combined_usd=combined_list,
+                       fx_rate_usdinr=rate)
 
     @app.post("/api/portfolio")
     def api_holding_add():

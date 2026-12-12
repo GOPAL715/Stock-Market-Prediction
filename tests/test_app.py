@@ -190,6 +190,14 @@ class TestApp(unittest.TestCase):
         self.assertAlmostEqual(data["total_value_inr"], inr + usd * 88.0, delta=0.1)
         self.assertAlmostEqual(data["total_value_usd"], usd + inr / 88.0, delta=0.1)
 
+    def test_sector_allocation(self):
+        self.client.post("/api/portfolio", json={"symbol": "AAPL", "qty": 1, "buy_price": 100})
+        self.client.post("/api/portfolio", json={"symbol": "MSFT", "qty": 1, "buy_price": 100})
+        self.client.post("/api/portfolio", json={"symbol": "RELIANCE", "qty": 1, "buy_price": 100})
+        data = self.client.get("/api/portfolio/sector-allocation").get_json()
+        self.assertEqual(data["by_currency"]["USD"]["Technology"]["weight_pct"], 100.0)
+        self.assertEqual(data["by_currency"]["INR"]["Energy"]["weight_pct"], 100.0)
+
     def test_portfolio_validation(self):
         self.assertEqual(self.client.post("/api/portfolio",
                          json={"symbol": "NOPE", "qty": 1}).status_code, 400)
