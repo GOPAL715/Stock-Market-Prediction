@@ -67,7 +67,19 @@ async function loadEarnCov() {
       .join("") || "<tr><td colspan='4'>No data.</td></tr>";
   } catch { /* best-effort */ }
 }
-document.querySelector("#marketFilter").addEventListener("change", () => { load(); loadModels(); loadRelative(); loadEarnCov(); });
+async function loadCal() {
+  const m = document.querySelector("#marketFilter").value;
+  try {
+    const d = await (await fetch(`/api/interval-calibration?market=${m}`)).json();
+    document.querySelector("#calRows").innerHTML = Object.entries(d.by_horizon || {})
+      .map(([h, a]) => `<tr><td>${h}d</td><td>${a.n}</td><td>${pct(a.coverage_pct)}</td></tr>`)
+      .join("") || "<tr><td colspan='3'>No data.</td></tr>";
+    const conf = d.by_confidence || {};
+    document.querySelector("#calConf").textContent = Object.entries(conf)
+      .map(([k, a]) => `${k}: ${pct(a.coverage_pct)} (n=${a.n})`).join(" · ");
+  } catch { /* best-effort */ }
+}
+document.querySelector("#marketFilter").addEventListener("change", () => { load(); loadModels(); loadRelative(); loadEarnCov(); loadCal(); });
 document.querySelector("#sourceFilter").addEventListener("change", load);
 document.querySelector("#backfillBtn").addEventListener("click", async () => {
   document.querySelector("#status").textContent = "Backfilling from history…";
@@ -80,3 +92,4 @@ load();
 loadModels();
 loadRelative();
 loadEarnCov();
+loadCal();

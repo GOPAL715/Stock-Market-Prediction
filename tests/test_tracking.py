@@ -4,7 +4,7 @@ import unittest
 from app import create_app
 from db import Store
 from market import MarketEngine
-from tracking import backfill, evaluate, relative_accuracy
+from tracking import backfill, evaluate, interval_calibration, relative_accuracy
 
 
 class TestTracking(unittest.TestCase):
@@ -153,6 +153,18 @@ class TestAccuracyApi(unittest.TestCase):
         self.assertIn("US", cache)
         self.assertIn("IN", cache)
         self.assertFalse(fn())  # fresh + throttled
+
+    def test_interval_calibration(self):
+        out = interval_calibration(self.market, ["AAPL"])
+        self.assertEqual(out["target_pct"], 80)
+        for h in ("1", "30", "90"):
+            row = out["by_horizon"][h]
+            self.assertGreater(row["n"], 0, h)
+            self.assertTrue(0 <= row["coverage_pct"] <= 100)
+        data = self.client.get("/api/interval-calibration?market=IN").get_json()
+        self.assertGreater(data["overall"]["n"], 0)
+        self.assertEqual(self.client.get(
+            "/api/interval-calibration?market=XX").status_code, 400)
 
     def test_accuracy_page_loads(self):
         self.assertEqual(self.client.get("/accuracy").status_code, 200)

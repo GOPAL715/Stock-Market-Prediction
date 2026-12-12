@@ -304,6 +304,40 @@ def earnings_coverage(engine, histories, surprises=None):
     return {"by_horizon": by_horizon, "overall": overall}
 
 
+def interval_calibration(engine, symbols=None):
+    """Coverage of the nominal 80% forecast intervals at walk-forward
+    origins, by horizon and by predicted confidence label."""
+    by_h = {h: [] for h in HORIZONS}
+    by_conf = {}
+    for symbol in [s.upper() for s in (symbols or engine.symbols())]:
+        dated = engine.dated_closes(symbol)
+        if not dated:
+            continue
+        closes = [c for _, c in dated]
+        start = max(MIN_TRAIN, len(closes) - LOOKBACK)
+        for idx in range(start, len(closes) - max(HORIZONS), STEP):
+            try:
+                p = predict_symbol(symbol, closes[: idx + 1])
+            except ValueError:
+                continue
+            for e in p["predictions"]:
+                h = e["horizon_days"]
+                covered = e["low"] <= closes[idx + h] <= e["high"]
+                by_h[h].append(covered)
+                by_conf.setdefault(p["confidence"], []).append(covered)
+
+    def summ(items):
+        return {"n": len(items),
+                "coverage_pct": round(sum(items) / len(items) * 100, 1) if items else None}
+
+    return {
+        "by_horizon": {str(h): summ(by_h[h]) for h in HORIZONS},
+        "by_confidence": {k: summ(v) for k, v in sorted(by_conf.items())},
+        "overall": summ([c for h in HORIZONS for c in by_h[h]]),
+        "target_pct": 80,
+    }
+
+
 def _aggregate(items):
     """items: list of dicts with correct(bool), ape, err — summarise."""
     matured = len(items)

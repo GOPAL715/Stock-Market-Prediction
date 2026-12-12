@@ -32,7 +32,7 @@ from prediction import HORIZONS, predict_symbol
 from tracking import backfill as backfill_predictions
 from tracking import evaluate as evaluate_log
 from tracking import (compare_snapshots, earnings_coverage,
-                      log_live_predictions, model_accuracy,
+                      interval_calibration, log_live_predictions, model_accuracy,
                       relative_accuracy, rows_from_payload)
 
 
@@ -1362,6 +1362,22 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         if market_filter not in {"ALL", "US", "IN"}:
             return jsonify(error="market must be ALL, US or IN"), 400
         return jsonify(cached_earnings_coverage(market_filter))
+
+    _cal_cache = {}
+
+    @app.get("/api/interval-calibration")
+    def api_interval_calibration():
+        market_filter = request.args.get("market", "ALL").upper()
+        if market_filter not in {"ALL", "US", "IN"}:
+            return jsonify(error="market must be ALL, US or IN"), 400
+        hit = _cal_cache.get(market_filter)
+        if hit and hit[0] > time.time():
+            return jsonify(hit[1])
+        symbols = [q["symbol"] for q in market.list_all(market=market_filter)]
+        payload = {"market": market_filter,
+                   **interval_calibration(market, symbols)}
+        _cal_cache[market_filter] = (time.time() + 300, payload)
+        return jsonify(payload)
 
     @app.get("/api/relative-accuracy")
     def api_relative_accuracy():
