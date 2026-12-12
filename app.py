@@ -10,8 +10,9 @@ import csv
 import io
 import os
 import re
+import threading
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from flask import (Flask, Response, jsonify, redirect, render_template,
                    request, session, url_for)
@@ -115,13 +116,57 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             return False
         return True
 
+    _fund_state = {"running": False}
+
+    def fundamentals_due(max_age_hours=24):
+        cutoff = datetime.now() - timedelta(hours=max_age_hours)
+        for symbol in market.symbols():
+            row = fund_data.get(symbol)
+            if not row or not row.get("fetched_at"):
+                return True
+            try:
+                if datetime.fromisoformat(row["fetched_at"]) < cutoff:
+                    return True
+            except ValueError:
+                return True
+        return False
+
+    def maybe_refresh_fundamentals(force=False, threaded=False):
+        """Refresh fundamentals when missing/stale (>24h). Background ticks
+        run it on a thread so a ~20s Yahoo fetch never stalls the loop."""
+        if _fund_state["running"]:
+            return False
+        if not force and not fundamentals_due():
+            return False
+
+        def work():
+            try:
+                fetcher = fundamentals_fetcher or _fetch_fundamentals_yahoo
+                quotes = market.list_all()
+                data = fetcher({q["symbol"]: q["currency"] for q in quotes}) or {}
+                for sym, row in data.items():
+                    fund_data[sym.upper()] = fundamentals_cache.save(sym, row)
+            except Exception:
+                pass
+            finally:
+                _fund_state["running"] = False
+
+        if threaded:
+            _fund_state["running"] = True
+            threading.Thread(target=work, daemon=True).start()
+        else:
+            work()
+        return True
+
     def _on_tick():
         evaluate_alerts_now()
         maybe_log_live_predictions()
+        maybe_refresh_fundamentals(threaded=True)
 
     market.on_tick = _on_tick
     app.config["EVALUATE_ALERTS"] = evaluate_alerts_now
     app.config["LOG_LIVE_PREDICTIONS"] = maybe_log_live_predictions
+    app.config["REFRESH_FUNDAMENTALS"] = maybe_refresh_fundamentals
     if start_live:
         market.start()
 

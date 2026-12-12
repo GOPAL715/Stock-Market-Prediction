@@ -62,6 +62,25 @@ class TestFundamentals(unittest.TestCase):
         self.assertEqual(pes[:2], [30.0, 20.0])
         self.assertIsNone(pes[-1])
 
+    def test_scheduled_refresh_due_logic(self):
+        from datetime import datetime
+
+        from market import UNIVERSE
+
+        app = self.client.application
+        fn = app.config["REFRESH_FUNDAMENTALS"]
+        data = app.config["FUNDAMENTALS"]
+        # Nothing cached yet -> due, refresh runs (synchronously here).
+        self.assertTrue(fn())
+        self.assertTrue(data["AAPL"]["market_cap"] == FAKE["AAPL"]["market_cap"])
+        # Mark every symbol freshly fetched -> not due.
+        for sym in UNIVERSE:
+            data[sym] = {"fetched_at": datetime.now().isoformat()}
+        self.assertFalse(fn())
+        # One stale entry makes it due again.
+        data["AAPL"] = {"fetched_at": "2000-01-01T00:00:00"}
+        self.assertTrue(fn())
+
     def test_screener_fundamentals_validation(self):
         for qs in ("min_pe=30&max_pe=10", "min_market_cap=9e12&max_market_cap=1e12",
                    "min_pe=abc"):
