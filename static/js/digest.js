@@ -90,7 +90,19 @@ document.querySelector("#snapshotBtn").addEventListener("click", async () => {
   msg.textContent = res.ok ? "Snapshot saved." : "Could not save snapshot.";
   loadCompare();
 });
+async function loadEarningsUpcoming() {
+  try {
+    const d = await (await fetch("/api/earnings/upcoming?days=30")).json();
+    document.querySelector("#earnUpcomingRows").innerHTML = (d.upcoming || []).length
+      ? d.upcoming.map((r) => `<tr>
+          <td><a href="/stock/${r.symbol}">${r.symbol}</a></td><td>${r.name}</td>
+          <td>${r.country === "IN" ? "India" : "US"}</td><td>${r.next_date}</td>
+          <td>${r.days_to}d</td><td>${r.eps_estimate ?? "—"}</td></tr>`).join("")
+      : "<tr><td colspan='6'>No earnings in the next 30 days (from cache).</td></tr>";
+  } catch { /* section is best-effort */ }
+}
 document.querySelector("#horizonSelect").addEventListener("change", load);
 document.querySelector("#printBtn").addEventListener("click", () => window.print());
 load();
 loadCompare();
+loadEarningsUpcoming();

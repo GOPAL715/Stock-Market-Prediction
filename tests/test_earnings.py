@@ -146,5 +146,11 @@ class TestEarnings(unittest.TestCase):
             "/api/earnings/upcoming?days=-1").status_code, 400)
 
 
+    def test_digest_page_has_earnings_section(self):
+        body = self.client.get("/digest").get_data(as_text=True)
+        self.assertIn("Upcoming earnings (30d)", body)
+        self.assertIn("earnUpcomingRows", body)
+
+
 if __name__ == "__main__":
     unittest.main()
