@@ -33,6 +33,15 @@ async function load() {
         <td>${fmt(h.predicted_value, h.currency)}</td><td>${h.signal}</td></tr>`).join("")
     : "<tr><td colspan='7'>No holdings.</td></tr>";
 
+  document.querySelector("#leaderRows").innerHTML = (d.sector_leaders || []).length
+    ? d.sector_leaders.map((r) => `<tr><td>${r.sector}</td>
+        <td>${r.country === "IN" ? "India" : "US"}</td>
+        <td><a href="/stock/${r.symbol}">${r.symbol}</a></td><td>${r.name}</td>
+        <td class="${r.relative_change_pct >= 0 ? "up" : "down"}">${sign(r.relative_change_pct)}%</td>
+        <td class="${r.change_pct >= 0 ? "up" : "down"}">${sign(r.change_pct)}%</td>
+        <td>${r.signal}</td></tr>`).join("")
+    : "<tr><td colspan='7'>No sector groups with enough peers.</td></tr>";
+
   const a = d.accuracy;
   document.querySelector("#accuracySummary").innerHTML = [
     card("Predictions logged", a.total),
@@ -62,6 +71,8 @@ async function loadCompare() {
       card("Accuracy change", a.delta_pct_points == null ? "—" : sign(a.delta_pct_points) + " pts"),
       card("Added to watchlist", c.added.join(", ") || "—"),
       card("Removed", c.removed.join(", ") || "—"),
+      card("Sector leader changes",
+        (c.sector_leaders || []).filter((l) => l.prev_symbol !== l.curr_symbol).length),
     ].join("");
     rows.innerHTML = c.watchlist.length
       ? c.watchlist.map((r) => `<tr><td>${r.symbol}</td>

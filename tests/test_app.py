@@ -109,6 +109,12 @@ class TestApp(unittest.TestCase):
         self.assertEqual([h["symbol"] for h in data["portfolio_forecast"]["holdings"]],
                          ["RELIANCE"])
         self.assertIn("matured", data["accuracy"])
+        # Leaders: one per (sector, market) group with >=2 peers available.
+        leaders = data["sector_leaders"]
+        self.assertEqual(len(leaders), 4)
+        self.assertTrue(all(l["relative_change_pct"] is not None for l in leaders))
+        vals = [l["relative_change_pct"] for l in leaders]
+        self.assertEqual(vals, sorted(vals, reverse=True))
         self.assertEqual(self.client.get("/api/digest?horizon=3").status_code, 400)
         self.assertEqual(self.client.get("/digest").status_code, 200)
 

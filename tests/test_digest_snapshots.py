@@ -17,6 +17,12 @@ class TestCompareSnapshots(unittest.TestCase):
                 {"symbol": "TSLA", "change_pct_30d": -1.0, "signal": "Bearish"},
             ],
             "portfolio_forecast": {"by_currency": {"USD": {"predicted_value": 100.0}}},
+            "sector_leaders": [
+                {"sector": "Technology", "country": "US", "symbol": "MSFT",
+                 "relative_change_pct": 3.0},
+                {"sector": "Finance", "country": "IN", "symbol": "SBIN",
+                 "relative_change_pct": 1.0},
+            ],
             "accuracy": {"directional_accuracy_pct": 50.0, "mape_pct": 8.0},
         }
         cur = {
@@ -26,6 +32,10 @@ class TestCompareSnapshots(unittest.TestCase):
                 {"symbol": "NVDA", "change_pct_30d": 1.0, "signal": "Bullish"},
             ],
             "portfolio_forecast": {"by_currency": {"USD": {"predicted_value": 110.0}}},
+            "sector_leaders": [
+                {"sector": "Technology", "country": "US", "symbol": "AAPL",
+                 "relative_change_pct": 5.0},
+            ],
             "accuracy": {"directional_accuracy_pct": 55.0, "mape_pct": 7.0},
         }
         out = compare_snapshots(prev, cur)
@@ -34,6 +44,11 @@ class TestCompareSnapshots(unittest.TestCase):
         self.assertEqual(out["watchlist"][0]["delta_pct_points"], 1.5)
         self.assertEqual(out["portfolio_by_currency"]["USD"]["delta"], 10.0)
         self.assertEqual(out["accuracy"]["delta_pct_points"], 5.0)
+        leaders = {(l["sector"], l["country"]): l for l in out["sector_leaders"]}
+        self.assertEqual(leaders[("Technology", "US")]["delta_pct_points"], 2.0)
+        self.assertEqual(leaders[("Technology", "US")]["curr_symbol"], "AAPL")
+        self.assertIsNone(leaders[("Finance", "IN")]["curr_symbol"])
+        self.assertIsNone(leaders[("Finance", "IN")]["delta_pct_points"])
 
 
 class TestDigestSnapshots(unittest.TestCase):

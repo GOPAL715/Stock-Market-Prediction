@@ -150,6 +150,23 @@ def compare_snapshots(prev, cur):
             "prev_predicted_value": p, "curr_predicted_value": c,
             "delta": round(c - p, 2) if p is not None and c is not None else None,
         }
+    prev_l = {(l["sector"], l["country"]): l for l in prev.get("sector_leaders", [])}
+    cur_l = {(l["sector"], l["country"]): l for l in cur.get("sector_leaders", [])}
+    leaders = []
+    for key in sorted(set(prev_l) | set(cur_l)):
+        p, c = prev_l.get(key), cur_l.get(key)
+        delta = None
+        if p and c and p.get("relative_change_pct") is not None \
+                and c.get("relative_change_pct") is not None:
+            delta = round(c["relative_change_pct"] - p["relative_change_pct"], 2)
+        leaders.append({
+            "sector": key[0], "country": key[1],
+            "prev_symbol": p["symbol"] if p else None,
+            "curr_symbol": c["symbol"] if c else None,
+            "prev_relative_change_pct": p.get("relative_change_pct") if p else None,
+            "curr_relative_change_pct": c.get("relative_change_pct") if c else None,
+            "delta_pct_points": delta,
+        })
     pa, ca = prev.get("accuracy") or {}, cur.get("accuracy") or {}
 
     def _delta(a, b):
@@ -158,6 +175,7 @@ def compare_snapshots(prev, cur):
     return {
         "from": prev.get("generated_at"), "to": cur.get("generated_at"),
         "watchlist": watchlist,
+        "sector_leaders": leaders,
         "added": sorted(set(cur_w) - set(prev_w)),
         "removed": sorted(set(prev_w) - set(cur_w)),
         "portfolio_by_currency": portfolio,

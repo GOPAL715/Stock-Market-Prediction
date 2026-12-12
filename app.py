@@ -164,6 +164,31 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             work()
         return True
 
+    def sector_leaders(horizon=30):
+        """Strongest vs-sector performer per (sector, market) group."""
+        groups = {}
+        for quote in market.list_all():
+            try:
+                p = get_prediction(quote["symbol"])
+            except ValueError:
+                continue
+            rel = ((p.get("sector_relative") or {}).get("by_horizon") or {}).get(str(horizon))
+            if not rel:
+                continue
+            cand = {
+                "sector": quote["sector"], "country": quote["country"],
+                "symbol": quote["symbol"], "name": quote["name"],
+                "relative_change_pct": rel["relative_change_pct"],
+                "signal": rel["signal"],
+                "change_pct": next(e["change_pct"] for e in p["predictions"]
+                                   if e["horizon_days"] == horizon),
+            }
+            key = (quote["sector"], quote["country"])
+            if key not in groups or cand["relative_change_pct"] > groups[key]["relative_change_pct"]:
+                groups[key] = cand
+        return sorted(groups.values(),
+                      key=lambda r: r["relative_change_pct"], reverse=True)
+
     def build_digest_payload(user_id, horizon=30):
         rows = store.prediction_log(user_id=user_id)
         symbols = {r["symbol"] for r in rows}
@@ -175,6 +200,7 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             "horizon_days": horizon,
             "watchlist": watchlist_digest_rows(user_id=user_id),
             "portfolio_forecast": portfolio_forecast_result(horizon, user_id=user_id),
+            "sector_leaders": sector_leaders(horizon),
             "accuracy": {
                 "total": ev["total"], "matured": ev["matured"],
                 "pending": ev["pending"],
@@ -1240,21 +1266,9 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             horizon = None
         if horizon not in HORIZONS:
             return jsonify(error=f"horizon must be one of {list(HORIZONS)}"), 400
-        accuracy, err = accuracy_result()
-        if err:
-            return err
-        return jsonify(
-            generated_at=datetime.now().isoformat(timespec="seconds"),
-            horizon_days=horizon,
-            watchlist=watchlist_digest_rows(),
-            portfolio_forecast=portfolio_forecast_result(horizon),
-            accuracy={
-                "total": accuracy["total"], "matured": accuracy["matured"],
-                "pending": accuracy["pending"],
-                "directional_accuracy_pct": accuracy["directional_accuracy_pct"],
-                "mape_pct": accuracy["mape_pct"],
-            },
-        )
+        if store.prediction_log_count(user_id=current_user_id()) == 0:
+            backfill_predictions(market, store)  # seed history on first use
+        return jsonify(build_digest_payload(current_user_id(), horizon))
 
     # -- API: digest snapshots -------------------------------------------------------
     @app.post("/api/digests/snapshot")
