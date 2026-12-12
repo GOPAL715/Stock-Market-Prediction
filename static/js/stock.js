@@ -63,6 +63,7 @@ async function loadPrediction() {
     <p class="muted">RSI(14): ${ind.rsi_14} · SMA50: ${fmt(ind.sma_50, p.currency)} ·
        SMA200: ${fmt(ind.sma_200, p.currency)} · Volatility (ann.): ${ind.volatility_30d_annualized_pct}% ·
        Trend: ${ind.trend}</p>
+    ${p.sector_relative ? `<p class="muted">Vs ${p.sector_relative.sector} peers (30d): <strong class="${p.sector_relative.by_horizon["30"].relative_change_pct >= 0 ? "up" : "down"}">${sign(p.sector_relative.by_horizon["30"].relative_change_pct)}%</strong> (${p.sector_relative.signal_30d} vs basket of ${p.sector_relative.peers.length})</p>` : ""}
     <p class="muted">${p.method} ${p.disclaimer}</p>`;
 }
 async function loadQuote() {

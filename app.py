@@ -222,6 +222,43 @@ def create_app(db_path="stock.db", market=None, start_live=True,
     # Predictions are recomputed at most once a minute per symbol
     # (live ticks arrive every few seconds; a forecast need not chase them).
     _pred_cache = {}
+    _sector_cache = {}
+
+    def enrich_sector_relative(symbol, payload, quote):
+        """Add 'sector_relative': predicted out/underperformance vs the
+        equal-weight basket of same-sector peers in the same market."""
+        try:
+            closes, peers = market.peer_basket_closes(symbol)
+            if not closes:
+                payload["sector_relative"] = None
+                return payload
+            key = (quote["sector"], quote["country"], symbol)
+            hit = _sector_cache.get(key)
+            if hit and hit[0] > time.time():
+                basket = hit[1]
+            else:
+                basket = predict_symbol("SECTOR", closes)
+                _sector_cache[key] = (time.time() + 60, basket)
+            rel_by_h = {}
+            for e in payload["predictions"]:
+                h = e["horizon_days"]
+                be = next(x for x in basket["predictions"]
+                          if x["horizon_days"] == h)
+                rel = round(((1 + e["change_pct"] / 100)
+                             / (1 + be["change_pct"] / 100) - 1) * 100, 2)
+                sig = ("Outperform" if rel > 1 else
+                       "Underperform" if rel < -1 else "Neutral")
+                rel_by_h[str(h)] = {
+                    "sector_predicted_change_pct": be["change_pct"],
+                    "relative_change_pct": rel, "signal": sig,
+                }
+            payload["sector_relative"] = {
+                "sector": quote["sector"], "peers": peers,
+                "by_horizon": rel_by_h, "signal_30d": rel_by_h["30"]["signal"],
+            }
+        except Exception:
+            payload["sector_relative"] = None
+        return payload
 
     def get_prediction(symbol):
         hit = _pred_cache.get(symbol)
@@ -230,6 +267,7 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         quote = market.get(symbol)
         payload = predict_symbol(symbol, market.closes(symbol),
                                  quote["price"], quote=quote)
+        payload = enrich_sector_relative(symbol, payload, quote)
         try:  # log the live forecast for later accuracy scoring (best-effort)
             dated = market.dated_closes(symbol)
             if dated:
@@ -758,6 +796,7 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         confidence = request.args.get("confidence", "any").lower()
         trend = request.args.get("trend", "any").lower()
         sector = request.args.get("sector", "any").lower()
+        relative = request.args.get("relative_signal", "any").lower()
         sort = request.args.get("sort", "change_pct")
         order = request.args.get("order", "desc")
         if horizon not in HORIZONS:
@@ -770,6 +809,9 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             return jsonify(error="confidence must be any, High, Medium or Low"), 400
         if sector != "any" and sector not in {s.lower() for s in market.sectors()}:
             return jsonify(error=f"sector must be any or one of {market.sectors()}"), 400
+        if relative not in {"any", "outperform", "underperform", "neutral"}:
+            return jsonify(error="relative_signal must be any, Outperform, "
+                                 "Underperform or Neutral"), 400
         if sort not in {"change_pct", "price", "rsi_14", "day_change_pct",
                         "market_cap", "pe_ratio"}:
             return jsonify(error="sort must be change_pct, price, rsi_14, "
@@ -803,6 +845,9 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             if trend != "any" and ind["trend"].lower() != trend:
                 continue
             if sector != "any" and quote["sector"].lower() != sector:
+                continue
+            rel = ((p.get("sector_relative") or {}).get("by_horizon") or {}).get(str(horizon))
+            if relative != "any" and (rel is None or rel["signal"].lower() != relative):
                 continue
             if min_rsi is not None and ind["rsi_14"] < min_rsi:
                 continue
@@ -841,6 +886,8 @@ def create_app(db_path="stock.db", market=None, start_live=True,
                 "market_cap": fund.get("market_cap"),
                 "pe_ratio": fund.get("pe_ratio"),
                 "dividend_yield": fund.get("dividend_yield"),
+                "sector_relative_change_pct": rel["relative_change_pct"] if rel else None,
+                "sector_relative_signal": rel["signal"] if rel else None,
                 "data_source": quote["data_source"], "real": quote["real"],
             })
         if sort in {"market_cap", "pe_ratio"}:  # unknowns last, either direction

@@ -27,6 +27,12 @@ change and trend. Runs on the same ensemble forecasts as the Predictions page.</
     <option>Energy</option><option>Automotive</option><option>Healthcare</option>
     <option>Conglomerate</option>
   </select>
+  <select name="relative_signal">
+    <option value="any">Any vs-sector signal</option>
+    <option value="outperform">Outperform peers</option>
+    <option value="underperform">Underperform peers</option>
+    <option value="neutral">Neutral vs peers</option>
+  </select>
   <select name="confidence">
     <option value="any">Any confidence</option>
     <option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option>
@@ -65,9 +71,9 @@ change and trend. Runs on the same ensemble forecasts as the Predictions page.</
 <table class="stocks">
   <thead><tr>
     <th>Symbol</th><th>Company</th><th>Sector</th><th>Market</th><th>Price</th><th>Day %</th>
-    <th>Predicted %</th><th>Signal</th><th>RSI</th><th>Trend</th><th>Confidence</th><th>Mkt cap</th><th>P/E</th>
+    <th>Predicted %</th><th>Signal</th><th>RSI</th><th>Trend</th><th>Confidence</th><th>Mkt cap</th><th>P/E</th><th>Vs sector</th>
   </tr></thead>
-  <tbody id="rows"><tr><td colspan="13">Running screener…</td></tr></tbody>
+  <tbody id="rows"><tr><td colspan="14">Running screener…</td></tr></tbody>
 </table>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='js/screener.js') }}"></script>{% endblock %}

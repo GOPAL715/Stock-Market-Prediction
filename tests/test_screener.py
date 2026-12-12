@@ -59,6 +59,25 @@ class TestScreenerApi(unittest.TestCase):
                             for r in india_fin["results"]))
         self.assertEqual(self.get("sector=Wizardry").status_code, 400)
 
+    def test_sector_relative(self):
+        p = self.client.get("/api/stocks/AAPL/prediction").get_json()
+        rel = p["sector_relative"]
+        self.assertIsNotNone(rel)
+        self.assertEqual(rel["sector"], "Technology")
+        self.assertEqual(set(rel["by_horizon"]), {"1", "7", "30", "90"})
+        self.assertIn(rel["signal_30d"], {"Outperform", "Underperform", "Neutral"})
+        # Single-name sector/market group -> no relative signal.
+        p2 = self.client.get("/api/stocks/RELIANCE/prediction").get_json()
+        self.assertIsNone(p2["sector_relative"])
+        # Filter consistency: outperform set from unfiltered == filtered set.
+        all_rows = self.get().get_json()["results"]
+        expected = {r["symbol"] for r in all_rows
+                    if r["sector_relative_signal"] == "Outperform"}
+        got = {r["symbol"] for r in
+               self.get("relative_signal=outperform").get_json()["results"]}
+        self.assertEqual(expected, got)
+        self.assertEqual(self.get("relative_signal=hot").status_code, 400)
+
     def test_screener_page_loads(self):
         self.assertEqual(self.client.get("/screener").status_code, 200)
 

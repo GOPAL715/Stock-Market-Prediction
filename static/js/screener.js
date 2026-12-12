@@ -18,7 +18,7 @@ async function run() {
   document.querySelector("#count").textContent =
     `${data.count} match${data.count === 1 ? "" : "es"} · ${data.horizon_days}d horizon`;
   const rows = document.querySelector("#rows");
-  rows.innerHTML = data.results.length ? "" : "<tr><td colspan='13'>No stocks match these filters.</td></tr>";
+  rows.innerHTML = data.results.length ? "" : "<tr><td colspan='14'>No stocks match these filters.</td></tr>";
   for (const r of data.results) {
     const tr = document.createElement("tr");
     tr.innerHTML = `
@@ -28,7 +28,8 @@ async function run() {
       <td class="${r.change_pct >= 0 ? "up" : "down"}">${sign(r.change_pct)}%</td>
       <td class="${r.signal === "Bullish" ? "up" : r.signal === "Bearish" ? "down" : ""}">${r.signal}</td>
       <td>${r.rsi_14}</td><td>${r.trend}</td><td>${r.confidence}</td>
-      <td>${fmtCompact(r.market_cap, r.currency)}</td><td>${r.pe_ratio ?? "—"}</td>`;
+      <td>${fmtCompact(r.market_cap, r.currency)}</td><td>${r.pe_ratio ?? "—"}</td>
+      <td>${r.sector_relative_signal ? `${sign(r.sector_relative_change_pct)}%` : "—"}</td>`;
     rows.appendChild(tr);
   }
 }

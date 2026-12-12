@@ -42,6 +42,18 @@ class TestMarketEngine(unittest.TestCase):
             self.market.tick()
         self.assertNotEqual(before, self.market.get("NVDA")["price"])
 
+    def test_peer_basket(self):
+        closes, peers = self.market.peer_basket_closes("AAPL")
+        self.assertEqual(len(peers), 8)  # other US Technology names
+        self.assertNotIn("AAPL", peers)
+        self.assertEqual(len(closes), 1835)
+        self.assertAlmostEqual(closes[0], 100.0, places=3)
+        self.assertTrue(all(c > 0 for c in closes[:50]))
+        # RELIANCE is the only India Energy name -> no peer basket.
+        closes, peers = self.market.peer_basket_closes("RELIANCE")
+        self.assertIsNone(closes)
+        self.assertEqual(peers, [])
+
     def test_universe_currencies(self):
         self.assertEqual(UNIVERSE["RELIANCE"][2], "INR")
         self.assertEqual(UNIVERSE["AAPL"][2], "USD")

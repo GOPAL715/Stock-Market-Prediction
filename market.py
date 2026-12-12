@@ -321,6 +321,28 @@ class MarketEngine:
         return [((today - timedelta(days=n - 1 - i)).isoformat(), c)
                 for i, c in enumerate(closes)]
 
+    def peer_basket_closes(self, symbol):
+        """Equal-weight peer-basket closes (base 100) for a symbol's sector
+        peers in the same market (excl. itself), aligned on common dates.
+        Returns (closes_or_None, peer_symbols)."""
+        symbol = symbol.upper()
+        if symbol not in UNIVERSE:
+            return None, []
+        sector, currency = UNIVERSE[symbol][1], UNIVERSE[symbol][2]
+        peers = [s for s in UNIVERSE
+                 if s != symbol and UNIVERSE[s][1] == sector
+                 and UNIVERSE[s][2] == currency]
+        if len(peers) < 2:
+            return None, peers
+        maps = [dict(self.dated_closes(p)) for p in peers]
+        common = sorted(set.intersection(*[set(m) for m in maps]))
+        if len(common) < 340:  # prediction needs ~340 sessions minimum
+            return None, peers
+        base = {p: m[common[0]] for p, m in zip(peers, maps)}
+        closes = [round(sum(m[d] / base[p] for p, m in zip(peers, maps))
+                         / len(peers) * 100, 4) for d in common]
+        return closes, peers
+
     def list_all(self, query="", sort="change_pct", order="desc", market="ALL"):
         q = (query or "").strip().upper()
         market = (market or "ALL").strip().upper()
