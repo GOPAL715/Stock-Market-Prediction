@@ -345,9 +345,9 @@ def create_app(db_path="stock.db", market=None, start_live=True,
 
     def enrich_earnings(symbol, payload):
         """Add 'earnings': next/last results dates, which horizons cross the
-        next one, and widen those horizons' intervals by 1.5x in log space
-        when earnings fall inside them or were reported within 7 days
-        (event risk makes the usual interval too narrow)."""
+        next one, and widen those horizons' intervals (log space, factor
+        calibrated to the stock's historical EPS surprise magnitude) when
+        earnings fall inside them or were reported within 7 days."""
         row = earnings_data.get(symbol.upper()) or {}
         today = datetime.now().date()
 
@@ -365,6 +365,11 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             payload["earnings"] = None
             return payload
         post_window = days_since is not None and days_since <= 7
+        # Calibrate widening to this stock's historical surprise magnitude:
+        # ±5% avg surprise -> 1.5x (the previous flat factor), ±2% -> 1.25x,
+        # ±10%+ -> 2x. No surprise history -> default 1.5x.
+        sur = row.get("avg_abs_surprise_pct")
+        factor = 1 + min(1.0, max(0.25, sur / 10)) if sur is not None else 1.5
         payload["earnings"] = {
             "next_date": row.get("next_earnings_date"),
             "days_to": days_to,
@@ -374,6 +379,7 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             "last_surprise_pct": row.get("last_surprise_pct"),
             "avg_abs_surprise_pct": row.get("avg_abs_surprise_pct"),
             "post_earnings_window": post_window,
+            "widening_factor": round(factor, 2),
             "crosses_horizon": {str(h): days_to is not None and days_to <= h
                                 for h in HORIZONS},
         }
@@ -381,10 +387,11 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             crossing = days_to is not None and days_to <= e["horizon_days"]
             e["earnings_risk"] = ("post-earnings" if post_window
                                   else "earnings in horizon" if crossing else None)
+            e["earnings_widening_factor"] = round(factor, 2)
             if (post_window or crossing) and e["low"] > 0 and e["predicted_price"] > 0:
                 pred = e["predicted_price"]
-                e["low"] = round(pred * math.exp(math.log(e["low"] / pred) * 1.5), 2)
-                e["high"] = round(pred * math.exp(math.log(e["high"] / pred) * 1.5), 2)
+                e["low"] = round(pred * math.exp(math.log(e["low"] / pred) * factor), 2)
+                e["high"] = round(pred * math.exp(math.log(e["high"] / pred) * factor), 2)
         return payload
 
     def get_prediction(symbol):
