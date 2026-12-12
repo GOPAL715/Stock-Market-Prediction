@@ -1,0 +1,66 @@
+"""End-to-end smoke test on a throwaway DB (simulated market, offline).
+
+Exercises: auth -> watchlist -> portfolio -> alert(+notification) ->
+prediction -> screener -> digest snapshot/compare -> export/import ->
+CSV report -> backtest. Prints PASS lines; exits non-zero on failure.
+"""
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from app import create_app  # noqa: E402
+from market import MarketEngine  # noqa: E402
+
+
+def check(name, cond):
+    print(("PASS " if cond else "FAIL ") + name)
+    if not cond:
+        raise SystemExit(f"smoke failed: {name}")
+
+
+def main():
+    db = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+    db.close()
+    app = create_app(db_path=db.name, market=MarketEngine(), start_live=False)
+    c = app.test_client()
+    check("health public", c.get("/api/health").status_code == 200)
+    check("unauth stocks blocked", c.get("/api/stocks").status_code == 401)
+    c.post("/register", data={"username": "smoke", "password": "password123"})
+    check("home after register", c.get("/").status_code == 200)
+    c.post("/api/watchlist", json={"symbol": "AAPL"})
+    c.post("/api/portfolio", json={"symbol": "AAPL", "qty": 2, "buy_price": 100})
+    price = c.get("/api/stocks/NVDA").get_json()["price"]
+    c.post("/api/alerts", json={"symbol": "NVDA", "condition": "below",
+                                "target_price": round(price * 2, 2)})
+    notes = c.get("/api/notifications").get_json()
+    check("alert notification created", any(n["kind"] == "price_alert"
+                                           for n in notes["notifications"]))
+    pred = c.get("/api/stocks/AAPL/prediction").get_json()
+    check("prediction payload", pred["symbol"] == "AAPL" and len(pred["predictions"]) == 4)
+    scr = c.get("/api/screener?sector=Technology").get_json()
+    check("screener sector filter", scr["count"] >= 1
+          and all(r["sector"] == "Technology" for r in scr["results"]))
+    snap = c.post("/api/digests/snapshot")
+    check("digest snapshot", snap.status_code == 201)
+    comp = c.get("/api/digests/compare").get_json()
+    check("digest compare shape", "current" in comp and "comparison" in comp)
+    bt = c.get("/api/stocks/AAPL/backtest?fast=10&slow=30").get_json()
+    check("backtest", "final_value" in bt and len(bt["equity"]) > 10)
+    csv_res = c.get("/api/reports/portfolio.csv")
+    check("portfolio csv", csv_res.status_code == 200 and "AAPL" in csv_res.get_data(as_text=True))
+    exported = c.get("/api/export").get_json()
+    check("export contains watchlist", exported["watchlist"] == ["AAPL"])
+
+    db2 = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+    db2.close()
+    c2 = create_app(db_path=db2.name, market=MarketEngine(), start_live=False).test_client()
+    c2.post("/register", data={"username": "smoke2", "password": "password123"})
+    out = c2.post("/api/import", json=exported).get_json()
+    check("import roundtrip", out["watchlist_added"] == 1 and out["holdings_imported"] == 1)
+    print("SMOKE OK")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
