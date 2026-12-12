@@ -131,6 +131,7 @@ class MarketEngine:
         self._dates = {s: None for s in UNIVERSE}
         self._ohlc = {s: None for s in UNIVERSE}  # real OHLC rows when available
         self._defer_thread = None  # background stale-cache refresh, if any
+        self._dated_cache = {}
         self._tick_count = 0
         self.tick_interval = tick_interval
         self._lock = threading.Lock()
@@ -347,13 +348,20 @@ class MarketEngine:
         closes = self.closes(symbol)
         if closes is None:
             return None
+        cache_key = (len(closes), round(closes[-1], 2), round(sum(closes), 2))
+        cached = self._dated_cache.get(symbol)
+        if cached and cached[0] == cache_key:
+            return list(cached[1])
         dates = self._dates.get(symbol)
         if dates:
-            return list(zip(dates, closes))
-        today = date.today()
-        n = len(closes)
-        return [((today - timedelta(days=n - 1 - i)).isoformat(), c)
-                for i, c in enumerate(closes)]
+            result = list(zip(dates, closes))
+        else:
+            today = date.today()
+            n = len(closes)
+            result = [((today - timedelta(days=n - 1 - i)).isoformat(), c)
+                      for i, c in enumerate(closes)]
+        self._dated_cache[symbol] = (cache_key, result)
+        return list(result)
 
     def peer_basket_dated(self, symbol):
         """[(date, close)] equal-weight peer basket (base 100) for a symbol's

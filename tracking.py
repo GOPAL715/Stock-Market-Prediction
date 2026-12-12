@@ -13,6 +13,7 @@ per symbol.
 """
 
 import bisect
+import copy
 import math
 
 from prediction import HORIZONS, predict_symbol
@@ -118,6 +119,17 @@ def log_live_predictions(engine, store, symbols=None):
 
 
 def model_accuracy(engine, symbols=None):
+    symbols = [s.upper() for s in (symbols or engine.symbols())]
+    key = ("modelacc", tuple(symbols), _engine_fingerprint(engine, symbols))
+    hit = _memo_get(key)
+    if hit is not None:
+        return hit
+    result = _model_accuracy_compute(engine, symbols)
+    _memo_put(key, result)
+    return result
+
+
+def _model_accuracy_compute(engine, symbols=None):
     """Score each ensemble member at the same walk-forward origins used for
     backfilling, per horizon. Computed on demand from price history (the
     caller caches it) — this shows which models earn their weight."""
@@ -217,7 +229,45 @@ def compare_snapshots(prev, cur):
     }
 
 
+_COMPUTE_MEMO = {}
+_COMPUTE_MEMO_MAX = 64
+
+
+def _engine_fingerprint(engine, symbols):
+    parts = []
+    for sym in symbols:
+        dated = engine.dated_closes(sym) or []
+        if dated:
+            closes = [c for _, c in dated]
+            parts.append((sym, len(closes), round(closes[-1], 2), round(sum(closes), 2)))
+        else:
+            parts.append((sym, 0))
+    return hash(tuple(parts))
+
+
+def _memo_get(key):
+    hit = _COMPUTE_MEMO.get(key)
+    return copy.deepcopy(hit) if hit is not None else None
+
+
+def _memo_put(key, value):
+    if len(_COMPUTE_MEMO) >= _COMPUTE_MEMO_MAX:
+        _COMPUTE_MEMO.pop(next(iter(_COMPUTE_MEMO)))
+    _COMPUTE_MEMO[key] = copy.deepcopy(value)
+
+
 def relative_accuracy(engine, symbols=None):
+    symbols = [s.upper() for s in (symbols or engine.symbols())]
+    key = ("relacc", tuple(symbols), _engine_fingerprint(engine, symbols))
+    hit = _memo_get(key)
+    if hit is not None:
+        return hit
+    result = _relative_accuracy_compute(engine, symbols)
+    _memo_put(key, result)
+    return result
+
+
+def _relative_accuracy_compute(engine, symbols):
     """Score sector-relative signals at walk-forward origins: did the stock
     actually outperform its peer basket by the predicted relative amount?
     Returns per-horizon directional accuracy + MAE (percentage points)."""
@@ -333,6 +383,17 @@ def earnings_coverage(engine, histories, surprises=None):
 
 
 def interval_calibration(engine, symbols=None):
+    symbols = [s.upper() for s in (symbols or engine.symbols())]
+    key = ("calibration", tuple(symbols), _engine_fingerprint(engine, symbols))
+    hit = _memo_get(key)
+    if hit is not None:
+        return hit
+    result = _interval_calibration_compute(engine, symbols)
+    _memo_put(key, result)
+    return result
+
+
+def _interval_calibration_compute(engine, symbols=None):
     """Coverage of the nominal 80% forecast intervals at walk-forward
     origins, by horizon and by predicted confidence label."""
     by_h = {h: [] for h in HORIZONS}

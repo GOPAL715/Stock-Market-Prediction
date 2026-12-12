@@ -210,10 +210,20 @@ def _backtest(closes):
     return metrics, weights_by_h[h0], (ens30["rmse_pct"], ens30["directional_accuracy_pct"]), extra
 
 
+_MC_CACHE = {}
+
+
 def monte_carlo_fan(closes, days=90, paths=200, seed=1234):
     """Percentile fan from geometric Brownian motion fitted to the last
-    252 daily log-returns. Deterministic for a given history (fixed seed)."""
+    252 daily log-returns. Deterministic for a given history (fixed seed).
+    Memoized per process (pure function of the closes series)."""
     import random as _random
+
+    _key = (len(closes), round(closes[0], 2) if closes else 0,
+            round(closes[-1], 2) if closes else 0,
+            round(sum(closes), 2), days, paths, seed)
+    if _key in _MC_CACHE:
+        return copy.deepcopy(_MC_CACHE[_key])
 
     rets = _log_returns(closes)[-252:]
     if len(rets) < 60:
@@ -235,6 +245,9 @@ def monte_carlo_fan(closes, days=90, paths=200, seed=1234):
             return round(col[min(paths - 1, max(0, int(q * paths)))], 2)
         out.append({"day": d, "p10": pct(0.10), "p25": pct(0.25),
                     "p50": pct(0.50), "p75": pct(0.75), "p90": pct(0.90)})
+    if len(_MC_CACHE) >= 1024:
+        _MC_CACHE.pop(next(iter(_MC_CACHE)))
+    _MC_CACHE[_key] = copy.deepcopy(out)
     return out
 
 
