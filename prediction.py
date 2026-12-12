@@ -31,10 +31,11 @@ from datetime import datetime
 HORIZONS = (1, 7, 30, 90)
 MAX_HORIZON = max(HORIZONS)
 MODEL_VERSION = "v6-shrinkage-horizon-weights"
-# Long-horizon magnitude shrinkage (A/B on 226 real-data origins, step=10):
-# raw ensemble magnitudes overshoot at 30d/90d; scaling log-change toward
-# zero preserves direction/signals' sign while cutting MAPE materially.
-SHRINK_BY_BUCKET = {30: 0.7, 90: 0.5}
+# Magnitude shrinkage (A/B on 226 real-data origins, step=10): raw ensemble
+# magnitudes overshoot at every horizon; scaling log-change toward zero
+# preserves direction/sign while cutting MAPE. Factors are deliberately
+# conservative vs the sample optimum (~0.3-0.5).
+SHRINK_BY_BUCKET = {1: 0.8, 7: 0.7, 30: 0.7, 90: 0.5}
 WINDOW = 252          # training window (trading days ≈ 1 year)
 BACKTEST_HORIZON = 30
 MODEL_NAMES = ("drift", "linear", "ar1", "momentum", "fastmom")
