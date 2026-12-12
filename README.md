@@ -22,6 +22,8 @@ falling back to simulated prices per symbol if a fetch fails. Set
 - **Screener** — filter all stocks by market (US/India), forecast signal,
   confidence, trend, RSI range, and predicted-change range for any horizon,
   with configurable sorting.
+- **Accounts** — register/login required; watchlist, portfolio, alerts and
+  live prediction logs are per-user (first account claims pre-auth data).
 - **Reports** — one-click CSV downloads (portfolio, forecasts, alerts,
   accuracy) from the respective pages; endpoints under `/api/reports/`.
 - **Forecast accuracy** — every live prediction is logged; historical
