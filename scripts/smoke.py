@@ -47,6 +47,16 @@ def main():
     check("digest compare shape", "current" in comp and "comparison" in comp)
     bt = c.get("/api/stocks/AAPL/backtest?fast=10&slow=30").get_json()
     check("backtest", "final_value" in bt and len(bt["equity"]) > 10)
+    trail = c.post("/api/alerts", json={"symbol": "MSFT", "condition": "trailing",
+                                        "trailing_pct": 10})
+    check("trailing alert creates", trail.status_code == 201
+          and trail.get_json()["condition"] == "trailing")
+    comp = c.get("/api/compare?symbols=AAPL,MSFT&range=6M").get_json()
+    check("compare endpoint", set(comp["returns"]) == {"AAPL", "MSFT"})
+    div = c.get("/api/portfolio/dividend-income").get_json()
+    check("dividend income shape", "by_currency" in div)
+    health = c.get("/api/portfolio/health").get_json()
+    check("portfolio health shape", "by_currency" in health)
     csv_res = c.get("/api/reports/portfolio.csv")
     check("portfolio csv", csv_res.status_code == 200 and "AAPL" in csv_res.get_data(as_text=True))
     exported = c.get("/api/export").get_json()

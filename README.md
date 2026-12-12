@@ -36,10 +36,25 @@ falling back to simulated prices per symbol if a fetch fails. Set
   walk-forward predictions are backfilled from price history and scored
   against actual closes once their horizon matures (directional accuracy,
   MAPE, RMSE overall / by horizon / by market / by symbol).
-- **Price alerts** — above/below target alerts for any US/Indian stock,
-  evaluated on every live tick/refresh (and on read); an alert fires once,
-  then can be reactivated. Quick-alert form on each stock page; nav badge
-  shows the number of watching alerts.
+- **Price alerts** — above/below and **trailing-stop** (% from peak) target
+  alerts for any US/Indian stock, evaluated on every live tick/refresh (and
+  on read); an alert fires once, then can be reactivated (peak resets).
+  Reusable per-user **alert templates**, signal-flip alerts, analyst-target
+  crossing alerts, and ≥5pt prediction-shift alerts ride the same pipeline.
+  Quick-alert form on each stock page; nav badge shows watching alerts.
+- **Portfolio analytics** — sector-allocation donut (per currency + combined
+  USD via cached USDINR), equal-weight drift with suggested trades, risk
+  metrics (volatility/drawdown/beta + reconstructed equity curve),
+  diversification benefit (avg pairwise correlation), health score (HHI),
+  estimated dividend income + upcoming ex-dates, tax-lot buckets, and an
+  SMA backtest + split-half optimizer over the whole portfolio.
+- **Compare & leaderboards** — normalized multi-symbol comparison chart,
+  momentum leaderboards (1/7/30/90d), most-correlated-peer suggestions,
+  correlation-matrix heatmap, market-breadth cards, and a global-indices
+  strip (NIFTY/SENSEX/S&P 500/NASDAQ/USDINR).
+- **Backups** — scheduled daily SQLite backups (30-day retention), automatic
+  safety snapshot before every import, and list/download/restore from the
+  Account page or `scripts/backup.py` CLI.
 - **JSON API** — everything the UI uses is also available over HTTP (below).
 
 ## Run
