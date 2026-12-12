@@ -37,6 +37,7 @@ table.stocks th:nth-child(3), table.stocks td:nth-child(3) { text-align: left; }
           flex-direction: column; gap: .5rem; z-index: 50; }
 .toast { background: var(--panel); border: 1px solid var(--accent); border-radius: 8px;
          padding: .7rem .9rem; max-width: 320px; cursor: pointer; box-shadow: 0 4px 18px rgba(0,0,0,.45); }
+.shortcut-help { cursor: default; z-index: 60; }
 .star { background: none; border: none; font-size: 1.1rem; padding: 0; color: var(--muted); }
 .star.on { color: #e3b341; }
 .cards { display: flex; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.2rem; }

@@ -109,6 +109,7 @@ class TestAuthFlow(unittest.TestCase):
         body = self.client.get("/login").get_data(as_text=True)
         self.assertIn('id="globalSearch"', body)
         self.assertIn('id="globalSymbols"', body)
+        self.assertIn("js/search.js", body)  # includes keyboard shortcuts
 
     def test_theme_toggle_present(self):
         body = self.client.get("/login").get_data(as_text=True)
