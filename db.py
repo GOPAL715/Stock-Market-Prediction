@@ -90,6 +90,12 @@ CREATE TABLE IF NOT EXISTS signal_state (
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (user_id, symbol)
 );
+CREATE TABLE IF NOT EXISTS user_settings (
+    user_id INTEGER NOT NULL DEFAULT 0,
+    key TEXT NOT NULL,
+    value TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (user_id, key)
+);
 CREATE TABLE IF NOT EXISTS screener_presets (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL DEFAULT 0,
@@ -598,6 +604,27 @@ class Store:
         with self._connect() as conn:
             return [r[0] for r in conn.execute(
                 "SELECT DISTINCT user_id FROM watchlist")]
+
+    # -- user settings -----------------------------------------------------------
+    def settings(self, user_id):
+        with self._connect() as conn:
+            return {r["key"]: r["value"] for r in conn.execute(
+                "SELECT key, value FROM user_settings WHERE user_id = ?",
+                (user_id,))}
+
+    def get_setting(self, user_id, key, default=None):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT value FROM user_settings WHERE user_id = ? AND key = ?",
+                (user_id, key)).fetchone()
+        return row[0] if row else default
+
+    def set_setting(self, user_id, key, value):
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO user_settings (user_id, key, value) VALUES (?, ?, ?) "
+                "ON CONFLICT(user_id, key) DO UPDATE SET value = excluded.value",
+                (user_id, key, str(value)))
 
     def alert_reactivate(self, alert_id):
         with self._connect() as conn:

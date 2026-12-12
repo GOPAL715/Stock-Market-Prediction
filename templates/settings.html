@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Settings — Stock Tracker{% endblock %}
+{% block content %}
+<h1>Settings</h1>
+<form id="settingsForm">
+  <dl class="stats">
+    <div><dt>Theme</dt><dd><select name="theme">
+      <option value="dark">Dark</option><option value="light">Light</option></select></dd></div>
+    <div><dt>Base currency</dt><dd><select name="base_currency">
+      <option value="USD">USD</option><option value="INR">INR</option></select></dd></div>
+    <div><dt>Digest frequency</dt><dd><select name="digest_frequency">
+      <option value="immediate">Immediate</option><option value="daily">Daily digest</option>
+      <option value="off">Off (page only)</option></select></dd></div>
+    <div><dt>Default horizon</dt><dd><select name="default_horizon">
+      <option value="1">1 day</option><option value="7">7 days</option>
+      <option value="30">30 days</option><option value="90">90 days</option></select></dd></div>
+  </dl>
+  <p><button type="submit">Save settings</button> <span id="msg" class="muted"></span></p>
+</form>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/settings.js') }}"></script>{% endblock %}

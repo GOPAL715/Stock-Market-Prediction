@@ -30,6 +30,7 @@
       {% if session.get('user_id') %}
       <span class="muted">{{ session.get('username') }}</span>
       <a href="/account">Account</a>
+      <a href="/settings">Settings</a>
       <a href="/logout">Logout</a>
       {% else %}
       <a href="/login">Login</a>

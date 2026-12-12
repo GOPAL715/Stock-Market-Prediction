@@ -2167,6 +2167,37 @@ def create_app(db_path="stock.db", market=None, start_live=True,
                        fetched_at=datetime.fromtimestamp(_index_cache["at"]).isoformat()
                        if _index_cache["at"] else None)
 
+    # -- API: user settings ------------------------------------------------------------
+    SETTING_KEYS = {
+        "theme": {"dark", "light"},
+        "base_currency": {"USD", "INR"},
+        "digest_frequency": {"immediate", "daily", "off"},
+        "default_horizon": {"1", "7", "30", "90"},
+    }
+
+    @app.get("/api/account/settings")
+    def api_settings_get():
+        return jsonify(store.settings(current_user_id()))
+
+    @app.put("/api/account/settings")
+    def api_settings_put():
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict) or not data:
+            return jsonify(error="JSON object of settings expected"), 400
+        for key, value in data.items():
+            if key not in SETTING_KEYS:
+                return jsonify(error=f"Unknown setting: {key}"), 400
+            if str(value) not in SETTING_KEYS[key]:
+                return jsonify(error=f"Invalid value for {key}: {value}"), 400
+        uid = current_user_id()
+        for key, value in data.items():
+            store.set_setting(uid, key, value)
+        return jsonify(store.settings(uid))
+
+    @app.get("/settings")
+    def settings_page():
+        return render_template("settings.html")
+
     @app.errorhandler(404)
     def not_found(_err):
         if request.path.startswith("/api/"):
