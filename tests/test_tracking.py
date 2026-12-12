@@ -4,7 +4,7 @@ import unittest
 from app import create_app
 from db import Store
 from market import MarketEngine
-from tracking import backfill, evaluate
+from tracking import backfill, evaluate, relative_accuracy
 
 
 class TestTracking(unittest.TestCase):
@@ -123,6 +123,28 @@ class TestAccuracyApi(unittest.TestCase):
         csv_body = self.client.get(
             "/api/reports/model-accuracy.csv?market=IN").get_data(as_text=True)
         self.assertIn("momentum", csv_body)
+
+    def test_relative_accuracy_direct(self):
+        out = relative_accuracy(self.market, ["AAPL"])
+        self.assertEqual(out["symbols_scored"], 1)
+        for h in ("1", "7", "30", "90"):
+            row = out["by_horizon"][h]
+            self.assertGreater(row["matured"], 0)
+            self.assertTrue(0 <= row["directional_accuracy_pct"] <= 100)
+        # RELIANCE has no peer basket (only India Energy name).
+        out2 = relative_accuracy(self.market, ["RELIANCE"])
+        self.assertEqual(out2["symbols_scored"], 0)
+        self.assertEqual(out2["overall"]["matured"], 0)
+
+    def test_relative_accuracy_endpoint(self):
+        data = self.client.get("/api/relative-accuracy?market=IN").get_json()
+        # India symbols with >=2 same-sector peers: 5 Finance + 3 Consumer.
+        self.assertEqual(data["symbols_scored"], 8)
+        self.assertEqual(self.client.get(
+            "/api/relative-accuracy?market=XX").status_code, 400)
+        body = self.client.get(
+            "/api/reports/relative-accuracy.csv?market=IN").get_data(as_text=True)
+        self.assertIn("mae_pp", body.splitlines()[0])
 
     def test_accuracy_page_loads(self):
         self.assertEqual(self.client.get("/accuracy").status_code, 200)

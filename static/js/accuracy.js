@@ -47,7 +47,17 @@ async function loadModels() {
       .join("") || "<tr><td colspan='7'>No data.</td></tr>";
   } catch { /* table stays on its loading message */ }
 }
-document.querySelector("#marketFilter").addEventListener("change", () => { load(); loadModels(); });
+async function loadRelative() {
+  const m = document.querySelector("#marketFilter").value;
+  try {
+    const d = await (await fetch(`/api/relative-accuracy?market=${m}`)).json();
+    document.querySelector("#relativeRows").innerHTML = Object.entries(d.by_horizon || {})
+      .map(([h, a]) => `<tr><td>${h}d</td><td>${a.matured}</td>
+        <td>${pct(a.directional_accuracy_pct)}</td><td>${a.mae_pp ?? "—"}</td></tr>`)
+      .join("") || "<tr><td colspan='4'>No data.</td></tr>";
+  } catch { /* relative table is best-effort */ }
+}
+document.querySelector("#marketFilter").addEventListener("change", () => { load(); loadModels(); loadRelative(); });
 document.querySelector("#sourceFilter").addEventListener("change", load);
 document.querySelector("#backfillBtn").addEventListener("click", async () => {
   document.querySelector("#status").textContent = "Backfilling from history…";
@@ -58,3 +68,4 @@ document.querySelector("#backfillBtn").addEventListener("click", async () => {
 });
 load();
 loadModels();
+loadRelative();

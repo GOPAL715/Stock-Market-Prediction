@@ -28,7 +28,7 @@ from prediction import HORIZONS, predict_symbol
 from tracking import backfill as backfill_predictions
 from tracking import evaluate as evaluate_log
 from tracking import (compare_snapshots, log_live_predictions, model_accuracy,
-                      rows_from_payload)
+                      relative_accuracy, rows_from_payload)
 
 
 def create_app(db_path="stock.db", market=None, start_live=True,
@@ -1139,6 +1139,25 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             return jsonify(error="market must be ALL, US or IN"), 400
         return jsonify(cached_model_accuracy(market_filter))
 
+    _rel_acc_cache = {}
+
+    def cached_relative_accuracy(market_filter):
+        hit = _rel_acc_cache.get(market_filter)
+        if hit and hit[0] > time.time():
+            return hit[1]
+        symbols = [q["symbol"] for q in market.list_all(market=market_filter)]
+        payload = {"market": market_filter,
+                   **relative_accuracy(market, symbols)}
+        _rel_acc_cache[market_filter] = (time.time() + 300, payload)
+        return payload
+
+    @app.get("/api/relative-accuracy")
+    def api_relative_accuracy():
+        market_filter = request.args.get("market", "ALL").upper()
+        if market_filter not in {"ALL", "US", "IN"}:
+            return jsonify(error="market must be ALL, US or IN"), 400
+        return jsonify(cached_relative_accuracy(market_filter))
+
     @app.post("/api/prediction-accuracy/backfill")
     def api_prediction_backfill():
         symbol = request.args.get("symbol", "").upper()
@@ -1272,6 +1291,17 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         return csv_response(f"model_accuracy_{market_filter}.csv",
                             ["model", "horizon_days", "matured",
                              "directional_accuracy_pct", "mape_pct", "rmse_pct"], rows)
+
+    @app.get("/api/reports/relative-accuracy.csv")
+    def report_relative_accuracy():
+        market_filter = request.args.get("market", "ALL").upper()
+        if market_filter not in {"ALL", "US", "IN"}:
+            return jsonify(error="market must be ALL, US or IN"), 400
+        payload = cached_relative_accuracy(market_filter)
+        rows = [{"horizon_days": h, **a} for h, a in payload["by_horizon"].items()]
+        return csv_response(f"relative_accuracy_{market_filter}.csv",
+                            ["horizon_days", "matured",
+                             "directional_accuracy_pct", "mae_pp"], rows)
 
     @app.errorhandler(404)
     def not_found(_err):

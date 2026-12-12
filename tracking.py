@@ -12,6 +12,7 @@ way predicted?), MAPE and RMSE — overall, per horizon, per market and
 per symbol.
 """
 
+import bisect
 import math
 
 from prediction import HORIZONS, predict_symbol
@@ -167,6 +168,64 @@ def compare_snapshots(prev, cur):
                                        ca.get("directional_accuracy_pct")),
             "prev_mape_pct": pa.get("mape_pct"), "curr_mape_pct": ca.get("mape_pct"),
         },
+    }
+
+
+def relative_accuracy(engine, symbols=None):
+    """Score sector-relative signals at walk-forward origins: did the stock
+    actually outperform its peer basket by the predicted relative amount?
+    Returns per-horizon directional accuracy + MAE (percentage points)."""
+    agg = {h: [] for h in HORIZONS}
+    scored_symbols = 0
+    for symbol in [s.upper() for s in (symbols or engine.symbols())]:
+        dated = engine.dated_closes(symbol)
+        basket, peers = engine.peer_basket_dated(symbol)
+        if not dated or not basket or len(peers) < 2:
+            continue
+        scored_symbols += 1
+        stock_dates = [d for d, _ in dated]
+        stock_closes = [c for _, c in dated]
+        basket_dates = [d for d, _ in basket]
+        basket_closes = [c for _, c in basket]
+        start = max(MIN_TRAIN, len(stock_closes) - LOOKBACK)
+        for idx in range(start, len(stock_closes) - max(HORIZONS), STEP):
+            bidx = bisect.bisect_right(basket_dates, stock_dates[idx]) - 1
+            if bidx < MIN_TRAIN or bidx + max(HORIZONS) >= len(basket_closes):
+                continue
+            ps = predict_symbol(symbol, stock_closes[: idx + 1])
+            pb = predict_symbol("SECTOR", basket_closes[: bidx + 1])
+            for h in HORIZONS:
+                es = next(x for x in ps["predictions"] if x["horizon_days"] == h)
+                eb = next(x for x in pb["predictions"] if x["horizon_days"] == h)
+                rel_pred = ((1 + es["change_pct"] / 100)
+                            / (1 + eb["change_pct"] / 100) - 1) * 100
+                actual_s = (stock_closes[idx + h] / stock_closes[idx] - 1) * 100
+                actual_b = (basket_closes[bidx + h] / basket_closes[bidx] - 1) * 100
+                rel_actual = ((1 + actual_s / 100) / (1 + actual_b / 100) - 1) * 100
+                agg[h].append({
+                    "correct": (rel_pred >= 0) == (rel_actual >= 0),
+                    "ape": abs(rel_pred - rel_actual),
+                    "err": rel_pred - rel_actual,
+                })
+    by_horizon = {}
+    for h in HORIZONS:
+        a = _aggregate(agg[h])
+        by_horizon[str(h)] = {
+            "matured": a["matured"],
+            "directional_accuracy_pct": a["directional_accuracy_pct"],
+            "mae_pp": round(sum(i["ape"] for i in agg[h]) / a["matured"], 2)
+            if a["matured"] else None,
+        }
+    overall = _aggregate([i for h in HORIZONS for i in agg[h]])
+    return {
+        "by_horizon": by_horizon,
+        "overall": {
+            "matured": overall["matured"],
+            "directional_accuracy_pct": overall["directional_accuracy_pct"],
+            "mae_pp": round(sum(i["ape"] for h in HORIZONS for i in agg[h])
+                            / overall["matured"], 2) if overall["matured"] else None,
+        },
+        "symbols_scored": scored_symbols,
     }
 
 

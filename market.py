@@ -321,10 +321,10 @@ class MarketEngine:
         return [((today - timedelta(days=n - 1 - i)).isoformat(), c)
                 for i, c in enumerate(closes)]
 
-    def peer_basket_closes(self, symbol):
-        """Equal-weight peer-basket closes (base 100) for a symbol's sector
-        peers in the same market (excl. itself), aligned on common dates.
-        Returns (closes_or_None, peer_symbols)."""
+    def peer_basket_dated(self, symbol):
+        """[(date, close)] equal-weight peer basket (base 100) for a symbol's
+        sector peers in the same market (excl. itself), on common dates.
+        Returns (dated_or_None, peer_symbols)."""
         symbol = symbol.upper()
         if symbol not in UNIVERSE:
             return None, []
@@ -339,9 +339,14 @@ class MarketEngine:
         if len(common) < 340:  # prediction needs ~340 sessions minimum
             return None, peers
         base = {p: m[common[0]] for p, m in zip(peers, maps)}
-        closes = [round(sum(m[d] / base[p] for p, m in zip(peers, maps))
-                         / len(peers) * 100, 4) for d in common]
-        return closes, peers
+        dated = [(d, round(sum(m[d] / base[p] for p, m in zip(peers, maps))
+                            / len(peers) * 100, 4)) for d in common]
+        return dated, peers
+
+    def peer_basket_closes(self, symbol):
+        """Equal-weight peer-basket closes (base 100); see peer_basket_dated."""
+        dated, peers = self.peer_basket_dated(symbol)
+        return ([c for _, c in dated] if dated else None), peers
 
     def list_all(self, query="", sort="change_pct", order="desc", market="ALL"):
         q = (query or "").strip().upper()
