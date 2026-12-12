@@ -120,7 +120,8 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         if not auth_required:
             return
         path = request.path
-        if path in {"/login", "/register", "/logout", "/api/health"} \
+        if path in {"/login", "/register", "/logout", "/api/health",
+                    "/offline", "/sw.js"} \
                 or path.startswith("/static/"):
             return
         if "user_id" in session and not getattr(g, "user_id", None):
@@ -2725,6 +2726,19 @@ def create_app(db_path="stock.db", market=None, start_live=True,
     @app.get("/planner")
     def planner_page():
         return render_template("planner.html")
+
+    @app.get("/offline")
+    def offline_page():
+        return render_template("offline.html")
+
+    @app.get("/sw.js")
+    def service_worker():
+        from flask import send_from_directory
+
+        resp = send_from_directory(app.static_folder, "sw.js",
+                                   mimetype="application/javascript")
+        resp.headers["Service-Worker-Allowed"] = "/"
+        return resp
 
     @app.errorhandler(404)
     def not_found(_err):

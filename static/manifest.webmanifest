@@ -1,0 +1,13 @@
+{
+  "name": "Stock Tracker",
+  "short_name": "StockTracker",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0f1419",
+  "theme_color": "#0f1419",
+  "description": "US & India stock tracker with forecasts, alerts and portfolio analytics",
+  "icons": [
+    { "src": "/static/icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

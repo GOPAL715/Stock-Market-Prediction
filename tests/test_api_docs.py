@@ -25,7 +25,8 @@ class TestRouteAudit(unittest.TestCase):
                    "/screener", "/accuracy", "/alerts", "/digest",
                    "/data-quality", "/correlations", "/leaderboards",
                    "/dividends", "/notifications", "/account", "/settings",
-                   "/api-docs", "/planner", "/login", "/register", "/logout"}
+                   "/api-docs", "/planner", "/offline", "/sw.js",
+                   "/login", "/register", "/logout"}
 
     def test_every_route_documented(self):
         f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
@@ -47,6 +48,20 @@ class TestRouteAudit(unittest.TestCase):
                 if (method, rule.rule) not in documented:
                     missing.append(f"{method} {rule.rule}")
         self.assertEqual(missing, [], f"Undocumented routes: {missing}")
+
+
+class TestPwa(unittest.TestCase):
+    def test_manifest_sw_and_offline(self):
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        c = create_app(db_path=f.name, market=MarketEngine(), start_live=False).test_client()
+        manifest = c.get("/static/manifest.webmanifest")
+        self.assertEqual(manifest.status_code, 200)
+        self.assertEqual(manifest.get_json()["name"], "Stock Tracker")
+        sw = c.get("/sw.js")
+        self.assertEqual(sw.status_code, 200)
+        self.assertEqual(sw.headers.get("Service-Worker-Allowed"), "/")
+        self.assertEqual(c.get("/offline").status_code, 200)  # public even logged out
 
 
 if __name__ == "__main__":

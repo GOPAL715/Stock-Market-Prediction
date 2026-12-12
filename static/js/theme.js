@@ -2,6 +2,9 @@
 /* Theme: applies the saved theme before body render (loaded in <head>),
    wires the toggle button on DOMContentLoaded. */
 (function () {
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+  }
   try {
     if (localStorage.getItem("theme") === "light") {
       document.documentElement.dataset.theme = "light";
