@@ -36,6 +36,31 @@ class TestBackupCli(unittest.TestCase):
             gc.collect()  # release SQLite handles before Windows temp cleanup
 
 
+class TestBackupsApi(unittest.TestCase):
+    def test_list_create_download(self):
+        import os
+        from unittest.mock import patch
+
+        from app import create_app
+        from market import MarketEngine
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            app = create_app(db_path=str(Path(td) / "stock.db"),
+                             market=MarketEngine(), start_live=False,
+                             auth_required=False)
+            client = app.test_client()
+            with patch.dict(os.environ, {"STOCK_BACKUP_DIR": td}):
+                created = client.post("/api/backups")
+                self.assertEqual(created.status_code, 201)
+                name = created.get_json()["name"]
+                listed = client.get("/api/backups").get_json()
+                self.assertEqual([b["name"] for b in listed], [name])
+                dl = client.get(f"/api/backups/{name}")
+                self.assertEqual(dl.status_code, 200)
+                self.assertTrue(dl.get_data().startswith(b"SQLite format 3"))
+                self.assertEqual(client.get("/api/backups/nope.db").status_code, 404)
+
+
 class TestSmokeScript(unittest.TestCase):
     def test_smoke_passes(self):
         res = subprocess.run([sys.executable, str(ROOT / "scripts" / "smoke.py")],

@@ -50,5 +50,25 @@ class TestImportExport(unittest.TestCase):
         self.assertGreaterEqual(out["skipped"], 4)
 
 
+    def test_import_takes_pre_backup(self):
+        import os
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+
+        from db import Store
+
+        dst = make_client()
+        with tempfile.TemporaryDirectory() as td:
+            with patch.dict(os.environ, {"STOCK_BACKUP_DIR": td}):
+                out = dst.post("/api/import", json={"watchlist": ["AAPL"]}).get_json()
+            self.assertIsNotNone(out["backup"])
+            backup_file = Path(td) / out["backup"]
+            self.assertTrue(backup_file.exists())
+            # The safety backup captures pre-import state (empty watchlist).
+            self.assertEqual(Store(backup_file).watchlist(0), [])
+        self.assertEqual(dst.get("/api/watchlist").get_json()[0]["symbol"], "AAPL")
+
+
 if __name__ == "__main__":
     unittest.main()

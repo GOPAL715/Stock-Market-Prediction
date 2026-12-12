@@ -62,5 +62,25 @@ document.querySelector("#deleteForm").addEventListener("submit", async (e) => {
   if (res.ok) location.href = "/login";
   else document.querySelector("#secMsg").textContent = (await res.json()).error;
 });
+async function loadBackups() {
+  try {
+    const rows = await (await fetch("/api/backups")).json();
+    document.querySelector("#backupRows").innerHTML = Array.isArray(rows) && rows.length
+      ? rows.map((b) => `<tr><td>${b.name}</td><td>${(b.size_bytes / 1024).toFixed(0)} KB</td>
+          <td>${new Date(b.created_at).toLocaleString()}</td>
+          <td><a href="/api/backups/${b.name}">Download</a></td></tr>`).join("")
+      : "<tr><td colspan='4'>No backups yet.</td></tr>";
+  } catch { document.querySelector("#backupRows").innerHTML =
+    "<tr><td colspan='4'>Backup list unavailable.</td></tr>"; }
+}
+document.querySelector("#backupNowBtn").addEventListener("click", async () => {
+  const msg = document.querySelector("#backupMsg");
+  msg.textContent = "Backing up…";
+  const res = await fetch("/api/backups", { method: "POST" });
+  const out = await res.json();
+  msg.textContent = res.ok ? `Saved ${out.name}` : (out.error || "Backup failed");
+  loadBackups();
+});
 load();
 loadAudit();
+loadBackups();

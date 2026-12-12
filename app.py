@@ -609,6 +609,29 @@ def create_app(db_path=None, market=None, start_live=True,
 
     _backup_state = {"running": False, "at": 0.0}
 
+    def _write_backup_file():
+        """Write one timestamped backup (and prune >30d). Returns its Path."""
+        outdir = Path(os.environ.get("STOCK_BACKUP_DIR", "backups"))
+        outdir.mkdir(parents=True, exist_ok=True)
+        dest = outdir / f"stock-{datetime.now():%Y%m%d-%H%M%S-%f}.db"
+        src = sqlite3.connect(db_path)
+        try:
+            dst = sqlite3.connect(dest)
+            try:
+                src.backup(dst)
+            finally:
+                dst.close()
+        finally:
+            src.close()
+        cutoff = time.time() - 30 * 24 * 3600
+        for old in outdir.glob("stock-*.db"):
+            try:
+                if old.stat().st_mtime < cutoff:
+                    old.unlink()
+            except OSError:
+                pass
+        return dest
+
     def maybe_daily_backup(force=False, threaded=False):
         """Daily SQLite backup into STOCK_BACKUP_DIR (default ./backups),
         pruning files older than 30 days. Uses the online-backup API."""
@@ -633,24 +656,7 @@ def create_app(db_path=None, market=None, start_live=True,
 
         def work():
             try:
-                outdir.mkdir(parents=True, exist_ok=True)
-                dest = outdir / f"stock-{datetime.now():%Y%m%d-%H%M%S-%f}.db"
-                src = sqlite3.connect(db_path)
-                try:
-                    dst = sqlite3.connect(dest)
-                    try:
-                        src.backup(dst)
-                    finally:
-                        dst.close()
-                finally:
-                    src.close()
-                cutoff = time.time() - 30 * 24 * 3600
-                for old in outdir.glob("stock-*.db"):
-                    try:
-                        if old.stat().st_mtime < cutoff:
-                            old.unlink()
-                    except OSError:
-                        pass
+                _write_backup_file()
             except Exception:
                 pass
             finally:
@@ -2346,6 +2352,10 @@ def create_app(db_path=None, market=None, start_live=True,
         uid = current_user_id()
         counts = {"watchlist_added": 0, "holdings_imported": 0,
                   "alerts_imported": 0, "presets_imported": 0, "skipped": 0}
+        try:  # safety snapshot before mutating anything
+            counts["backup"] = _write_backup_file().name
+        except Exception:
+            counts["backup"] = None
         watchlist = data.get("watchlist", [])
         if not isinstance(watchlist, list):
             return jsonify(error="watchlist must be a list"), 400
@@ -2730,6 +2740,9 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Account", "GET", "/api/export", "Download all your data as JSON"),
         ("Account", "POST", "/api/import", "Import exported JSON (invalid entries skipped)"),
         ("Account", "GET", "/api/data-quality", "Per-symbol source/history/cache freshness"),
+        ("Account", "GET", "/api/backups", "List DB backups"),
+        ("Account", "POST", "/api/backups", "Create a backup now"),
+        ("Account", "GET", "/api/backups/<name>", "Download a backup file"),
         ("Portfolio", "GET", "/api/portfolio/health", "Diversification health (HHI, effective positions)"),
     ]
 
@@ -2885,6 +2898,41 @@ def create_app(db_path=None, market=None, start_live=True,
     @app.get("/compare")
     def compare_page():
         return render_template("compare.html")
+
+    # -- API: backups -------------------------------------------------------------
+    def _backups_dir():
+        return Path(os.environ.get("STOCK_BACKUP_DIR", "backups"))
+
+    @app.get("/api/backups")
+    def api_backups_list():
+        outdir = _backups_dir()
+        files = sorted(outdir.glob("stock-*.db"), key=lambda p: p.stat().st_mtime,
+                       reverse=True) if outdir.exists() else []
+        return jsonify([{
+            "name": p.name, "size_bytes": p.stat().st_size,
+            "created_at": datetime.fromtimestamp(p.stat().st_mtime).isoformat(timespec="seconds"),
+        } for p in files])
+
+    @app.post("/api/backups")
+    def api_backups_create():
+        try:
+            dest = _write_backup_file()
+        except Exception as exc:
+            return jsonify(error=f"Backup failed: {exc}"), 500
+        st = dest.stat()
+        audit("backup_created", dest.name)
+        return jsonify(name=dest.name, size_bytes=st.st_size,
+                       created_at=datetime.fromtimestamp(st.st_mtime).isoformat(timespec="seconds")), 201
+
+    @app.get("/api/backups/<name>")
+    def api_backups_download(name):
+        from flask import send_from_directory
+
+        outdir = _backups_dir()
+        if Path(name).name != name or not name.startswith("stock-") \
+                or not name.endswith(".db") or not (outdir / name).exists():
+            return jsonify(error="Unknown backup"), 404
+        return send_from_directory(outdir, name, as_attachment=True)
 
     @app.errorhandler(404)
     def not_found(_err):
