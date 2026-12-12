@@ -51,13 +51,17 @@ function _drawVolume(ctx, series, xCenter, barW, top, bottom) {
   });
 }
 
-function drawChart(canvas, series, onHover, forecast, smaLines) {
+function drawChart(canvas, series, onHover, forecast, smaLines, fan) {
   const ctx = canvas.getContext("2d");
   const W = canvas.width, H = canvas.height;
   const values = series.map((p) => p.close);
   const fc = forecast && forecast.length ? forecast : [];
   const all = values.concat(fc);
-  const [min, max] = _smaMinMax(all, smaLines);
+  let [min, max] = _smaMinMax(all, smaLines);
+  if (fan && fan.length) {
+    min = Math.min(min, ...fan.map((f) => f.p10));
+    max = Math.max(max, ...fan.map((f) => f.p90));
+  }
   const span = max - min || 1;
   const x = (i) => PAD.l + (i / (all.length - 1)) * (W - PAD.l - PAD.r);
   const hasVol = series.some((p) => p.volume > 0);
@@ -91,6 +95,27 @@ function drawChart(canvas, series, onHover, forecast, smaLines) {
     _drawVolume(ctx, series, x, Math.max(1, slotW * 0.7), mainBottom + 8, H - PAD.b);
   }
 
+  if (fan && fan.length) {
+    ctx.beginPath();
+    fan.forEach((f, j) => {
+      const xx = x(values.length + j);
+      j ? ctx.lineTo(xx, y(f.p90)) : ctx.moveTo(xx, y(f.p90));
+    });
+    for (let j = fan.length - 1; j >= 0; j--) {
+      ctx.lineTo(x(values.length + j), y(fan[j].p10));
+    }
+    ctx.closePath();
+    ctx.fillStyle = "rgba(210,153,34,.15)";
+    ctx.fill();
+    ctx.beginPath();
+    fan.forEach((f, j) => {
+      const xx = x(values.length + j);
+      j ? ctx.lineTo(xx, y(f.p50)) : ctx.moveTo(xx, y(f.p50));
+    });
+    ctx.strokeStyle = "#d29922"; ctx.lineWidth = 1.5; ctx.setLineDash([4, 4]); ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
   if (fc.length) {
     ctx.beginPath();
     ctx.moveTo(x(values.length - 1), y(values[values.length - 1]));
@@ -105,12 +130,12 @@ function drawChart(canvas, series, onHover, forecast, smaLines) {
     const rect = canvas.getBoundingClientRect(), sx = (e.clientX - rect.left) * (W / rect.width);
     const i = Math.max(0, Math.min(values.length - 1,
       Math.round(((sx - PAD.l) / (W - PAD.l - PAD.r)) * (all.length - 1))));
-    drawChart(canvas, series, onHover, fc, smaLines);
+    drawChart(canvas, series, onHover, fc, smaLines, fan);
     ctx.beginPath(); ctx.arc(x(i), y(values[i]), 4, 0, Math.PI * 2);
     ctx.fillStyle = color; ctx.fill();
     onHover && onHover(series[i]);
   };
-  canvas.onmouseleave = () => { drawChart(canvas, series, null, fc, smaLines); onHover && onHover(null); };
+  canvas.onmouseleave = () => { drawChart(canvas, series, null, fc, smaLines, fan); onHover && onHover(null); };
 }
 
 function drawCandles(canvas, series, onHover, smaLines) {

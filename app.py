@@ -28,7 +28,7 @@ from fundamentals import (FundamentalsCache, fetch_earnings as _fetch_earnings_y
                           fetch_earnings_history as _fetch_earnings_history_yahoo,
                           fetch_fundamentals as _fetch_fundamentals_yahoo)
 from market import MarketEngine
-from prediction import HORIZONS, predict_symbol
+from prediction import HORIZONS, monte_carlo_fan, predict_symbol
 from tracking import backfill as backfill_predictions
 from tracking import evaluate as evaluate_log
 from tracking import (compare_snapshots, earnings_coverage,
@@ -476,6 +476,10 @@ def create_app(db_path="stock.db", market=None, start_live=True,
                                  quote["price"], quote=quote)
         payload = enrich_sector_relative(symbol, payload, quote)
         payload = enrich_earnings(symbol, payload)
+        try:
+            payload["monte_carlo_fan"] = monte_carlo_fan(market.closes(symbol))
+        except Exception:
+            payload["monte_carlo_fan"] = None
         try:  # log the live forecast for later accuracy scoring (best-effort)
             dated = market.dated_closes(symbol)
             if dated:

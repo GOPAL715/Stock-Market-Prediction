@@ -3,7 +3,7 @@ const symbol = location.pathname.split("/").pop();
 const fmt = (n, cur) =>
   new Intl.NumberFormat("en", { style: "currency", currency: cur || "USD", maximumFractionDigits: 2 }).format(n);
 const sign = (n) => (n >= 0 ? "+" : "") + n.toFixed(2);
-let range = "1M", quote = null, forecastPath = [];
+let range = "1M", quote = null, forecastPath = [], fanData = [];
 let chartType = "line";
 
 function smaValues(closes, period) {
@@ -34,7 +34,9 @@ async function loadChart() {
     drawCandles(canvas, series, hover, smaLines);
   } else {
     const fc = range === "1D" ? null : forecastPath.slice(0, 30);
-    drawChart(canvas, series, hover, fc, smaLines);
+    const fan = (range !== "1D" && document.querySelector("#fanToggle")?.checked)
+      ? fanData.slice(0, 30) : null;
+    drawChart(canvas, series, hover, fc, smaLines, fan);
   }
 }
 document.querySelectorAll("[data-chart]").forEach((b) => b.addEventListener("click", () => {
@@ -46,9 +48,11 @@ document.querySelectorAll("[data-chart]").forEach((b) => b.addEventListener("cli
 document.querySelector("#sma50Toggle").addEventListener("change", loadChart);
 document.querySelector("#sma200Toggle").addEventListener("change", loadChart);
 document.querySelector("#aggSelect").addEventListener("change", loadChart);
+document.querySelector("#fanToggle").addEventListener("change", loadChart);
 async function loadPrediction() {
   const p = await (await fetch(`/api/stocks/${symbol}/prediction`)).json();
   forecastPath = p.forecast_path || [];
+  fanData = p.monte_carlo_fan || [];
   const sigCls = p.signal === "Bullish" ? "up" : p.signal === "Bearish" ? "down" : "";
   const ind = p.indicators, bt = p.backtest.ensemble;
   document.querySelector("#prediction").innerHTML = `

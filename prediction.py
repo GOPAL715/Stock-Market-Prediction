@@ -201,6 +201,34 @@ def _backtest(closes):
     return metrics, weights_by_h[h0], (ens30["rmse_pct"], ens30["directional_accuracy_pct"]), extra
 
 
+def monte_carlo_fan(closes, days=90, paths=200, seed=1234):
+    """Percentile fan from geometric Brownian motion fitted to the last
+    252 daily log-returns. Deterministic for a given history (fixed seed)."""
+    import random as _random
+
+    rets = _log_returns(closes)[-252:]
+    if len(rets) < 60:
+        raise ValueError("Insufficient history for Monte Carlo fan")
+    mu = _mean(rets)
+    sigma = statistics.pstdev(rets) or 0.02
+    rng = _random.Random(seed)
+    last = float(closes[-1])
+    sims = [[last] for _ in range(paths)]
+    for p in range(paths):
+        price = last
+        for _ in range(days):
+            price *= math.exp(rng.gauss(mu, sigma))
+            sims[p].append(price)
+    out = []
+    for d in range(1, days + 1):
+        col = sorted(s[d] for s in sims)
+        def pct(q):
+            return round(col[min(paths - 1, max(0, int(q * paths)))], 2)
+        out.append({"day": d, "p10": pct(0.10), "p25": pct(0.25),
+                    "p50": pct(0.50), "p75": pct(0.75), "p90": pct(0.90)})
+    return out
+
+
 # ------------------------------------------------------------------- public
 def predict_symbol(symbol, closes, current_price=None, quote=None):
     """Full prediction payload for one symbol from its daily closes."""

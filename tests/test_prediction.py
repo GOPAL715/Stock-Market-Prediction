@@ -1,7 +1,7 @@
 import unittest
 
 from market import MarketEngine
-from prediction import HORIZONS, predict_symbol
+from prediction import HORIZONS, monte_carlo_fan, predict_symbol
 
 
 class TestPrediction(unittest.TestCase):
@@ -67,6 +67,16 @@ class TestPrediction(unittest.TestCase):
         self.assertTrue(0 <= ind["trend_strength"] <= 100)
         self.assertIn(ind["trend_strength_label"],
                       {"Strong bullish", "Bullish", "Neutral", "Bearish", "Strong bearish"})
+
+    def test_monte_carlo_fan(self):
+        closes = self.market.closes("AAPL")
+        fan = monte_carlo_fan(closes)
+        self.assertEqual(len(fan), 90)
+        self.assertEqual(fan, monte_carlo_fan(closes))  # deterministic
+        for row in fan:
+            self.assertLessEqual(row["p10"], row["p50"])
+            self.assertLessEqual(row["p50"], row["p90"])
+        self.assertGreater(fan[-1]["p90"], fan[-1]["p10"])
 
     def test_insufficient_history_rejected(self):
         with self.assertRaises(ValueError):
