@@ -152,6 +152,21 @@ class TestApp(unittest.TestCase):
         self.assertEqual(data["holdings"], [])
         self.assertEqual(data["by_currency"], {})
 
+    def test_portfolio_drift(self):
+        self.client.post("/api/portfolio", json={"symbol": "AAPL", "qty": 10, "buy_price": 100})
+        self.client.post("/api/portfolio", json={"symbol": "MSFT", "qty": 1, "buy_price": 100})
+        self.client.post("/api/portfolio", json={"symbol": "RELIANCE", "qty": 5, "buy_price": 100})
+        data = self.client.get("/api/portfolio/drift").get_json()
+        usd = data["by_currency"]["USD"]["holdings"]
+        self.assertEqual(len(usd), 2)
+        # Equal-weight targets: drifts and suggested trades net to ~zero.
+        self.assertAlmostEqual(sum(h["drift_pct"] for h in usd), 0.0, delta=0.1)
+        self.assertAlmostEqual(sum(h["suggested_trade"] for h in usd), 0.0, delta=0.1)
+        self.assertEqual(usd[0]["target_value"], usd[1]["target_value"])
+        # Single-holding currency group has zero drift.
+        inr = data["by_currency"]["INR"]["holdings"][0]
+        self.assertEqual(inr["drift_pct"], 0.0)
+
     def test_portfolio_validation(self):
         self.assertEqual(self.client.post("/api/portfolio",
                          json={"symbol": "NOPE", "qty": 1}).status_code, 400)

@@ -845,6 +845,32 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             return jsonify(error=f"horizon must be one of {list(HORIZONS)}"), 400
         return jsonify(portfolio_forecast_result(horizon))
 
+    @app.get("/api/portfolio/drift")
+    def api_portfolio_drift():
+        """Equal-weight drift report per currency: target = group value / n."""
+        summary = portfolio_summary()
+        groups = {}
+        for h in summary["holdings"]:
+            groups.setdefault(h["currency"], []).append(h)
+        by_currency = {}
+        for cur, rows in groups.items():
+            total = sum(r["value"] for r in rows)
+            target = total / len(rows) if rows else 0.0
+            enriched = []
+            for r in rows:
+                enriched.append({
+                    "symbol": r["symbol"], "name": r["name"], "currency": cur,
+                    "qty": r["qty"], "price": r["price"], "value": r["value"],
+                    "target_value": round(target, 2),
+                    "weight_pct": round(r["value"] / total * 100, 2) if total else 0.0,
+                    "drift_pct": round((r["value"] - target) / target * 100, 2) if target else 0.0,
+                    "suggested_trade": round(target - r["value"], 2),
+                })
+            by_currency[cur] = {"group_value": round(total, 2),
+                                "holdings_count": len(rows), "holdings": enriched}
+        return jsonify(by_currency=by_currency,
+                       generated_at=datetime.now().isoformat(timespec="seconds"))
+
     @app.post("/api/portfolio")
     def api_holding_add():
         data = request.get_json(silent=True) or {}

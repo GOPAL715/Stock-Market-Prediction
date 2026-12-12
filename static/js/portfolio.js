@@ -23,6 +23,20 @@ async function load() {
     rows.appendChild(tr);
   }
 }
+async function loadDrift() {
+  try {
+    const d = await (await fetch("/api/portfolio/drift")).json();
+    const rows = Object.values(d.by_currency || {}).flatMap((g) => g.holdings);
+    document.querySelector("#driftRows").innerHTML = rows.length
+      ? rows.map((r) => `<tr><td><a href="/stock/${r.symbol}">${r.symbol}</a></td>
+          <td>${r.currency}</td><td>${fmt(r.value, r.currency)}</td>
+          <td>${fmt(r.target_value, r.currency)}</td>
+          <td class="${r.drift_pct >= 0 ? "up" : "down"}">${sign(r.drift_pct)}%</td>
+          <td class="${r.suggested_trade >= 0 ? "up" : "down"}">${r.suggested_trade >= 0 ? "Buy " : "Sell "}${fmt(Math.abs(r.suggested_trade), r.currency)}</td></tr>`).join("")
+      : "<tr><td colspan='6'>No holdings.</td></tr>";
+  } catch { /* drift is best-effort */ }
+}
+
 async function loadForecast() {
   const horizon = document.querySelector("#forecastHorizon").value;
   const f = await (await fetch(`/api/portfolio/forecast?horizon=${horizon}`)).json();
@@ -65,5 +79,7 @@ document.querySelector("#holdingForm").addEventListener("submit", async (e) => {
 });
 load();
 loadForecast();
+loadDrift();
 setInterval(load, 5000);
 setInterval(loadForecast, 60000);
+setInterval(loadDrift, 60000);
