@@ -37,4 +37,46 @@ async function run() {
 document.querySelector("#screenerForm").addEventListener("submit", (e) => {
   e.preventDefault(); run();
 });
+
+let presets = [];
+async function loadPresets() {
+  try {
+    presets = await (await fetch("/api/screener/presets")).json();
+  } catch { presets = []; }
+  const sel = document.querySelector("#presetSelect");
+  sel.innerHTML = `<option value="">Saved presets…</option>` +
+    presets.map((p) => `<option value="${p.id}">${p.name}</option>`).join("");
+}
+document.querySelector("#presetSave").addEventListener("click", async () => {
+  const name = document.querySelector("#presetName").value.trim();
+  const msg = document.querySelector("#presetMsg");
+  if (!name) { msg.textContent = "Enter a preset name first."; return; }
+  const params = Object.fromEntries(new FormData(document.querySelector("#screenerForm")));
+  for (const k of Object.keys(params)) if (params[k] === "") delete params[k];
+  const res = await fetch("/api/screener/presets", { method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name, params }) });
+  msg.textContent = res.ok ? `Saved “${name}”.` : (await res.json()).error;
+  loadPresets();
+});
+document.querySelector("#presetSelect").addEventListener("change", (e) => {
+  const preset = presets.find((p) => String(p.id) === e.target.value);
+  if (!preset) return;
+  const form = document.querySelector("#screenerForm");
+  for (const [k, v] of Object.entries(preset.params)) {
+    const el = form.elements[k];
+    if (el) el.value = v;
+  }
+  document.querySelector("#presetMsg").textContent = `Applied “${preset.name}”.`;
+  run();
+});
+document.querySelector("#presetDelete").addEventListener("click", async () => {
+  const id = document.querySelector("#presetSelect").value;
+  const msg = document.querySelector("#presetMsg");
+  if (!id) { msg.textContent = "Select a preset first."; return; }
+  await fetch(`/api/screener/presets/${id}`, { method: "DELETE" });
+  msg.textContent = "Preset deleted.";
+  loadPresets();
+});
+loadPresets();
 run();

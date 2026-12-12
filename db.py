@@ -60,6 +60,14 @@ CREATE TABLE IF NOT EXISTS notifications (
     read_at TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS screener_presets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL DEFAULT 0,
+    name TEXT NOT NULL,
+    params TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (user_id, name)
+);
 CREATE TABLE IF NOT EXISTS digest_snapshots (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL DEFAULT 0,
@@ -383,6 +391,30 @@ class Store:
             conn.execute(
                 "UPDATE notifications SET read_at = CURRENT_TIMESTAMP "
                 "WHERE user_id = ? AND read_at IS NULL", (user_id,))
+
+    # -- screener presets -------------------------------------------------------
+    def presets(self, user_id):
+        with self._connect() as conn:
+            rows = [dict(r) for r in conn.execute(
+                "SELECT id, name, params, created_at FROM screener_presets "
+                "WHERE user_id = ? ORDER BY name", (user_id,))]
+        for r in rows:
+            r["params"] = json.loads(r["params"])
+        return rows
+
+    def save_preset(self, user_id, name, params):
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO screener_presets (user_id, name, params) VALUES (?, ?, ?) "
+                "ON CONFLICT(user_id, name) DO UPDATE SET params = excluded.params",
+                (user_id, name, json.dumps(params)))
+        return [p for p in self.presets(user_id) if p["name"] == name][0]
+
+    def delete_preset(self, preset_id, user_id):
+        with self._connect() as conn:
+            conn.execute(
+                "DELETE FROM screener_presets WHERE id = ? AND user_id = ?",
+                (preset_id, user_id))
 
     def alert_reactivate(self, alert_id):
         with self._connect() as conn:

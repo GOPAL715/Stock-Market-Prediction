@@ -69,6 +69,13 @@ change and trend. Runs on the same ensemble forecasts as the Predictions page.</
   </label>
   <button type="submit">Screen</button>
 </form>
+<div class="toolbar">
+  <label>Preset name <input id="presetName" placeholder="e.g. Cheap US tech"></label>
+  <button type="button" id="presetSave">Save preset</button>
+  <select id="presetSelect"><option value="">Saved presets…</option></select>
+  <button type="button" id="presetDelete">Delete selected</button>
+  <span id="presetMsg" class="muted"></span>
+</div>
 <p id="count" class="muted"></p>
 
 <table class="stocks">

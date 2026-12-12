@@ -1475,6 +1475,31 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         store.mark_all_notifications_read(current_user_id())
         return jsonify(unread_count=0)
 
+    # -- API: screener presets -------------------------------------------------------
+    @app.get("/api/screener/presets")
+    def api_presets():
+        return jsonify(store.presets(current_user_id()))
+
+    @app.post("/api/screener/presets")
+    def api_preset_save():
+        data = request.get_json(silent=True) or {}
+        name = str(data.get("name", "")).strip()
+        params = data.get("params")
+        if not name or len(name) > 60:
+            return jsonify(error="name is required (max 60 chars)"), 400
+        if not isinstance(params, dict):
+            return jsonify(error="params must be an object"), 400
+        clean = {str(k): str(v) for k, v in params.items() if v not in (None, "")}
+        return jsonify(store.save_preset(current_user_id(), name, clean)), 201
+
+    @app.delete("/api/screener/presets/<int:preset_id>")
+    def api_preset_delete(preset_id):
+        mine = {p["id"] for p in store.presets(current_user_id())}
+        if preset_id not in mine:
+            return jsonify(error="Unknown preset"), 404
+        store.delete_preset(preset_id, current_user_id())
+        return jsonify(id=preset_id, removed=True)
+
     @app.errorhandler(404)
     def not_found(_err):
         if request.path.startswith("/api/"):

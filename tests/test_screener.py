@@ -102,6 +102,28 @@ class TestScreenerApi(unittest.TestCase):
         self.assertEqual(known, sorted(known, reverse=True))
         self.assertEqual(vals[len(known):], [None] * (len(vals) - len(known)))
 
+    def test_presets_crud(self):
+        res = self.client.post("/api/screener/presets", json={
+            "name": "Cheap tech", "params": {"sector": "Technology", "max_pe": "20"}})
+        self.assertEqual(res.status_code, 201)
+        presets = self.client.get("/api/screener/presets").get_json()
+        self.assertEqual(len(presets), 1)
+        self.assertEqual(presets[0]["params"]["sector"], "Technology")
+        # Same name overwrites instead of duplicating.
+        self.client.post("/api/screener/presets", json={
+            "name": "Cheap tech", "params": {"sector": "Finance"}})
+        presets = self.client.get("/api/screener/presets").get_json()
+        self.assertEqual(len(presets), 1)
+        self.assertEqual(presets[0]["params"], {"sector": "Finance"})
+        pid = presets[0]["id"]
+        self.assertEqual(self.client.delete(f"/api/screener/presets/{pid}").status_code, 200)
+        self.assertEqual(self.client.get("/api/screener/presets").get_json(), [])
+        self.assertEqual(self.client.delete("/api/screener/presets/9999").status_code, 404)
+        self.assertEqual(self.client.post("/api/screener/presets", json={
+            "name": "", "params": {}}).status_code, 400)
+        self.assertEqual(self.client.post("/api/screener/presets", json={
+            "name": "x", "params": "nope"}).status_code, 400)
+
     def test_screener_page_loads(self):
         self.assertEqual(self.client.get("/screener").status_code, 200)
 
