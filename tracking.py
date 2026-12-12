@@ -821,6 +821,56 @@ def dividend_income(holdings, dividends_data, fund_data):
     return {"by_currency": by_currency}
 
 
+def diversification_benefit(engine, holdings):
+    """Per currency: average pairwise correlation among holdings and the
+    volatility benefit vs the weighted average of individual volatilities."""
+    import statistics as _stats
+
+    groups = {}
+    for h in holdings:
+        groups.setdefault(h["currency"], []).append(h)
+    out = {}
+    for currency, rows in groups.items():
+        symbols = [r["symbol"] for r in rows]
+        if len(symbols) < 2:
+            out[currency] = {"avg_pairwise_correlation": None,
+                             "diversification_benefit_pct": None,
+                             "holdings_count": len(symbols)}
+            continue
+        matrix = correlation_matrix(engine, symbols, lookback=252)
+        vals = [matrix["matrix"][i][j]
+                for i in range(len(symbols)) for j in range(i + 1, len(symbols))
+                if matrix["matrix"][i][j] is not None]
+        avg_corr = round(sum(vals) / len(vals), 3) if vals else None
+        # Portfolio series (constant quantities) vs individual vols.
+        maps = [(r["qty"], dict(engine.dated_closes(r["symbol"]) or [])) for r in rows]
+        common = sorted(set.intersection(*[set(m) for _, m in maps])) if maps else []
+        benefit = None
+        port_vol = wavg_vol = None
+        if len(common) > 30:
+            values = [sum(q * m[d] for q, m in maps) for d in common]
+            rets = [values[i] / values[i - 1] - 1 for i in range(1, len(values))]
+            port_vol = round(_stats.pstdev(rets) * math.sqrt(252) * 100, 2)
+            total_value = sum(r["value"] for r in rows) or 1.0
+            wavg_vol = 0.0
+            for r, (q, m) in zip(rows, maps):
+                cs = [m[d] for d in common]
+                indiv = [_stats.pstdev([cs[i] / cs[i - 1] - 1
+                                        for i in range(1, len(cs))]) * math.sqrt(252) * 100]
+                wavg_vol += (r["value"] / total_value) * indiv[0]
+            wavg_vol = round(wavg_vol, 2)
+            if wavg_vol:
+                benefit = round((1 - port_vol / wavg_vol) * 100, 1)
+        out[currency] = {
+            "avg_pairwise_correlation": avg_corr,
+            "portfolio_vol_pct": port_vol,
+            "weighted_avg_vol_pct": wavg_vol,
+            "diversification_benefit_pct": benefit,
+            "holdings_count": len(symbols),
+        }
+    return {"by_currency": out}
+
+
 def _aggregate(items):
     """items: list of dicts with correct(bool), ape, err — summarise."""
     matured = len(items)

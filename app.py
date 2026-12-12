@@ -42,7 +42,8 @@ from prediction import HORIZONS, monte_carlo_fan, predict_symbol, widening_facto
 from tracking import backfill as backfill_predictions
 from tracking import evaluate as evaluate_log
 from tracking import (compare_series, compare_snapshots, correlation_matrix,
-                      dividend_income, earnings_coverage, earnings_reactions,
+                      dividend_income, diversification_benefit, earnings_coverage,
+                      earnings_reactions,
                       interval_calibration,
                       log_live_predictions, market_breadth, model_accuracy,
                       momentum_leaderboard, most_correlated_peers, portfolio_backtest,
@@ -1482,6 +1483,11 @@ def create_app(db_path=None, market=None, start_live=True,
         return jsonify(generated_at=datetime.now().isoformat(timespec="seconds"),
                        **dividend_income(summary["holdings"], dividends_data, fund_data))
 
+    @app.get("/api/portfolio/diversification")
+    def api_portfolio_diversification():
+        summary = portfolio_summary()
+        return jsonify(**diversification_benefit(market, summary["holdings"]))
+
     @app.post("/api/portfolio")
     def api_holding_add():
         data = request.get_json(silent=True) or {}
@@ -2868,6 +2874,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Account", "POST", "/api/backups/restore", "Restore a backup (safety snapshot first)"),
         ("Portfolio", "GET", "/api/portfolio/health", "Diversification health (HHI, effective positions)"),
         ("Portfolio", "GET", "/api/portfolio/dividend-income", "Estimated dividend income + upcoming ex-dates"),
+        ("Portfolio", "GET", "/api/portfolio/diversification", "Avg pairwise correlation + diversification benefit"),
     ]
 
     @app.get("/api/docs.json")

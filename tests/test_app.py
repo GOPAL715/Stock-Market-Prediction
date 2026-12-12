@@ -240,6 +240,20 @@ class TestApp(unittest.TestCase):
         data = self.client.get("/api/portfolio/health").get_json()
         self.assertIn("USD", data["by_currency"])
 
+    def test_portfolio_diversification(self):
+        from tracking import diversification_benefit
+
+        direct = diversification_benefit(MarketEngine(), [
+            {"symbol": "AAPL", "qty": 1, "value": 200.0, "currency": "USD"},
+            {"symbol": "MSFT", "qty": 1, "value": 200.0, "currency": "USD"},
+        ])
+        usd = direct["by_currency"]["USD"]
+        self.assertTrue(-1 <= usd["avg_pairwise_correlation"] <= 1)
+        self.assertIsNotNone(usd["diversification_benefit_pct"])
+        self.client.post("/api/portfolio", json={"symbol": "AAPL", "qty": 1, "buy_price": 100})
+        data = self.client.get("/api/portfolio/diversification").get_json()
+        self.assertIn("USD", data["by_currency"])
+
     def test_portfolio_validation(self):
         self.assertEqual(self.client.post("/api/portfolio",
                          json={"symbol": "NOPE", "qty": 1}).status_code, 400)

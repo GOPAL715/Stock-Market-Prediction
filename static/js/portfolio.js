@@ -237,9 +237,21 @@ async function loadDividendIncome() {
   } catch { /* dividend income is best-effort */ }
 }
 
+async function loadDiversification() {
+  try {
+    const d = await (await fetch("/api/portfolio/diversification")).json();
+    document.querySelector("#divCards").innerHTML = Object.entries(d.by_currency || {})
+      .map(([cur, g]) => `<div class="card"><h3>${cur} diversification</h3>
+        <div class="value">${g.diversification_benefit_pct ?? "—"}%</div>
+        <div class="muted">avg corr ${g.avg_pairwise_correlation ?? "—"} ·
+        vol ${g.portfolio_vol_pct ?? "—"}% vs weighted ${g.weighted_avg_vol_pct ?? "—"}%</div></div>`).join("");
+  } catch { /* best-effort */ }
+}
+
 loadRisk();
 loadTax();
 loadDividendIncome();
+loadDiversification();
 loadHealth();
 loadPortBacktest();
 load();
