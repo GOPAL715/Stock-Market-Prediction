@@ -2965,7 +2965,14 @@ def create_app(db_path=None, market=None, start_live=True,
         if monthly < 0:
             return jsonify(error="monthly must be >= 0"), 400
         annual, years, initial = parsed
-        return jsonify(sip_projection(monthly, annual, years, initial))
+        try:
+            step_up = float(request.args.get("step_up_pct", 0))
+        except ValueError:
+            return jsonify(error="step_up_pct must be a number"), 400
+        if not -10 <= step_up <= 50:
+            return jsonify(error="step_up_pct must be between -10 and 50"), 400
+        return jsonify(sip_projection(monthly, annual, years, initial,
+                                      step_up_pct=step_up))
 
     @app.get("/api/planner/goal")
     def api_planner_goal():
@@ -2974,12 +2981,17 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error="annual_return_pct -20..50, years 0..40, initial >= 0 required"), 400
         try:
             target = float(request.args.get("target", 0))
+            step_up = float(request.args.get("step_up_pct", 0))
+            inflation = float(request.args.get("inflation_pct", 0))
         except ValueError:
-            return jsonify(error="target must be a number"), 400
+            return jsonify(error="target/step_up_pct/inflation_pct must be numbers"), 400
         if target <= 0:
             return jsonify(error="target must be > 0"), 400
+        if not -10 <= step_up <= 50 or not -5 <= inflation <= 20:
+            return jsonify(error="step_up_pct -10..50 and inflation_pct -5..20 required"), 400
         annual, years, initial = parsed
-        return jsonify(required_sip(target, annual, years, initial))
+        return jsonify(required_sip(target, annual, years, initial,
+                                    step_up_pct=step_up, inflation_pct=inflation))
 
     @app.get("/planner")
     def planner_page():

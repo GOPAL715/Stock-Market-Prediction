@@ -44,7 +44,9 @@ async function runGoal() {
   if (d.error) { el.innerHTML = `<p class="down">${d.error}</p>`; return; }
   el.innerHTML = [
     card("Required monthly", fmtN(d.required_monthly)),
-    card("Target", fmtN(d.target)),
+    card("Target (today's money)", fmtN(d.target)),
+    ...(d.nominal_target && Math.abs(d.nominal_target - d.target) > 0.5
+      ? [card("Nominal target", fmtN(d.nominal_target))] : []),
     card("Projected", fmtN(d.future_value)),
     card("Total invested", fmtN(d.total_invested)),
   ].join("");

@@ -34,5 +34,19 @@ class TestPlanner(unittest.TestCase):
         self.assertEqual(c.get("/planner").status_code, 200)
 
 
+    def test_step_up_and_inflation(self):
+        # Zero return, 10% step-up: year1 12x1000 + year2 12x1100 invested.
+        out = sip_projection(1000, 0, 2, step_up_pct=10)
+        self.assertEqual(out["total_invested"], 25200)
+        self.assertEqual(out["future_value"], 25200)
+        # Inflation-adjusted goal at zero return: nominal = 120000*1.1^10.
+        goal = required_sip(120000, 0, 10, inflation_pct=10)
+        self.assertAlmostEqual(goal["nominal_target"], 120000 * 1.1 ** 10, delta=1)
+        self.assertAlmostEqual(goal["future_value"], goal["nominal_target"], delta=2)
+        # Step-up lowers the required starting monthly vs flat.
+        stepped = required_sip(120000, 0, 10, step_up_pct=10)
+        self.assertLess(stepped["required_monthly"], goal["required_monthly"])
+
+
 if __name__ == "__main__":
     unittest.main()
