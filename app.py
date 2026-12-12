@@ -454,6 +454,7 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         if horizon not in HORIZONS:
             return jsonify(error=f"horizon must be one of {list(HORIZONS)}"), 400
         holdings, by_currency = [], {}
+        conf_wsum, conf_wchange = {}, {}  # currency -> Σweight, Σweight·value·change%
         for h in store.holdings(current_user_id()):
             quote = market.get(h["symbol"])
             if quote is None:
@@ -488,6 +489,10 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             bucket["holdings"] += 1
             for key in ("value", "predicted_value", "low_value", "high_value"):
                 bucket[key] += row[key]
+            cw = {"High": 3, "Medium": 2, "Low": 1}[row["confidence"]]
+            cur = quote["currency"]
+            conf_wsum[cur] = conf_wsum.get(cur, 0.0) + cw * row["value"]
+            conf_wchange[cur] = conf_wchange.get(cur, 0.0) + cw * row["value"] * row["change_pct"]
         for bucket in by_currency.values():
             for key in ("value", "predicted_value", "low_value", "high_value"):
                 bucket[key] = round(bucket[key], 2)
@@ -496,6 +501,9 @@ def create_app(db_path="stock.db", market=None, start_live=True,
                 if bucket["value"] else 0.0
             bucket["forecast_change"] = round(
                 bucket["predicted_value"] - bucket["value"], 2)
+            cur = bucket["currency"]
+            bucket["confidence_weighted_change_pct"] = round(
+                conf_wchange.get(cur, 0.0) / conf_wsum[cur], 2) if conf_wsum.get(cur) else 0.0
         holdings.sort(key=lambda r: r["predicted_value"], reverse=True)
         return jsonify(horizon_days=horizon, holdings=holdings,
                        by_currency=by_currency,

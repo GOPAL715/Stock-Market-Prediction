@@ -104,6 +104,10 @@ class TestApp(unittest.TestCase):
         self.assertLess(aapl["low_value"], aapl["predicted_value"])
         self.assertEqual(data["by_currency"]["USD"]["predicted_value"],
                          aapl["predicted_value"])
+        # Single USD holding: confidence-weighted change equals its own change%.
+        self.assertAlmostEqual(
+            data["by_currency"]["USD"]["confidence_weighted_change_pct"],
+            aapl["change_pct"], places=1)
         self.assertEqual(self.client.get(
             "/api/portfolio/forecast?horizon=3").status_code, 400)
 

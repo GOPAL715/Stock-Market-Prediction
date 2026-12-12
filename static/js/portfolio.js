@@ -30,7 +30,8 @@ async function loadForecast() {
   document.querySelector("#forecastSummary").innerHTML = byCur.length
     ? byCur.map((b) => `<div class="card"><h3>${b.currency} forecast (${horizon}d)</h3>
         <div class="value">${fmt(b.predicted_value, b.currency)}</div>
-        <div class="${b.change_pct >= 0 ? "up" : "down"}">${sign(b.change_pct)}% · ${sign(b.forecast_change)} · range ${fmt(b.low_value, b.currency)}–${fmt(b.high_value, b.currency)}</div></div>`).join("")
+        <div class="${b.change_pct >= 0 ? "up" : "down"}">${sign(b.change_pct)}% · ${sign(b.forecast_change)} · range ${fmt(b.low_value, b.currency)}–${fmt(b.high_value, b.currency)}</div>
+        <div class="muted">Confidence-weighted: ${sign(b.confidence_weighted_change_pct)}%</div></div>`).join("")
     : "";
   const rows = document.querySelector("#forecastRows");
   rows.innerHTML = f.holdings?.length ? "" : "<tr><td colspan='8'>No holdings to forecast yet.</td></tr>";
