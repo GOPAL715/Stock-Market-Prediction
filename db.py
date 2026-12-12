@@ -108,6 +108,16 @@ CREATE TABLE IF NOT EXISTS audit_log (
     detail TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS alert_templates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL DEFAULT 0,
+    name TEXT NOT NULL,
+    condition TEXT NOT NULL,
+    trailing_pct REAL,
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (user_id, name)
+);
 CREATE TABLE IF NOT EXISTS user_settings (
     user_id INTEGER NOT NULL DEFAULT 0,
     key TEXT NOT NULL,
@@ -801,6 +811,37 @@ class Store:
             return [dict(r) for r in conn.execute(
                 "SELECT id, action, detail, created_at FROM audit_log "
                 "WHERE user_id = ? ORDER BY id DESC LIMIT ?", (user_id, limit))]
+
+    # -- alert templates ---------------------------------------------------------
+    def templates(self, user_id):
+        with self._connect() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT id, name, condition, trailing_pct, note, created_at "
+                "FROM alert_templates WHERE user_id = ? ORDER BY name", (user_id,))]
+
+    def template(self, tpl_id, user_id):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT id, name, condition, trailing_pct, note, created_at "
+                "FROM alert_templates WHERE id = ? AND user_id = ?",
+                (tpl_id, user_id)).fetchone()
+        return dict(row) if row else None
+
+    def save_template(self, user_id, name, condition, trailing_pct=None, note=""):
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO alert_templates (user_id, name, condition, trailing_pct, note) "
+                "VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id, name) DO UPDATE SET "
+                "condition = excluded.condition, trailing_pct = excluded.trailing_pct, "
+                "note = excluded.note",
+                (user_id, name, condition, trailing_pct, note))
+        return [t for t in self.templates(user_id) if t["name"] == name][0]
+
+    def delete_template(self, tpl_id, user_id):
+        with self._connect() as conn:
+            conn.execute(
+                "DELETE FROM alert_templates WHERE id = ? AND user_id = ?",
+                (tpl_id, user_id))
 
     def alert_reactivate(self, alert_id):
         with self._connect() as conn:

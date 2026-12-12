@@ -2206,6 +2206,66 @@ def create_app(db_path=None, market=None, start_live=True,
                             ["horizon_days", "n", "coverage_raw_pct",
                              "coverage_widened_pct"], rows)
 
+    # -- API: alert templates ------------------------------------------------------------
+    @app.get("/api/alert-templates")
+    def api_templates():
+        return jsonify(store.templates(current_user_id()))
+
+    @app.post("/api/alert-templates")
+    def api_template_save():
+        data = request.get_json(silent=True) or {}
+        name = str(data.get("name", "")).strip()
+        condition = str(data.get("condition", "")).lower()
+        if not name or len(name) > 60:
+            return jsonify(error="name is required (max 60 chars)"), 400
+        if condition not in CONDITIONS:
+            return jsonify(error=f"condition must be one of {list(CONDITIONS)}"), 400
+        trailing_pct = None
+        if condition == "trailing":
+            try:
+                trailing_pct = float(data["trailing_pct"])
+            except (KeyError, TypeError, ValueError):
+                return jsonify(error="trailing_pct (number) is required for trailing templates"), 400
+            if not 0 < trailing_pct < 90:
+                return jsonify(error="trailing_pct must be between 0 and 90"), 400
+        row = store.save_template(current_user_id(), name, condition, trailing_pct,
+                                  str(data.get("note", ""))[:200])
+        return jsonify(row), 201
+
+    @app.delete("/api/alert-templates/<int:tpl_id>")
+    def api_template_delete(tpl_id):
+        if store.template(tpl_id, current_user_id()) is None:
+            return jsonify(error="Unknown template"), 404
+        store.delete_template(tpl_id, current_user_id())
+        return jsonify(id=tpl_id, removed=True)
+
+    @app.post("/api/alert-templates/<int:tpl_id>/apply")
+    def api_template_apply(tpl_id):
+        tpl = store.template(tpl_id, current_user_id())
+        if tpl is None:
+            return jsonify(error="Unknown template"), 404
+        data = request.get_json(silent=True) or {}
+        symbol = str(data.get("symbol", "")).upper()
+        if not market.has(symbol):
+            return jsonify(error="Unknown symbol"), 400
+        uid = current_user_id()
+        if tpl["condition"] == "trailing":
+            current = market.get(symbol)["price"]
+            alert = store.alert_add(symbol, "trailing", current, tpl["note"],
+                                    user_id=uid, trailing_pct=tpl["trailing_pct"],
+                                    peak_price=current)
+        else:
+            try:
+                target = float(data["target_price"])
+            except (KeyError, TypeError, ValueError):
+                return jsonify(error="target_price (number) is required for above/below templates"), 400
+            if target <= 0:
+                return jsonify(error="target_price must be positive"), 400
+            alert = store.alert_add(symbol, tpl["condition"], target, tpl["note"],
+                                    user_id=uid)
+        evaluate_alerts_now()
+        return jsonify(enrich_alert(store.alert(alert["id"]), market.get(symbol))), 201
+
     # -- API: notification center ------------------------------------------------------
     @app.get("/api/notifications")
     def api_notifications():
@@ -2696,6 +2756,9 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Portfolio", "GET", "/api/portfolio/tax-buckets", "≤365d vs >365d unrealised gains"),
         ("Alerts", "GET/POST", "/api/alerts", "List / create price alerts"),
         ("Alerts", "PATCH/DELETE", "/api/alerts/<int:alert_id>", "Reactivate/deactivate / delete alert"),
+        ("Alerts", "GET/POST", "/api/alert-templates", "Reusable alert configurations"),
+        ("Alerts", "DELETE", "/api/alert-templates/<int:tpl_id>", "Delete template"),
+        ("Alerts", "POST", "/api/alert-templates/<int:tpl_id>/apply", "Create alert from template"),
         ("Notifications", "GET", "/api/notifications?unread=&limit=&offset=", "Notification center feed"),
         ("Notifications", "POST", "/api/notifications/<int:nid>/read", "Mark one read"),
         ("Notifications", "POST", "/api/notifications/read-all", "Mark all read"),

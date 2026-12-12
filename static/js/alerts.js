@@ -56,6 +56,55 @@ document.querySelector("#alertForm").addEventListener("submit", async (e) => {
     : body.error;
   if (res.ok) load();
 });
+async function loadTemplates() {
+  try {
+    const rows = await (await fetch("/api/alert-templates")).json();
+    document.querySelector("#tplSelect").innerHTML =
+      `<option value="">Templates…</option>` +
+      (Array.isArray(rows) ? rows.map((t) =>
+        `<option value="${t.id}">${t.name} (${t.condition}${t.trailing_pct ? " −" + t.trailing_pct + "%" : ""})</option>`).join("") : "");
+  } catch { /* templates are best-effort */ }
+}
+function formAlertData() {
+  const data = Object.fromEntries(new FormData(document.querySelector("#alertForm")));
+  data.symbol = (data.symbol || "").toUpperCase();
+  data.target_price = parseFloat(data.target_price);
+  data.trailing_pct = parseFloat(data.trailing_pct);
+  if (Number.isNaN(data.trailing_pct)) delete data.trailing_pct;
+  if (Number.isNaN(data.target_price)) delete data.target_price;
+  return data;
+}
+document.querySelector("#tplSave").addEventListener("click", async () => {
+  const msg = document.querySelector("#tplMsg");
+  const name = document.querySelector("#tplName").value.trim();
+  if (!name) { msg.textContent = "Enter a template name first."; return; }
+  const d = formAlertData();
+  const res = await fetch("/api/alert-templates", { method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name, condition: d.condition, trailing_pct: d.trailing_pct, note: d.note || "" }) });
+  msg.textContent = res.ok ? `Template “${name}” saved.` : (await res.json()).error;
+  loadTemplates();
+});
+document.querySelector("#tplApply").addEventListener("click", async () => {
+  const id = document.querySelector("#tplSelect").value;
+  const msg = document.querySelector("#tplMsg");
+  if (!id) { msg.textContent = "Select a template first."; return; }
+  const d = formAlertData();
+  const res = await fetch(`/api/alert-templates/${id}/apply`, { method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ symbol: d.symbol, target_price: d.target_price }) });
+  msg.textContent = res.ok ? `Alert created for ${d.symbol}.` : (await res.json()).error;
+  if (res.ok) load();
+});
+document.querySelector("#tplDelete").addEventListener("click", async () => {
+  const id = document.querySelector("#tplSelect").value;
+  const msg = document.querySelector("#tplMsg");
+  if (!id) { msg.textContent = "Select a template first."; return; }
+  await fetch(`/api/alert-templates/${id}`, { method: "DELETE" });
+  msg.textContent = "Template deleted.";
+  loadTemplates();
+});
 loadSymbols();
+loadTemplates();
 load();
 setInterval(load, 10000);

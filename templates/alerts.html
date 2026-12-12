@@ -21,6 +21,14 @@ Use “Reactivate” to arm it again.</p>
   <button type="submit">Create alert</button>
 </form>
 <p id="formMsg" class="muted"></p>
+<div class="toolbar">
+  <input id="tplName" placeholder="Template name (from form above)">
+  <button type="button" id="tplSave">Save form as template</button>
+  <select id="tplSelect"><option value="">Templates…</option></select>
+  <button type="button" id="tplApply">Apply to symbol above</button>
+  <button type="button" id="tplDelete">Delete template</button>
+  <span id="tplMsg" class="muted"></span>
+</div>
 <p><a href="/api/reports/alerts.csv">Download alerts CSV</a></p>
 
 <table class="stocks">
