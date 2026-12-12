@@ -77,6 +77,22 @@ document.querySelector("#holdingForm").addEventListener("submit", async (e) => {
     res.ok ? "Holding added." : (await res.json()).error;
   if (res.ok) load();
 });
+document.querySelector("#importBtn").addEventListener("click", async () => {
+  const file = document.querySelector("#importFile").files[0];
+  const msg = document.querySelector("#importMsg");
+  if (!file) { msg.textContent = "Choose an export file first."; return; }
+  try {
+    const data = JSON.parse(await file.text());
+    const res = await fetch("/api/import", { method: "POST",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+    const out = await res.json();
+    msg.textContent = res.ok
+      ? `Imported: ${out.watchlist_added} watchlist, ${out.holdings_imported} holdings, ${out.alerts_imported} alerts, ${out.presets_imported} presets (${out.skipped} skipped).`
+      : out.error;
+    if (res.ok) { load(); loadForecast(); loadDrift(); }
+  } catch { msg.textContent = "That file is not valid JSON."; }
+});
+
 load();
 loadForecast();
 loadDrift();

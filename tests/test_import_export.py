@@ -1,0 +1,54 @@
+import tempfile
+import unittest
+
+from app import create_app
+from market import MarketEngine
+
+
+def make_client():
+    f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+    f.close()
+    return create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                      auth_required=False).test_client()
+
+
+class TestImportExport(unittest.TestCase):
+    def test_roundtrip(self):
+        src = make_client()
+        src.post("/api/watchlist", json={"symbol": "AAPL"})
+        src.post("/api/portfolio", json={"symbol": "AAPL", "qty": 3, "buy_price": 100})
+        src.post("/api/alerts", json={"symbol": "NVDA", "condition": "above",
+                                      "target_price": 200, "note": "hi"})
+        src.post("/api/screener/presets", json={"name": "p1", "params": {"sector": "Technology"}})
+        res = src.get("/api/export")
+        self.assertIn("attachment", res.headers["Content-Disposition"])
+        payload = res.get_json()
+        self.assertEqual(payload["watchlist"], ["AAPL"])
+        self.assertEqual(payload["holdings"][0]["qty"], 3)
+
+        dst = make_client()
+        out = dst.post("/api/import", json=payload).get_json()
+        self.assertEqual(out["watchlist_added"], 1)
+        self.assertEqual(out["holdings_imported"], 1)
+        self.assertEqual(out["alerts_imported"], 1)
+        self.assertEqual(out["presets_imported"], 1)
+        self.assertEqual(dst.get("/api/watchlist").get_json()[0]["symbol"], "AAPL")
+        self.assertEqual(dst.get("/api/screener/presets").get_json()[0]["name"], "p1")
+
+    def test_import_skips_invalid_and_validates(self):
+        client = make_client()
+        self.assertEqual(client.post("/api/import", json=[1, 2]).status_code, 400)
+        out = client.post("/api/import", json={
+            "watchlist": ["NOPE", "MSFT"],
+            "holdings": [{"symbol": "NOPE", "qty": 1, "avg_buy_price": 1},
+                         {"symbol": "MSFT", "qty": -1, "avg_buy_price": 1}],
+            "alerts": [{"symbol": "MSFT", "condition": "sideways", "target_price": 1}],
+        }).get_json()
+        self.assertEqual(out["watchlist_added"], 1)
+        self.assertEqual(out["holdings_imported"], 0)
+        self.assertEqual(out["alerts_imported"], 0)
+        self.assertGreaterEqual(out["skipped"], 4)
+
+
+if __name__ == "__main__":
+    unittest.main()

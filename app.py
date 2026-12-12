@@ -8,6 +8,7 @@ simulated fallback per symbol).
 
 import csv
 import io
+import json
 import math
 import os
 import re
@@ -1596,6 +1597,93 @@ def create_app(db_path="stock.db", market=None, start_live=True,
                 "avg_history_days": round(sum(r["history_days"] for r in rows) / len(rows), 1) if rows else 0,
             },
             rows=rows)
+
+    # -- API: JSON export/import ------------------------------------------------------------
+    @app.get("/api/export")
+    def api_export():
+        uid = current_user_id()
+        user = store.get_user(uid) if uid else None
+        payload = {
+            "app": "stock-tracker", "version": 1,
+            "exported_at": datetime.now().isoformat(timespec="seconds"),
+            "user": user,
+            "watchlist": store.watchlist(uid),
+            "holdings": store.holdings(uid),
+            "alerts": [{k: a[k] for k in
+                        ("symbol", "condition", "target_price", "note", "active")}
+                       for a in store.alerts(user_id=uid)],
+            "presets": [{"name": p["name"], "params": p["params"]}
+                        for p in store.presets(uid)],
+        }
+        return Response(json.dumps(payload, indent=2),
+                        mimetype="application/json", headers={
+                            "Content-Disposition": 'attachment; filename="stock-export.json"'})
+
+    @app.post("/api/import")
+    def api_import():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify(error="JSON object expected"), 400
+        uid = current_user_id()
+        counts = {"watchlist_added": 0, "holdings_imported": 0,
+                  "alerts_imported": 0, "presets_imported": 0, "skipped": 0}
+        watchlist = data.get("watchlist", [])
+        if not isinstance(watchlist, list):
+            return jsonify(error="watchlist must be a list"), 400
+        for sym in watchlist:
+            if isinstance(sym, str) and market.has(sym.upper()):
+                store.watchlist_add(sym.upper(), user_id=uid)
+                counts["watchlist_added"] += 1
+            else:
+                counts["skipped"] += 1
+        holdings = data.get("holdings", [])
+        if not isinstance(holdings, list):
+            return jsonify(error="holdings must be a list"), 400
+        for h in holdings:
+            sym = str((h or {}).get("symbol", "")).upper()
+            try:
+                qty = float(h["qty"]); buy = float(h["avg_buy_price"])
+            except (KeyError, TypeError, ValueError, AttributeError):
+                counts["skipped"] += 1
+                continue
+            if market.has(sym) and qty > 0 and buy > 0:
+                store.holding_add(sym, qty, buy, user_id=uid)
+                counts["holdings_imported"] += 1
+            else:
+                counts["skipped"] += 1
+        alerts = data.get("alerts", [])
+        if not isinstance(alerts, list):
+            return jsonify(error="alerts must be a list"), 400
+        for a in alerts:
+            sym = str((a or {}).get("symbol", "")).upper()
+            cond = str(a.get("condition", "")).lower() if isinstance(a, dict) else ""
+            try:
+                target = float(a["target_price"])
+            except (KeyError, TypeError, ValueError, AttributeError):
+                counts["skipped"] += 1
+                continue
+            if market.has(sym) and cond in CONDITIONS and target > 0:
+                created = store.alert_add(sym, cond, target,
+                                          str(a.get("note", ""))[:200], user_id=uid)
+                if a.get("active") is False:
+                    store.alert_deactivate(created["id"])
+                counts["alerts_imported"] += 1
+            else:
+                counts["skipped"] += 1
+        presets = data.get("presets", [])
+        if not isinstance(presets, list):
+            return jsonify(error="presets must be a list"), 400
+        for p in presets:
+            name = str((p or {}).get("name", "")).strip() \
+                if isinstance(p, dict) else ""
+            params = p.get("params") if isinstance(p, dict) else None
+            if name and len(name) <= 60 and isinstance(params, dict):
+                store.save_preset(uid, name,
+                                  {str(k): str(v) for k, v in params.items()})
+                counts["presets_imported"] += 1
+            else:
+                counts["skipped"] += 1
+        return jsonify(counts)
 
     @app.errorhandler(404)
     def not_found(_err):

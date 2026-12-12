@@ -3,7 +3,10 @@
 {% block content %}
 <h1>Portfolio</h1>
 <div class="cards" id="summary"><p class="muted">Loading…</p></div>
-<p><a href="/api/reports/portfolio.csv">Download portfolio CSV</a></p>
+<p><a href="/api/reports/portfolio.csv">Download portfolio CSV</a> ·
+<a href="/api/export">Download all data (JSON export)</a></p>
+<p><label>Import JSON <input type="file" id="importFile" accept="application/json"></label>
+<button type="button" id="importBtn">Import</button> <span id="importMsg" class="muted"></span></p>
 <table class="stocks">
   <thead><tr><th>Symbol</th><th>Qty</th><th>Avg buy</th><th>Price</th><th>Value</th><th>P&amp;L</th><th>Weight</th><th></th></tr></thead>
   <tbody id="rows"></tbody>
