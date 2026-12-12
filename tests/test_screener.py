@@ -124,6 +124,11 @@ class TestScreenerApi(unittest.TestCase):
         self.assertEqual(self.client.post("/api/screener/presets", json={
             "name": "x", "params": "nope"}).status_code, 400)
 
+    def test_vol_regime_filter(self):
+        data = self.get("vol_regime=low").get_json()
+        self.assertTrue(all(r["volatility_regime"] == "Low" for r in data["results"]))
+        self.assertEqual(self.get("vol_regime=extreme").status_code, 400)
+
     def test_screener_page_loads(self):
         self.assertEqual(self.client.get("/screener").status_code, 200)
 

@@ -56,6 +56,12 @@ class TestPrediction(unittest.TestCase):
         self.assertEqual(set(p["backtest"]["bias_pct_by_horizon"]),
                          {"1", "7", "30", "90"})
 
+    def test_volatility_regime(self):
+        p = self.predict("AAPL")
+        ind = p["indicators"]
+        self.assertIn(ind["volatility_regime"], {"Low", "Normal", "Elevated", "High"})
+        self.assertTrue(0 <= ind["volatility_percentile"] <= 100)
+
     def test_insufficient_history_rejected(self):
         with self.assertRaises(ValueError):
             predict_symbol("AAPL", [100.0] * 50)

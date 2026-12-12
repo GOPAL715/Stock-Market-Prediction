@@ -269,6 +269,16 @@ def predict_symbol(symbol, closes, current_price=None, quote=None):
 
     sma50, sma200 = _sma(closes, 50), _sma(closes, 200)
     rsi = _rsi(closes)
+    # Volatility regime: percentile of current 20d realized vol within its
+    # own last-year distribution of rolling 20d vols.
+    _rv = [statistics.pstdev(rets[i - 20:i])
+           for i in range(20, len(rets))][-252:]
+    vol_pctile = (round(sum(1 for v in _rv if v <= _rv[-1]) / len(_rv) * 100, 1)
+                  if _rv else None)
+    vol_regime = ("Low" if vol_pctile is not None and vol_pctile < 33 else
+                  "Normal" if vol_pctile is not None and vol_pctile < 67 else
+                  "Elevated" if vol_pctile is not None and vol_pctile < 85 else
+                  "High" if vol_pctile is not None else "Unknown")
     if sma50 and sma200 and last > sma50 > sma200:
         trend = "Uptrend"
     elif sma50 and sma200 and last < sma50 < sma200:
@@ -305,6 +315,8 @@ def predict_symbol(symbol, closes, current_price=None, quote=None):
             "sma_50": round(sma50, 2) if sma50 else None,
             "sma_200": round(sma200, 2) if sma200 else None,
             "volatility_30d_annualized_pct": round(vol30 * math.sqrt(252) * 100, 1),
+            "volatility_regime": vol_regime,
+            "volatility_percentile": vol_pctile,
             "trend": trend,
         },
         "method": "Ensemble of drift, linear-trend, AR(1) and decaying 20d/5d "

@@ -1110,6 +1110,7 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         market_filter = request.args.get("market", "ALL").upper()
         signal = request.args.get("signal", "any").lower()
         confidence = request.args.get("confidence", "any").lower()
+        vol_regime = request.args.get("vol_regime", "any").lower()
         trend = request.args.get("trend", "any").lower()
         sector = request.args.get("sector", "any").lower()
         relative = request.args.get("relative_signal", "any").lower()
@@ -1123,6 +1124,8 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             return jsonify(error="signal must be any, Bullish, Bearish or Neutral"), 400
         if confidence not in {"any", "high", "medium", "low"}:
             return jsonify(error="confidence must be any, High, Medium or Low"), 400
+        if vol_regime not in {"any", "low", "normal", "elevated", "high"}:
+            return jsonify(error="vol_regime must be any, Low, Normal, Elevated or High"), 400
         if sector != "any" and sector not in {s.lower() for s in market.sectors()}:
             return jsonify(error=f"sector must be any or one of {market.sectors()}"), 400
         if relative not in {"any", "outperform", "underperform", "neutral", "inconclusive"}:
@@ -1160,6 +1163,8 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             if signal != "any" and row_signal.lower() != signal:
                 continue
             if confidence != "any" and p["confidence"].lower() != confidence:
+                continue
+            if vol_regime != "any" and ind["volatility_regime"].lower() != vol_regime:
                 continue
             if trend != "any" and ind["trend"].lower() != trend:
                 continue
@@ -1205,6 +1210,8 @@ def create_app(db_path="stock.db", market=None, start_live=True,
                 "rsi_14": ind["rsi_14"], "trend": ind["trend"],
                 "sma_50": ind["sma_50"], "sma_200": ind["sma_200"],
                 "volatility_30d_annualized_pct": ind["volatility_30d_annualized_pct"],
+                "volatility_regime": ind["volatility_regime"],
+                "volatility_percentile": ind["volatility_percentile"],
                 "market_cap": fund.get("market_cap"),
                 "pe_ratio": fund.get("pe_ratio"),
                 "dividend_yield": fund.get("dividend_yield"),
