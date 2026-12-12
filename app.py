@@ -7,10 +7,13 @@ simulated fallback per symbol).
 """
 
 import csv
+import hashlib
+import hmac
 import io
 import json
 import math
 import os
+import urllib.request
 import re
 import threading
 import time
@@ -135,15 +138,41 @@ def create_app(db_path="stock.db", market=None, start_live=True,
             "img-src 'self' data:")
         return resp
 
+    def _fire_webhook(user_id, payload):
+        url = store.get_setting(user_id, "webhook_url", "")
+        if not url:
+            return
+
+        def _post():
+            try:
+                data = json.dumps(payload).encode()
+                headers = {"Content-Type": "application/json"}
+                secret = store.get_setting(user_id, "webhook_secret", "")
+                if secret:
+                    headers["X-Webhook-Signature"] = hmac.new(
+                        secret.encode(), data, hashlib.sha256).hexdigest()
+                req = urllib.request.Request(url, data=data, headers=headers,
+                                             method="POST")
+                urllib.request.urlopen(req, timeout=5).read(1024)
+            except Exception:
+                pass  # webhook failures never affect delivery
+
+        threading.Thread(target=_post, daemon=True).start()
+
     def notify_user(user_id, kind, title, body="", link=""):
         """Deliver by the user's digest_frequency setting: immediate ->
-        notification now; daily -> pending queue (flushed once/day);
-        off -> dropped (the triggering event itself still happened)."""
+        notification now (+ webhook); daily -> pending queue (flushed
+        once/day); off -> dropped (the triggering event still happened)."""
         pref = store.get_setting(user_id, "digest_frequency", "immediate")
         if pref == "daily":
             store.add_pending(user_id, kind, title, body, link)
         elif pref != "off":
             store.add_notification(user_id, kind, title, body, link)
+            _fire_webhook(user_id, {
+                "kind": kind, "title": title, "body": body, "link": link,
+                "user_id": user_id,
+                "occurred_at": datetime.now().isoformat(timespec="seconds"),
+            })
 
     def flush_pending(user_id):
         rows = store.pending(user_id)
@@ -2379,6 +2408,15 @@ def create_app(db_path="stock.db", market=None, start_live=True,
         if not isinstance(data, dict) or not data:
             return jsonify(error="JSON object of settings expected"), 400
         for key, value in data.items():
+            if key == "webhook_url":
+                v = str(value)
+                if v and not v.startswith(("http://", "https://")):
+                    return jsonify(error="webhook_url must start with http:// or https://"), 400
+                continue
+            if key == "webhook_secret":
+                if len(str(value)) > 128:
+                    return jsonify(error="webhook_secret max 128 chars"), 400
+                continue
             if key not in SETTING_KEYS:
                 return jsonify(error=f"Unknown setting: {key}"), 400
             if str(value) not in SETTING_KEYS[key]:
