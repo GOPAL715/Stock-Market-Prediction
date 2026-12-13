@@ -47,5 +47,28 @@ class TestNews(unittest.TestCase):
             "/api/screener?min_news_sentiment=2").status_code, 400)
 
 
+    def test_trending_news(self):
+        from datetime import date, timedelta
+
+        from tracking import trending_news
+
+        today = date.today().isoformat()
+        fake_data = {"AAPL": {"items": [
+            {"title": "Beat estimates", "published_at": today, "sentiment": 0.8},
+            {"title": "Growth surges", "published_at": today, "sentiment": 0.6},
+        ]}, "MSFT": {"items": [
+            {"title": "Old story", "published_at": "2020-01-01", "sentiment": 0.1},
+        ]}}
+        out = trending_news(fake_data, self.market if hasattr(self, "market")
+                            else MarketEngine(), days=7)
+        self.assertEqual(out["trending"][0]["symbol"], "AAPL")
+        self.assertEqual(out["trending"][0]["mentions"], 2)
+        # Endpoint after a refresh surfaces the same symbol.
+        self.client.post("/api/stocks/AAPL/news/refresh")
+        data = self.client.get("/api/trending-news?days=30").get_json()
+        self.assertTrue(any(r["symbol"] == "AAPL" for r in data["trending"]))
+        self.assertEqual(self.client.get("/api/trending-news?days=99").status_code, 400)
+
+
 if __name__ == "__main__":
     unittest.main()

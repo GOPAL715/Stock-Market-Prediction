@@ -1144,6 +1144,42 @@ def multi_timeframe(engine, symbol):
             "alignment": alignment, "score": score}
 
 
+def trending_news(news_data, engine, days=7, top_n=10):
+    """Rank symbols by recent headline count (then avg sentiment)."""
+    from datetime import datetime as _dt
+    from datetime import timedelta as _td
+
+    today = _dt.now().date()
+    rows = []
+    for sym, row in (news_data or {}).items():
+        items = (row or {}).get("items") or []
+        recent = []
+        for it in items:
+            raw = str(it.get("published_at") or "")[:10]
+            try:
+                d = _dt.strptime(raw, "%Y-%m-%d").date()
+            except ValueError:
+                continue
+            if 0 <= (today - d).days <= days:
+                recent.append((d, it))
+        if not recent:
+            continue
+        recent.sort(key=lambda x: x[0], reverse=True)
+        sents = [i.get("sentiment") for _, i in recent if i.get("sentiment") is not None]
+        q = engine.get(sym)
+        rows.append({
+            "symbol": sym, "name": q["name"] if q else "",
+            "moves": len(recent),
+            "mentions": len(recent),
+            "avg_sentiment": round(sum(sents) / len(sents), 2) if sents else None,
+            "latest_title": recent[0][1].get("title", ""),
+            "latest_date": recent[0][0].isoformat(),
+            "country": q["country"] if q else "",
+        })
+    rows.sort(key=lambda r: (r["mentions"], r["avg_sentiment"] or -2), reverse=True)
+    return {"days": days, "trending": rows[:top_n]}
+
+
 def _aggregate(items):
     """items: list of dicts with correct(bool), ape, err — summarise."""
     matured = len(items)

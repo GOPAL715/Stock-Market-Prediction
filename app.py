@@ -47,6 +47,7 @@ from tracking import backfill as backfill_predictions
 from tracking import evaluate as evaluate_log
 from tracking import (compare_series, compare_snapshots, correlation_matrix,
                       dividend_income, diversification_benefit, earnings_coverage,
+                      trending_news,
                       earnings_move,
                       portfolio_optimize,
                       earnings_reactions,
@@ -3280,6 +3281,8 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Dividends", "GET", "/api/dividends/upcoming?days=", "Upcoming ex-dates calendar"),
         ("News", "GET", "/api/stocks/<symbol>/news", "Cached headlines + keyword sentiment"),
         ("News", "POST", "/api/stocks/<symbol>/news/refresh", "Refresh headlines"),
+        ("News", "GET", "/api/trending-news?days=", "Symbols ranked by recent headline mentions"),
+        ("News", "POST", "/api/news/refresh-all", "Refresh headlines for all symbols"),
         ("Account", "GET", "/api/account/settings", "User settings"),
         ("Planner", "GET", "/api/planner/sip", "SIP growth projection"),
         ("Planner", "GET", "/api/planner/goal", "Required monthly SIP for a target"),
@@ -3724,6 +3727,22 @@ def create_app(db_path=None, market=None, start_live=True,
         if row is None:
             return jsonify(error="Options chain unavailable from provider"), 502
         return jsonify(symbol=sym, chain=row, cached=True)
+
+    @app.get("/api/trending-news")
+    def api_trending_news():
+        try:
+            days = int(request.args.get("days", 7))
+        except ValueError:
+            return jsonify(error="days must be a number"), 400
+        if not 1 <= days <= 30:
+            return jsonify(error="days must be between 1 and 30"), 400
+        return jsonify(**trending_news(news_data, market, days=days))
+
+    @app.post("/api/news/refresh-all")
+    def api_news_refresh_all():
+        maybe_refresh_news(force=True)  # synchronous when not threaded
+        updated = sum(1 for s in market.symbols() if s in news_data)
+        return jsonify(updated_symbols=updated)
 
     @app.errorhandler(404)
     def not_found(_err):
