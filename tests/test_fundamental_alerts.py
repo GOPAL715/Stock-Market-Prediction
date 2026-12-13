@@ -98,5 +98,35 @@ class TestFundamentalAlerts(unittest.TestCase):
         self.assertEqual([n["kind"] for n in notes], ["fundamental_alert"])
 
 
+    def test_iv_percentile_crossing_fires(self):
+        holder = {"iv": 50.0}
+
+        def fake_options(sc):
+            if "AAPL" not in sc:
+                return {}
+            return {"AAPL": {"expiry": "2026-12-18", "atm_strike": 340.0,
+                             "straddle_mid": 12.5, "implied_move_pct": 3.7,
+                             "atm_iv_pct": holder["iv"],
+                             "put_call_oi_ratio": 0.8, "current_price": 338.0}}
+
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        app = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                         auth_required=False, options_fetcher=fake_options)
+        client = app.test_client()
+        for iv in (50.0, 45.0, 40.0, 35.0, 30.0):  # percentile of latest = 20%
+            holder["iv"] = iv
+            client.post("/api/stocks/AAPL/options/refresh")
+        res = client.post("/api/fundamental-alerts", json={
+            "symbol": "AAPL", "metric": "iv_percentile", "threshold": 50,
+            "direction": "above"})
+        self.assertEqual(res.get_json()["last_value"], 20.0)
+        holder["iv"] = 99.0  # percentile jumps to 100%
+        client.post("/api/stocks/AAPL/options/refresh")
+        self.assertTrue(app.config["CHECK_FUNDAMENTAL_ALERTS"](force=True))
+        notes = Store(f.name).notifications(0)
+        self.assertEqual([n["kind"] for n in notes], ["fundamental_alert"])
+
+
 if __name__ == "__main__":
     unittest.main()

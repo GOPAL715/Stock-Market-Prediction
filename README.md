@@ -7,19 +7,26 @@ falling back to simulated prices per symbol if a fetch fails. Set
 `STOCK_MARKET_MODE=simulated` for fully offline simulated data, or
 `STOCK_MARKET_MODE=real` to require live data.
 
-## Release v1.0
+## Release v1.3
 
 Complete stock platform: real US/India market data (Yahoo Finance, cached
 with simulated fallback), calibrated ensemble forecasts (v6: per-horizon
 weights + magnitude shrinkage, measured 54.7% directional accuracy /
 6.41% MAPE on 360 walk-forward forecasts), portfolio analytics, alerts
-(price/trailing/fundamental/signal-flip/target-crossing/shift) with an
-in-app notification center and webhooks, screener with saved presets,
-weekly digest snapshots with week-over-week comparisons, CSV reports,
-JSON export/import, scheduled backups with restore, multi-user auth with
-API keys and audit log, API docs, PWA offline support, and a Docker
-deployment (`docker compose up`). Verified by 200+ automated tests and
-`scripts/smoke.py`.
+(price/trailing/metric/signal-flip/target-crossing/shift) with an in-app
+notification center, webhooks and Web Push, SSE live streaming, screener
+with saved presets, weekly digest snapshots with week-over-week
+comparisons, CSV reports, JSON export/import, scheduled backups with
+restore, multi-user auth with API keys and audit log, API docs, PWA
+offline support, and a Docker deployment (`docker compose up`).
+Since v1.2: options chains with Black–Scholes greeks (Δ/γ/θ/vega) and
+ATM implied-volatility history + percentile (vs realized vol), four
+backtest strategies (SMA crossover, RSI mean-reversion, MACD, Bollinger
+breakout — all savable), multi-timeframe trend alignment, per-event
+earnings reaction history with drift stats, trending-news ranking,
+broker CSV import, metric alerts on RSI / MTF score / news sentiment /
+IV percentile, and screener IV + earnings-reaction fields.
+Verified by 239 automated tests and `scripts/smoke.py`.
 
 ## Features
 
@@ -33,23 +40,38 @@ deployment (`docker compose up`). Verified by 200+ automated tests and
   dashed forecast extension + Monte Carlo fan, day stats, a prediction panel
   (per-horizon prices, 80% ranges, RSI/SMA/volatility-regime/trend-strength/
   52-week-range/beta indicators, earnings countdown + expected move,
-  sector-relative signal), fundamentals/analyst/news panels, and a buy form.
+  sector-relative signal), fundamentals/analyst/news panels, a buy form,
+  an options-chain panel (near-ATM calls/puts with Δ/γ/θ/vega tooltips,
+  expiry selector), per-event earnings reaction history (reaction % +
+  5-day drift with averages), and multi-timeframe (daily/weekly/monthly)
+  trend alignment in the prediction panel.
 - **Portfolio** — holdings with quantity, weighted-average buy price, live
   value, P&L, and allocation weight. Persisted in SQLite (`stock.db`).
 - **Screener** — filter all stocks by market (US/India), forecast signal,
   confidence, trend, RSI range, predicted-change range, fundamentals
   (market cap / P/E / dividend yield / analyst upside in listing currency),
   earnings/ex-dividend windows, and news sentiment for any horizon, with
-  sorting by any of those fields plus saved presets.
+  sorting by any of those fields plus saved presets. Rows also carry ATM
+  implied vol + IV percentile and average earnings-day |move| %, both
+  sortable (unknowns last).
 - **Earnings calendar** — upcoming results dates across the universe with
   EPS estimates, refreshed on demand and scheduled in the background.
 - **Fundamentals** — market cap, P/E and dividend yield from Yahoo Finance,
   cached in SQLite; shown on stock pages with a manual refresh button.
 - **Accounts** — register/login required; watchlist, portfolio, alerts and
   live prediction logs are per-user (first account claims pre-auth data).
-- **Weekly digest** — printable page combining watchlist, portfolio forecast
-  and model accuracy; snapshots auto-save weekly and week-over-week deltas
-  are shown on the Digest page.
+- **Weekly digest** — printable page combining watchlist (with MTF alignment
+  and news sentiment per card), portfolio forecast and model accuracy;
+  snapshots auto-save weekly and week-over-week deltas (including MTF
+  alignment changes) are shown on the Digest page.
+- **Backtest simulator** — four strategies on the stock page (SMA crossover,
+  RSI mean-reversion, MACD momentum, Bollinger breakout), all with
+  next-close execution and buy-and-hold comparison; runs are savable
+  per-user, plus the SMA split-half parameter optimizer.
+- **Options** — nearest-expiry ATM straddle implied move, ATM IV estimated
+  from the straddle, IV-vs-realized-vol comparison, IV snapshot history
+  with percentile (recorded on every options refresh), and near-ATM
+  chains with per-contract IV and Black–Scholes greeks.
 - **Reports** — one-click CSV downloads (portfolio, forecasts, alerts,
   accuracy) from the respective pages; endpoints under `/api/reports/`.
 - **Forecast accuracy** — every live prediction is logged; historical
@@ -61,6 +83,8 @@ deployment (`docker compose up`). Verified by 200+ automated tests and
   on read); an alert fires once, then can be reactivated (peak resets).
   Reusable per-user **alert templates**, signal-flip alerts, analyst-target
   crossing alerts, and ≥5pt prediction-shift alerts ride the same pipeline.
+  Metric-crossing alerts cover P/E, analyst upside, RSI(14), multi-timeframe
+  score, news sentiment, and IV percentile.
   Quick-alert form on each stock page; nav badge shows watching alerts.
 - **Portfolio analytics** — sector-allocation donut (per currency + combined
   USD via cached USDINR), equal-weight drift with suggested trades, risk
