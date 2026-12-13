@@ -142,6 +142,8 @@ CREATE TABLE IF NOT EXISTS saved_backtests (
     final_value REAL, total_return_pct REAL, buyhold_return_pct REAL,
     max_drawdown_pct REAL, n_trades INTEGER,
     closed_trades INTEGER, win_rate_pct REAL, avg_win_pct REAL, avg_loss_pct REAL,
+    sharpe_ratio REAL, sortino_ratio REAL, cagr_pct REAL, exposure_pct REAL,
+    max_dd_duration_bars INTEGER,
     strategy TEXT NOT NULL DEFAULT 'sma',
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -245,7 +247,10 @@ class Store:
             conn.execute(
                 "ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 1")
         for _col, _typ in (("closed_trades", "INTEGER"), ("win_rate_pct", "REAL"),
-                           ("avg_win_pct", "REAL"), ("avg_loss_pct", "REAL")):
+                           ("avg_win_pct", "REAL"), ("avg_loss_pct", "REAL"),
+                           ("sharpe_ratio", "REAL"), ("sortino_ratio", "REAL"),
+                           ("cagr_pct", "REAL"), ("exposure_pct", "REAL"),
+                           ("max_dd_duration_bars", "INTEGER")):
             if _col not in cols("saved_backtests"):
                 conn.execute(
                     f"ALTER TABLE saved_backtests ADD COLUMN {_col} {_typ}")
@@ -1026,13 +1031,17 @@ class Store:
                 "INSERT INTO saved_backtests (user_id, symbol, fast, slow, fee, "
                 "final_value, total_return_pct, buyhold_return_pct, "
                 "max_drawdown_pct, n_trades, strategy, closed_trades, "
-                "win_rate_pct, avg_win_pct, avg_loss_pct) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "win_rate_pct, avg_win_pct, avg_loss_pct, sharpe_ratio, "
+                "sortino_ratio, cagr_pct, exposure_pct, max_dd_duration_bars) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (user_id, symbol, fast, slow, fee, result.get("final_value"),
                  result.get("total_return_pct"), result.get("buyhold_return_pct"),
                  result.get("max_drawdown_pct"), result.get("n_trades"), strategy,
                  result.get("closed_trades"), result.get("win_rate_pct"),
-                 result.get("avg_win_pct"), result.get("avg_loss_pct")))
+                 result.get("avg_win_pct"), result.get("avg_loss_pct"),
+                 result.get("sharpe_ratio"), result.get("sortino_ratio"),
+                 result.get("cagr_pct"), result.get("exposure_pct"),
+                 result.get("max_dd_duration_bars")))
             bid = cur.lastrowid
         return self.backtest(bid, user_id)
 

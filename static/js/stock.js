@@ -260,7 +260,7 @@ async function loadSavedBacktests() {
             : strat === "macd" ? `${b.fast}/${b.slow} MACD`
             : strat === "rsi" ? `RSI${b.fast}` : `BB${b.fast}`;
           return `${label} → ${sign(b.total_return_pct)}%` +
-            `${b.win_rate_pct != null ? ` (win ${b.win_rate_pct}%)` : ""} ` +
+            `${b.win_rate_pct != null ? ` (win ${b.win_rate_pct}%)` : ""}${b.sharpe_ratio != null ? ` · Sharpe ${b.sharpe_ratio}` : ""} ` +
             `(<button data-delbt="${b.id}">delete</button>)`;
         }).join(" · ")
       : "";

@@ -351,6 +351,9 @@ class TestPortfolioOptimize(unittest.TestCase):
         self.assertEqual(res.get_json()["fast"], 14)
         self.assertIn("win_rate_pct", res.get_json())
         self.assertIn("closed_trades", res.get_json())
+        for col in ("sharpe_ratio", "sortino_ratio", "cagr_pct",
+                    "exposure_pct", "max_dd_duration_bars"):
+            self.assertIn(col, res.get_json())
         res = self.client.post("/api/stocks/AAPL/backtest/save",
                                json={"strategy": "macd", "fee": 0.1})
         self.assertEqual(res.get_json()["strategy"], "macd")
