@@ -120,7 +120,7 @@ async function loadDigest() {
         <div class="value">${fmt(r.price, r.currency)}</div>
         <div class="${cls(r.day_change_pct)}">${sign(r.day_change_pct)}% today</div>
         <div class="${r.change_pct_30d >= 0 ? "up" : "down"}">30d forecast ${r.change_pct_30d == null ? "—" : sign(r.change_pct_30d) + "%"}</div>
-        <div class="muted">${r.signal ?? ""}${r.nearest_alert
+        <div class="muted">${r.signal ?? ""}${r.mtf_alignment ? ` · MTF ${r.mtf_alignment} (${r.mtf_score})` : ""}${r.news_sentiment != null ? ` · news ${r.news_sentiment}` : ""}${r.nearest_alert
           ? ` · alert ${r.nearest_alert.condition} ${fmt(r.nearest_alert.target_price, r.currency)} (${sign(r.nearest_alert.distance_pct)}%)`
           : ""}</div>
       </div>`).join("")

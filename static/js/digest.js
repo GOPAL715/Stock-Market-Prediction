@@ -17,6 +17,8 @@ async function load() {
         <div class="value">${fmt(r.price, r.currency)}</div>
         <div class="${r.day_change_pct >= 0 ? "up" : "down"}">${sign(r.day_change_pct)}% today</div>
         <div class="${r.change_pct_30d >= 0 ? "up" : "down"}">30d ${r.change_pct_30d == null ? "—" : sign(r.change_pct_30d) + "%"} (${r.signal ?? "—"})</div>
+        ${r.mtf_alignment ? `<div class="muted">MTF ${r.mtf_alignment} (${r.mtf_score})</div>` : ""}
+        ${r.news_sentiment != null ? `<div class="${r.news_sentiment > 0.2 ? "up" : r.news_sentiment < -0.2 ? "down" : "muted"}">News sentiment ${r.news_sentiment} (${r.news_headlines} headline${r.news_headlines === 1 ? "" : "s"})</div>` : ""}
         ${r.nearest_alert ? `<div class="muted">Alert ${r.nearest_alert.condition} ${fmt(r.nearest_alert.target_price, r.currency)} (${sign(r.nearest_alert.distance_pct)}%)</div>` : ""}
       </div>`).join("")
     : `<p class="muted">No watchlist stocks yet.</p>`;

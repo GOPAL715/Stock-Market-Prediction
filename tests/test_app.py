@@ -105,6 +105,17 @@ class TestApp(unittest.TestCase):
         self.assertLess(aapl["nearest_alert"]["distance_pct"], 0)  # below target
         rel = next(r for r in rows if r["symbol"] == "RELIANCE")
         self.assertIsNone(rel["nearest_alert"])
+        for r in rows:
+            self.assertIn("mtf_alignment", r)
+            self.assertIn("mtf_score", r)
+            self.assertIn("news_sentiment", r)
+            self.assertIn("news_headlines", r)
+            if r["mtf_alignment"] is not None:
+                self.assertIn(r["mtf_alignment"],
+                              {"Aligned bullish", "Aligned bearish", "Divergent", "Mixed"})
+            if r["news_sentiment"] is not None:
+                self.assertTrue(-1 <= r["news_sentiment"] <= 1)
+            self.assertGreaterEqual(r["news_headlines"], 0)
 
     def test_digest_endpoint(self):
         self.client.post("/api/watchlist", json={"symbol": "AAPL"})

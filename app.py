@@ -1472,6 +1472,8 @@ def create_app(db_path=None, market=None, start_live=True,
                 "price": quote["price"], "day_change_pct": quote["change_pct"],
                 "predicted_price": None, "change_pct_30d": None,
                 "signal": None, "confidence": None,
+                "mtf_alignment": None, "mtf_score": None,
+                "news_sentiment": None, "news_headlines": 0,
                 "nearest_alert": alerts_by_symbol.get(sym),
             }
             try:
@@ -1480,7 +1482,19 @@ def create_app(db_path=None, market=None, start_live=True,
                 row.update(predicted_price=e["predicted_price"],
                            change_pct_30d=e["change_pct"],
                            signal=p["signals"]["30"], confidence=p["confidence"])
+                _mtf = p.get("multi_timeframe") or {}
+                row.update(mtf_alignment=_mtf.get("alignment"),
+                           mtf_score=_mtf.get("score"))
             except ValueError:
+                pass
+            try:
+                _items = (news_data.get(sym) or {}).get("items") or []
+                _sents = [i["sentiment"] for i in _items
+                          if i.get("sentiment") is not None]
+                row.update(
+                    news_sentiment=round(sum(_sents) / len(_sents), 2) if _sents else None,
+                    news_headlines=len(_items))
+            except Exception:
                 pass
             rows.append(row)
         return rows
@@ -3261,7 +3275,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Watchlist", "DELETE", "/api/watchlist/groups/<int:group_id>", "Delete group"),
         ("Watchlist", "POST", "/api/watchlist/groups/<int:group_id>/members", "Add group member"),
         ("Watchlist", "DELETE", "/api/watchlist/groups/<int:group_id>/members/<symbol>", "Remove group member"),
-        ("Watchlist", "GET", "/api/watchlist/digest", "Watchlist quotes + 30d forecasts + nearest alerts"),
+        ("Watchlist", "GET", "/api/watchlist/digest", "Watchlist quotes + 30d forecasts + MTF + news sentiment + nearest alerts"),
         ("Portfolio", "GET", "/api/portfolio", "Holdings, totals, FX-converted combined totals"),
         ("Portfolio", "POST", "/api/portfolio", "Add/average a holding"),
         ("Portfolio", "POST", "/api/portfolio/import-csv", "Import holdings from broker CSV"),
