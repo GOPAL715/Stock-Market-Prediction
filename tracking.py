@@ -1219,6 +1219,29 @@ def parse_broker_csv(text):
     return rows
 
 
+def earnings_events(engine, symbol, earn_dates):
+    """Per-event reactions: [{date, trading_date, reaction_pct, drift5_pct}]."""
+    import bisect as _bisect
+
+    dated = engine.dated_closes(symbol) or []
+    if not dated or not earn_dates:
+        return []
+    dates = [d for d, _ in dated]
+    closes = [c for _, c in dated]
+    out = []
+    for ed in sorted(earn_dates):
+        ti = _bisect.bisect_left(dates, ed)
+        if ti == 0 or ti >= len(closes):
+            continue
+        out.append({
+            "date": ed, "trading_date": dates[ti],
+            "reaction_pct": round((closes[ti] / closes[ti - 1] - 1) * 100, 2),
+            "drift5_pct": round((closes[ti + 5] / closes[ti] - 1) * 100, 2)
+            if ti + 5 < len(closes) else None,
+        })
+    return out
+
+
 def _aggregate(items):
     """items: list of dicts with correct(bool), ape, err — summarise."""
     matured = len(items)

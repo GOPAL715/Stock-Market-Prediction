@@ -176,5 +176,16 @@ class TestEarnings(unittest.TestCase):
         self.assertIn('id="daysInput"', body)
 
 
+    def test_earnings_events_endpoint(self):
+        self.client.get("/api/earnings-coverage?market=US")  # ensures histories cached
+        data = self.client.get("/api/stocks/AAPL/earnings-events").get_json()
+        self.assertTrue(data["events"])
+        last = data["events"][-1]
+        self.assertIn("reaction_pct", last)
+        self.assertIn("trading_date", last)
+        self.assertEqual(self.client.get(
+            "/api/stocks/NOPE/earnings-events").status_code, 404)
+
+
 if __name__ == "__main__":
     unittest.main()

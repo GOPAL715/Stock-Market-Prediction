@@ -469,5 +469,18 @@ document.querySelector("#optRefreshBtn").addEventListener("click", async () => {
   loadOptionsChain(expiry || undefined);
 });
 
-Promise.all([loadQuote(), loadPrediction()]).then(() => Promise.all([loadChart(), loadFundamentals(), loadBacktest(), loadNews(), loadPeers(), loadPredHistory(), loadSavedBacktests(), loadOptionsChain()]));
+async function loadEarnEvents() {
+  try {
+    const d = await (await fetch(`/api/stocks/${symbol}/earnings-events`)).json();
+    const rows = (d.events || []).slice(-8).reverse();
+    document.querySelector("#earnEvents").innerHTML = rows.length ? `
+      <h3>Earnings reactions (last ${rows.length})</h3>
+      <table class="stocks"><thead><tr><th>Earnings date</th><th>Reaction %</th><th>5d drift %</th></tr></thead>
+      <tbody>${rows.map((e) => `<tr><td>${e.date}</td>
+        <td class="${e.reaction_pct >= 0 ? "up" : "down"}">${sign(e.reaction_pct)}%</td>
+        <td>${e.drift5_pct == null ? "—" : sign(e.drift5_pct) + "%"}</td></tr>`).join("")}</tbody></table>` : "";
+  } catch { /* best-effort */ }
+}
+
+Promise.all([loadQuote(), loadPrediction()]).then(() => Promise.all([loadChart(), loadFundamentals(), loadBacktest(), loadNews(), loadPeers(), loadPredHistory(), loadSavedBacktests(), loadOptionsChain(), loadEarnEvents()]));
 setInterval(loadQuote, 5000);

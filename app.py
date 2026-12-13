@@ -47,7 +47,7 @@ from tracking import backfill as backfill_predictions
 from tracking import evaluate as evaluate_log
 from tracking import (compare_series, compare_snapshots, correlation_matrix,
                       dividend_income, diversification_benefit, earnings_coverage,
-                      trending_news,
+                      trending_news, earnings_events,
                       earnings_move,
                       portfolio_optimize,
                       earnings_reactions,
@@ -3305,6 +3305,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Earnings", "GET", "/api/earnings-coverage?market=", "Raw vs widened interval coverage at earnings"),
         ("Earnings", "GET", "/api/earnings-reactions?market=", "Avg earnings-day moves + 5d drift"),
         ("Earnings", "GET", "/api/earnings/upcoming?days=", "Next 30d earnings countdown (cached)"),
+        ("Earnings", "GET", "/api/stocks/<symbol>/earnings-events", "Historical earnings-day reactions + 5d drift"),
         ("Earnings", "GET", "/api/stocks/<symbol>/options", "Options-implied move (cached, US chains)"),
         ("Earnings", "POST", "/api/stocks/<symbol>/options/refresh", "Refresh options summary"),
         ("Earnings", "GET", "/api/stocks/<symbol>/options/chain?expiry=", "Full options chain (near-ATM)"),
@@ -3849,6 +3850,14 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error="endpoint is required"), 400
         store.delete_subscription(current_user_id(), endpoint)
         return jsonify(removed=True)
+
+    @app.get("/api/stocks/<symbol>/earnings-events")
+    def api_earnings_events(symbol):
+        if not market.has(sym := symbol.upper()):
+            return jsonify(error="Unknown symbol"), 404
+        histories = ensure_earnings_histories([sym])
+        return jsonify(symbol=sym,
+                       events=earnings_events(market, sym, histories.get(sym, [])))
 
     @app.errorhandler(404)
     def not_found(_err):
