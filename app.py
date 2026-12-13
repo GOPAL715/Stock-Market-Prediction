@@ -3254,6 +3254,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Account", "POST", "/api/backups", "Create a backup now"),
         ("Account", "GET", "/api/backups/<name>", "Download a backup file"),
         ("Account", "POST", "/api/backups/restore", "Restore a backup (safety snapshot first)"),
+        ("Account", "POST", "/api/backups/restore/upload", "Restore from an uploaded .db file"),
         ("Portfolio", "GET", "/api/portfolio/health", "Diversification health (HHI, effective positions)"),
         ("Portfolio", "GET", "/api/portfolio/dividend-income", "Estimated dividend income + upcoming ex-dates"),
         ("Portfolio", "GET", "/api/portfolio/diversification", "Avg pairwise correlation + diversification benefit"),
@@ -3459,17 +3460,12 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error="Unknown backup"), 404
         return send_from_directory(outdir, name, as_attachment=True)
 
-    @app.post("/api/backups/restore")
-    def api_backup_restore():
-        data = request.get_json(silent=True) or {}
-        name = str(data.get("name", ""))
-        outdir = _backups_dir()
-        src = outdir / name
-        if Path(name).name != name or not name.startswith("stock-") \
-                or not name.endswith(".db") or not src.exists():
-            return jsonify(error="Unknown backup"), 404
+    def _perform_restore(src, display_name):
+        """Integrity-check, safety-snapshot, copy over, reload caches.
+        Returns the safety backup Path. Raises ValueError (bad file),
+        RuntimeError (busy / safety failed)."""
         if _backup_state["running"]:
-            return jsonify(error="A backup is already running"), 409
+            raise RuntimeError("A backup is already running")
         try:
             conn = sqlite3.connect(f"file:{src}?mode=ro", uri=True)
             try:
@@ -3477,15 +3473,11 @@ def create_app(db_path=None, market=None, start_live=True,
             finally:
                 conn.close()
         except Exception:
-            return jsonify(error="Backup file is not a readable SQLite database"), 400
+            raise ValueError("Backup file is not a readable SQLite database")
         if ok != "ok":
-            return jsonify(error="Backup integrity check failed"), 400
-        try:  # safety snapshot of the pre-restore state first
-            safety = _write_backup_file()
-        except Exception as exc:
-            return jsonify(error=f"Safety backup failed, restore aborted: {exc}"), 500
+            raise ValueError("Backup integrity check failed")
+        safety = _write_backup_file()  # safety snapshot of pre-restore state
         shutil.copyfile(src, db_path)
-        # Reload in-memory caches from the restored DB.
         fund_data.clear(); fund_data.update(fundamentals_cache.load_all())
         earnings_data.clear(); earnings_data.update(fundamentals_cache.load_all_earnings())
         dividends_data.clear(); dividends_data.update(fundamentals_cache.load_all_dividends())
@@ -3497,8 +3489,45 @@ def create_app(db_path=None, market=None, start_live=True,
         _index_cache.update(at=0.0, data=[])
         _prediction_mod._PREDICT_CACHE.clear()
         _prediction_mod._MC_CACHE.clear()
-        audit("backup_restored", name)
+        audit("backup_restored", display_name)
+        return safety
+
+    @app.post("/api/backups/restore")
+    def api_backup_restore():
+        data = request.get_json(silent=True) or {}
+        name = str(data.get("name", ""))
+        outdir = _backups_dir()
+        src = outdir / name
+        if Path(name).name != name or not name.startswith("stock-") \
+                or not name.endswith(".db") or not src.exists():
+            return jsonify(error="Unknown backup"), 404
+        try:
+            safety = _perform_restore(src, name)
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        except RuntimeError as exc:
+            return jsonify(error=str(exc)), 409
         return jsonify(restored=name, safety_backup=safety.name)
+
+    @app.post("/api/backups/restore/upload")
+    def api_backup_restore_upload():
+        upload = request.files.get("file")
+        if upload is None or not upload.filename:
+            return jsonify(error="file field is required"), 400
+        data = upload.read()
+        if len(data) > 50 * 1024 * 1024:
+            return jsonify(error="Backup file too large (max 50MB)"), 413
+        outdir = _backups_dir()
+        outdir.mkdir(parents=True, exist_ok=True)
+        stored = outdir / f"stock-upload-{datetime.now():%Y%m%d-%H%M%S-%f}.db"
+        stored.write_bytes(data)
+        try:
+            safety = _perform_restore(stored, stored.name)
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        except RuntimeError as exc:
+            return jsonify(error=str(exc)), 409
+        return jsonify(restored=stored.name, safety_backup=safety.name)
 
     @app.get("/api/stocks/<symbol>/prediction-history")
     def api_prediction_history(symbol):

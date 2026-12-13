@@ -92,6 +92,14 @@ document.querySelector("#backupNowBtn").addEventListener("click", async () => {
   msg.textContent = res.ok ? `Saved ${out.name}` : (out.error || "Backup failed");
   loadBackups();
 });
+document.querySelector("#restoreUploadForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!confirm("Restore from this file? A safety backup of the current DB is taken first.")) return;
+  const res = await fetch("/api/backups/restore/upload", {
+    method: "POST", body: new FormData(e.target) });
+  if (res.ok) location.href = "/login";
+  else document.querySelector("#backupMsg").textContent = (await res.json()).error;
+});
 load();
 loadAudit();
 loadBackups();

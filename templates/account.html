@@ -35,6 +35,10 @@ Keys are shown once at creation — store them safely.</p>
 <h2>Backups</h2>
 <p><button type="button" id="backupNowBtn">Back up now</button>
 <span id="backupMsg" class="muted"></span></p>
+<form id="restoreUploadForm" class="inline-form">
+  <input type="file" name="file" accept=".db" required>
+  <button type="submit">Restore from uploaded file</button>
+</form>
 <table class="stocks">
   <thead><tr><th>File</th><th>Size</th><th>Created</th><th></th></tr></thead>
   <tbody id="backupRows"><tr><td colspan="4">Loading…</td></tr></tbody>

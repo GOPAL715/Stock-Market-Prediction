@@ -95,6 +95,39 @@ class TestBackupRestore(unittest.TestCase):
             gc.collect()
 
 
+class TestBackupUploadRestore(unittest.TestCase):
+    def test_upload_restore_roundtrip(self):
+        import io
+        import os
+        from unittest.mock import patch
+
+        from app import create_app
+        from market import MarketEngine
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            app = create_app(db_path=str(Path(td) / "stock.db"),
+                             market=MarketEngine(), start_live=False,
+                             auth_required=False)
+            client = app.test_client()
+            with patch.dict(os.environ, {"STOCK_BACKUP_DIR": td}):
+                client.post("/api/watchlist", json={"symbol": "AAPL"})
+                created = client.post("/api/backups").get_json()
+                backup_bytes = client.get(f"/api/backups/{created['name']}").get_data()
+                client.post("/api/watchlist", json={"symbol": "MSFT"})
+                up = client.post("/api/backups/restore/upload",
+                                 data={"file": (io.BytesIO(backup_bytes), "stock.db")},
+                                 content_type="multipart/form-data")
+                self.assertEqual(up.status_code, 200, up.get_json())
+                syms = [w["symbol"] for w in client.get("/api/watchlist").get_json()]
+                self.assertEqual(syms, ["AAPL"])  # MSFT rolled back
+                bad = client.post("/api/backups/restore/upload",
+                                  data={"file": (io.BytesIO(b"junk"), "x.db")},
+                                  content_type="multipart/form-data")
+                self.assertEqual(bad.status_code, 400)
+            del client, app
+            gc.collect()
+
+
 class TestSmokeScript(unittest.TestCase):
     def test_smoke_passes(self):
         res = subprocess.run([sys.executable, str(ROOT / "scripts" / "smoke.py")],
