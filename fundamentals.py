@@ -231,6 +231,22 @@ def black_scholes_greeks(spot, strike, days, sigma, is_call):
             "theta": round(theta, 3), "vega": round(vega, 2)}
 
 
+def max_pain_strike(calls, puts):
+    """Strike minimizing total call+put open-interest payout at expiry:
+    sum over contracts of OI * intrinsic value at each candidate strike.
+    rows: [{strike, open_interest}] -> strike (float) or None."""
+    strikes = sorted({r["strike"] for r in (calls or [])} | {r["strike"] for r in (puts or [])})
+    if not strikes:
+        return None
+    best, best_pain = None, None
+    for s in strikes:
+        pain = sum(r.get("open_interest", 0) * max(s - r["strike"], 0) for r in calls or [])
+        pain += sum(r.get("open_interest", 0) * max(r["strike"] - s, 0) for r in puts or [])
+        if best_pain is None or pain < best_pain:
+            best, best_pain = s, pain
+    return best
+
+
 def fetch_options_chain(symbol_currency, expiry=None):
     """Full (near-ATM) call/put chains for the nearest expiry (or given).
     {symbol: currency} -> {symbol: {expiry, expiries, current_price,
@@ -280,10 +296,12 @@ def fetch_options_chain(symbol_currency, expiry=None):
                     })
                 return sorted(rows, key=lambda x: x["strike"])
 
+            _calls, _puts = _rows(chain.calls, True), _rows(chain.puts, False)
             out[symbol.upper()] = {
                 "expiry": use_expiry, "expiries": expiries,
                 "current_price": round(price, 2),
-                "calls": _rows(chain.calls, True), "puts": _rows(chain.puts, False),
+                "max_pain_strike": max_pain_strike(_calls, _puts),
+                "calls": _calls, "puts": _puts,
             }
         except Exception:
             continue

@@ -129,5 +129,22 @@ class TestOptions(unittest.TestCase):
         self.assertEqual(client.get("/api/stocks/NOPE/options/iv-history").status_code, 404)
 
 
+    def test_max_pain_strike(self):
+        from fundamentals import max_pain_strike
+
+        def row(k, oi):
+            return {"strike": float(k), "open_interest": oi}
+
+        # Heavy put OI at 110 pins max pain there:
+        # pain(100)=20*10=200 (puts), pain(110)=10*10=100 (calls).
+        calls = [row(100, 10), row(110, 5)]
+        puts = [row(100, 5), row(110, 20)]
+        self.assertEqual(max_pain_strike(calls, puts), 110.0)
+        # Symmetric OI: tie broken toward the lower strike.
+        puts[1] = row(110, 10)
+        self.assertEqual(max_pain_strike(calls, puts), 100.0)
+        self.assertIsNone(max_pain_strike([], []))
+
+
 if __name__ == "__main__":
     unittest.main()
