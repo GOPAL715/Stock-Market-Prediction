@@ -237,6 +237,13 @@ class TestScreenerApi(unittest.TestCase):
                  if r["last_eps_surprise_pct"] is not None]
         self.assertEqual(known, sorted(known, reverse=True))
         self.assertEqual(data["results"][0]["symbol"], "AAPL")
+        filt = client.get("/api/screener?min_last_eps_surprise_pct=0").get_json()
+        self.assertTrue(all(r["last_eps_surprise_pct"] is not None
+                            and r["last_eps_surprise_pct"] >= 0
+                            for r in filt["results"]))
+        self.assertEqual([r["symbol"] for r in filt["results"]], ["AAPL"])
+        self.assertEqual(client.get(
+            "/api/screener?min_last_eps_surprise_pct=101").status_code, 400)
 
     def test_screener_page_loads(self):
         self.assertEqual(self.client.get("/screener").status_code, 200)

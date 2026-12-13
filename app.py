@@ -1591,6 +1591,7 @@ def create_app(db_path=None, market=None, start_live=True,
                 "atm_iv_pct": None, "iv_percentile_pct": None,
                 "earnings_avg_abs_reaction_pct": None,
                 "earnings_avg_drift5_pct": None,
+                "last_eps_surprise_pct": (earnings_data.get(sym) or {}).get("last_surprise_pct"),
                 "nearest_alert": alerts_by_symbol.get(sym),
             }
             try:
@@ -2331,6 +2332,7 @@ def create_app(db_path=None, market=None, start_live=True,
             min_sentiment = num("min_news_sentiment")
             min_ern = num("min_earnings_reaction_pct")
             min_ivp = num("min_iv_percentile")
+            min_sur = num("min_last_eps_surprise_pct")
         except ValueError as exc:
             return jsonify(error=str(exc)), 400
         market_filter = request.args.get("market", "ALL").upper()
@@ -2397,6 +2399,8 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error="min_earnings_reaction_pct must be between 0 and 100"), 400
         if min_ivp is not None and not 0 <= min_ivp <= 100:
             return jsonify(error="min_iv_percentile must be between 0 and 100"), 400
+        if min_sur is not None and not -100 <= min_sur <= 100:
+            return jsonify(error="min_last_eps_surprise_pct must be between -100 and 100"), 400
 
         rows = []
         for quote in market.list_all(market=market_filter):
@@ -2446,6 +2450,9 @@ def create_app(db_path=None, market=None, start_live=True,
                 continue
             earn_row, earn_days = earnings_days(quote["symbol"])
             if earn_within is not None and (earn_days is None or earn_days > earn_within):
+                continue
+            if min_sur is not None and ((earn_row or {}).get("last_surprise_pct") is None
+                                        or (earn_row or {}).get("last_surprise_pct") < min_sur):
                 continue
             if min_yield is not None and (fund.get("dividend_yield") is None
                                           or fund["dividend_yield"] < min_yield):
