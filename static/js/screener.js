@@ -9,6 +9,7 @@ const fmtCompact = (n, cur) => n == null ? "—" :
 async function run() {
   const params = new URLSearchParams(new FormData(document.querySelector("#screenerForm")));
   for (const [k, v] of [...params.entries()]) if (v === "") params.delete(k);
+  history.replaceState(null, "", params.toString() ? `?${params}` : location.pathname);
   const data = await (await fetch(`/api/screener?${params}`)).json();
   if (data.error) {
     document.querySelector("#count").textContent = data.error;
@@ -79,4 +80,12 @@ document.querySelector("#presetDelete").addEventListener("click", async () => {
   loadPresets();
 });
 loadPresets();
+// Deep-link: initialize the form from ?params=... when present.
+(function initFromUrl() {
+  const form = document.querySelector("#screenerForm");
+  for (const [k, v] of new URLSearchParams(location.search).entries()) {
+    const el = form.elements[k];
+    if (el) el.value = v;
+  }
+})();
 run();
