@@ -228,6 +228,15 @@ loadMarketStatus();
 loadDigest();
 loadGroups();
 loadBreadth();
+document.querySelector("#newsRefreshAllBtn").addEventListener("click", async () => {
+  const msg = document.querySelector("#newsRefreshMsg");
+  msg.textContent = "Refreshing headlines…";
+  try {
+    const d = await (await fetch("/api/news/refresh-all", { method: "POST" })).json();
+    msg.textContent = d.error || `Headlines refreshed for ${d.updated_symbols} symbol(s).`;
+    loadTrending();
+  } catch { msg.textContent = "Refresh failed."; }
+});
 document.querySelector("#optRefreshAllBtn").addEventListener("click", async () => {
   const msg = document.querySelector("#optRefreshMsg");
   const mkt = document.querySelector("#marketFilter").value;
