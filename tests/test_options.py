@@ -11,7 +11,12 @@ def fake_options(symbol_currency):
     return {"AAPL": {"expiry": "2026-12-18", "atm_strike": 340.0,
                      "straddle_mid": 12.5, "implied_move_pct": 3.7,
                      "atm_iv_pct": 42.1,
-                     "put_call_oi_ratio": 0.8, "current_price": 338.0}}
+                     "put_call_oi_ratio": 0.8, "current_price": 338.0,
+                     "term_structure": [
+                         {"expiry": "2026-12-18", "days": 5,
+                          "atm_iv_pct": 42.1, "implied_move_pct": 3.7},
+                         {"expiry": "2027-01-15", "days": 33,
+                          "atm_iv_pct": 38.0, "implied_move_pct": 5.1}]}}
 
 
 class TestOptions(unittest.TestCase):
@@ -41,6 +46,7 @@ class TestOptions(unittest.TestCase):
                          round(42.1 / oi["realized_vol_30d_pct"], 2))
         self.assertEqual(oi["iv_rv_spread_pct"],
                          round(42.1 - oi["realized_vol_30d_pct"], 1))
+        self.assertEqual(oi["term_structure"][1]["atm_iv_pct"], 38.0)
         # Provider has nothing for Indian symbols -> graceful 502.
         self.assertEqual(self.client.post(
             "/api/stocks/TCS/options/refresh").status_code, 502)

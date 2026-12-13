@@ -113,9 +113,11 @@ def fetch_news(symbol_currency):
 
 
 def fetch_options_summary(symbol_currency):
-    """Nearest-expiry ATM straddle implied move + put/call OI ratio.
+    """Nearest-expiry ATM straddle implied move + put/call OI ratio, plus
+    an IV term structure over the next few expiries.
     {symbol: currency} -> {symbol: {expiry, atm_strike, straddle_mid,
-    implied_move_pct, put_call_oi_ratio, current_price}}."""
+    implied_move_pct, atm_iv_pct, put_call_oi_ratio, term_structure,
+    current_price}}."""
     import yfinance as yf  # lazy
 
     from realdata import yahoo_symbol
@@ -147,26 +149,54 @@ def fetch_options_summary(symbol_currency):
                     return (bid + ask) / 2
                 return float(row.get("lastPrice") or 0)
 
-            atm_call = calls.iloc[(calls["strike"] - price).abs().argsort()[:1]]
-            atm_put = puts.iloc[(puts["strike"] - price).abs().argsort()[:1]]
-            if len(atm_call) == 0 or len(atm_put) == 0:
+            def _for_expiry(exp):
+                ch = ticker.option_chain(exp)
+                c_, p_ = ch.calls, ch.puts
+                ac = c_.iloc[(c_["strike"] - price).abs().argsort()[:1]]
+                ap = p_.iloc[(p_["strike"] - price).abs().argsort()[:1]]
+                if len(ac) == 0 or len(ap) == 0:
+                    return None
+                strad = _mid(ac.iloc[0]) + _mid(ap.iloc[0])
+                try:
+                    d_ = max(1, (date.fromisoformat(str(exp)) - date.today()).days)
+                except Exception:
+                    d_ = 30
+                coi = float(c_["openInterest"].fillna(0).sum())
+                poi = float(p_["openInterest"].fillna(0).sum())
+                return {
+                    "expiry": str(exp), "days": d_,
+                    "atm_strike": float(ac.iloc[0]["strike"]),
+                    "straddle_mid": round(strad, 2),
+                    "implied_move_pct": round(strad / price * 100, 2),
+                    "atm_iv_pct": round(
+                        strad / (0.8 * price * math.sqrt(d_ / 365)) * 100, 1),
+                    "put_call_oi_ratio": round(poi / coi, 3) if coi else None,
+                }
+
+            main = _for_expiry(expiry)
+            if main is None:
                 continue
-            straddle = _mid(atm_call.iloc[0]) + _mid(atm_put.iloc[0])
-            call_oi = float(calls["openInterest"].fillna(0).sum())
-            put_oi = float(puts["openInterest"].fillna(0).sum())
-            # Brenner-Subrahmanyam ATM straddle approximation: IV ≈ straddle / (0.8·S·√T)
-            try:
-                days = max(1, (date.fromisoformat(str(expiry)) - date.today()).days)
-            except Exception:
-                days = 30
-            iv_pct = round(straddle / (0.8 * price * math.sqrt(days / 365)) * 100, 1)
+            term_structure = [{"expiry": main["expiry"], "days": main["days"],
+                               "atm_iv_pct": main["atm_iv_pct"],
+                               "implied_move_pct": main["implied_move_pct"]}]
+            for exp in expiries[1:4]:
+                try:
+                    extra = _for_expiry(exp)
+                except Exception:
+                    extra = None
+                if extra:
+                    term_structure.append({
+                        "expiry": extra["expiry"], "days": extra["days"],
+                        "atm_iv_pct": extra["atm_iv_pct"],
+                        "implied_move_pct": extra["implied_move_pct"]})
             out[symbol.upper()] = {
-                "expiry": str(expiry),
-                "atm_strike": float(atm_call.iloc[0]["strike"]),
-                "straddle_mid": round(straddle, 2),
-                "implied_move_pct": round(straddle / price * 100, 2),
-                "atm_iv_pct": iv_pct,
-                "put_call_oi_ratio": round(put_oi / call_oi, 3) if call_oi else None,
+                "expiry": main["expiry"],
+                "atm_strike": main["atm_strike"],
+                "straddle_mid": main["straddle_mid"],
+                "implied_move_pct": main["implied_move_pct"],
+                "atm_iv_pct": main["atm_iv_pct"],
+                "put_call_oi_ratio": main["put_call_oi_ratio"],
+                "term_structure": term_structure,
                 "current_price": round(price, 2),
             }
         except Exception:
