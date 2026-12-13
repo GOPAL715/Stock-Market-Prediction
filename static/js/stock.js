@@ -454,6 +454,44 @@ async function loadModelAcc() {
   } catch { /* best-effort */ }
 }
 
+function drawIvHistory(canvas, history) {
+  const ctx = canvas.getContext("2d"), W = canvas.width, H = canvas.height;
+  const ivs = history.map((p) => p.iv_pct);
+  const rvs = history.map((p) => p.rv_pct).filter((v) => v != null);
+  const min = Math.min(...ivs, ...rvs), max = Math.max(...ivs, ...rvs), span = max - min || 1;
+  const X = (i) => 8 + (i / Math.max(1, history.length - 1)) * (W - 72);
+  const Y = (v) => 10 + (1 - (v - min) / span) * (H - 30);
+  ctx.clearRect(0, 0, W, H);
+  ctx.strokeStyle = "#2a343f"; ctx.fillStyle = "#8b98a5"; ctx.font = "12px system-ui";
+  [min, (min + max) / 2, max].forEach((v) => {
+    ctx.beginPath(); ctx.moveTo(8, Y(v)); ctx.lineTo(W - 64, Y(v)); ctx.stroke();
+    ctx.fillText(v.toFixed(0) + "%", W - 56, Y(v) + 4);
+  });
+  const line = (key, color, dash) => {
+    ctx.beginPath(); ctx.setLineDash(dash || []);
+    history.forEach((p, i) => {
+      if (p[key] == null) return;
+      if (i === 0 || history[i - 1][key] == null) ctx.moveTo(X(i), Y(p[key]));
+      else ctx.lineTo(X(i), Y(p[key]));
+    });
+    ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.stroke(); ctx.setLineDash([]);
+  };
+  line("rv_pct", "#8b98a5", [5, 4]);
+  line("iv_pct", "#388bfd", null);
+  ctx.fillStyle = "#388bfd"; ctx.fillText("ATM IV", 12, 20);
+  ctx.fillStyle = "#8b98a5"; ctx.fillText("realized vol 30d", 12, 36);
+}
+
+async function loadIvHistory() {
+  try {
+    const d = await (await fetch(`/api/stocks/${symbol}/options/iv-history`)).json();
+    const hist = d.history || [];
+    const wrap = document.querySelector("#ivHistoryWrap");
+    wrap.hidden = hist.length < 2;
+    if (hist.length > 1) drawIvHistory(document.querySelector("#ivChart"), hist);
+  } catch { /* best-effort */ }
+}
+
 async function loadOptionsChain(expiry) {
   const panel = document.querySelector("#optionsPanel");
   try {
@@ -492,6 +530,7 @@ document.querySelector("#optRefreshBtn").addEventListener("click", async () => {
   await fetch(`/api/stocks/${symbol}/options/chain/refresh${expiry ? `?expiry=${encodeURIComponent(expiry)}` : ""}`,
     { method: "POST" });
   loadOptionsChain(expiry || undefined);
+  loadIvHistory();
 });
 
 async function loadEarnEvents() {
@@ -509,5 +548,5 @@ async function loadEarnEvents() {
   } catch { /* best-effort */ }
 }
 
-Promise.all([loadQuote(), loadPrediction()]).then(() => Promise.all([loadChart(), loadFundamentals(), loadBacktest(), loadNews(), loadPeers(), loadPredHistory(), loadSavedBacktests(), loadOptionsChain(), loadEarnEvents(), loadModelAcc()]));
+Promise.all([loadQuote(), loadPrediction()]).then(() => Promise.all([loadChart(), loadFundamentals(), loadBacktest(), loadNews(), loadPeers(), loadPredHistory(), loadSavedBacktests(), loadOptionsChain(), loadEarnEvents(), loadModelAcc(), loadIvHistory()]));
 setInterval(loadQuote, 5000);
