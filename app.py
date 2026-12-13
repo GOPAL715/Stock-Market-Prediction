@@ -50,7 +50,8 @@ from tracking import backfill as backfill_predictions
 from tracking import evaluate as evaluate_log
 from tracking import (compare_series, compare_snapshots, correlation_matrix,
                       dividend_income, diversification_benefit, earnings_coverage,
-                      trending_news, earnings_events, earnings_event_stats, iv_stats,
+                      surprise_streak, trending_news, earnings_events,
+                      earnings_event_stats, iv_stats,
                       realized_vol_pct,
                       earnings_move,
                       portfolio_optimize,
@@ -1611,6 +1612,7 @@ def create_app(db_path=None, market=None, start_live=True,
                 "analyst_recommendation": (fund_data.get(sym) or {}).get("recommendation_mean"),
                 "analyst_count": (fund_data.get(sym) or {}).get("analyst_count"),
                 "target_upside_pct": None,
+                "eps_surprise_streak": 0,
                 "nearest_alert": alerts_by_symbol.get(sym),
             }
             try:
@@ -1640,6 +1642,11 @@ def create_app(db_path=None, market=None, start_live=True,
                     _st = iv_stats(fundamentals_cache.iv_history(sym))
                     if _st["count"] >= 5:
                         row["iv_percentile_pct"] = _st["iv_percentile_pct"]
+            except Exception:
+                pass
+            try:
+                row["eps_surprise_streak"] = surprise_streak(
+                    fundamentals_cache.earnings_surprises(sym))
             except Exception:
                 pass
             try:

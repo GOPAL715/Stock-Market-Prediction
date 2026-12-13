@@ -1359,6 +1359,23 @@ def iv_stats(history):
     }
 
 
+def surprise_streak(surprises):
+    """Trailing run of same-sign EPS surprises (oldest->newest input):
+    +n for n consecutive beats, -n for n consecutive misses, 0 if the
+    latest surprise is missing/zero."""
+    vals = [s.get("surprise_pct") for s in (surprises or [])
+            if s.get("surprise_pct")]
+    if not vals:
+        return 0
+    sign = 1 if vals[-1] > 0 else -1
+    n = 0
+    for v in reversed(vals):
+        if (v > 0) != (sign > 0):
+            break
+        n += 1
+    return sign * n
+
+
 def earnings_event_stats(events):
     """Aggregates over earnings_events(): average signed/absolute reaction,
     average 5d drift, and share of positive reactions."""

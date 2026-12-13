@@ -218,5 +218,19 @@ class TestEarnings(unittest.TestCase):
             "/api/stocks/NOPE/earnings-surprises").status_code, 404)
 
 
+    def test_surprise_streak(self):
+        from tracking import surprise_streak
+
+        def rows(vals):
+            return [{"date": f"2026-0{i + 1}-01", "surprise_pct": v}
+                    for i, v in enumerate(vals)]
+
+        self.assertEqual(surprise_streak(rows([5.0, -2.0, 3.0, 4.0])), 2)
+        self.assertEqual(surprise_streak(rows([5.0, -2.0, -3.0])), -2)
+        self.assertEqual(surprise_streak(rows([0.0, None, 1.0])), 1)
+        self.assertEqual(surprise_streak(rows([])), 0)
+        self.assertEqual(surprise_streak(rows([0.0, 0.0])), 0)
+
+
 if __name__ == "__main__":
     unittest.main()
