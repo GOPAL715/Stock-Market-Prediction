@@ -19,6 +19,28 @@ self.addEventListener("activate", (e) => {
   );
 });
 
+self.addEventListener("push", (e) => {
+  let data = {};
+  try { data = e.data ? e.data.json() : {}; } catch { data = {}; }
+  const title = data.title || "Stock Tracker";
+  e.waitUntil(self.registration.showNotification(title, {
+    body: data.body || "",
+    icon: "/static/icons/icon.svg",
+    data: { url: data.link || "/notifications" },
+  }));
+});
+
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  const url = (e.notification.data && e.notification.data.url) || "/";
+  e.waitUntil(clients.matchAll({ type: "window" }).then((wins) => {
+    for (const w of wins) {
+      if ("focus" in w) { w.navigate(url); return w.focus(); }
+    }
+    return clients.openWindow(url);
+  }));
+});
+
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== "GET" || url.origin !== location.origin) return;

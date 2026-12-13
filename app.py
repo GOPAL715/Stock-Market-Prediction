@@ -29,8 +29,8 @@ from flask import (Flask, Response, g, jsonify, redirect, render_template,
 
 from alerts import CONDITIONS, condition_met, enrich as enrich_alert
 from backtest import optimize_sma, sma_crossover
-from auth import (LoginThrottle, generate_api_key, hash_api_key, hash_password,
-                  verify_password)
+from auth import (LoginThrottle, generate_api_key, generate_vapid_keypair,
+                  hash_api_key, hash_password, verify_password)
 from db import Store
 from fundamentals import (FundamentalsCache, fetch_dividends as _fetch_dividends_yahoo,
                           fetch_earnings as _fetch_earnings_yahoo,
@@ -162,7 +162,8 @@ def create_app(db_path=None, market=None, start_live=True,
                fundamentals_fetcher=None, earnings_fetcher=None,
                earnings_history_fetcher=None, dividends_fetcher=None,
                indices_fetcher=None, intraday_fetcher=None, news_fetcher=None,
-               options_fetcher=None, options_chain_fetcher=None):
+               options_fetcher=None, options_chain_fetcher=None,
+               webpush_sender=None):
     db_path = db_path or os.environ.get("STOCK_DB_PATH", "stock.db")
     app = Flask(__name__)
     # Sessions sign cookies with this — set STOCK_SECRET_KEY in production.
@@ -278,6 +279,35 @@ def create_app(db_path=None, market=None, start_live=True,
             except queue.Full:
                 pass
 
+    _env_priv = os.environ.get("WEBPUSH_PRIVATE_KEY")
+    _env_pub = os.environ.get("WEBPUSH_PUBLIC_KEY")
+    if _env_priv and _env_pub:
+        _vapid = {"priv": _env_priv, "pub": _env_pub, "configured": True}
+    else:
+        _gen_priv, _gen_pub = generate_vapid_keypair()
+        _vapid = {"priv": _gen_priv, "pub": _gen_pub, "configured": False}
+
+    def _send_web_push(user_id, payload):
+        subs = store.subscriptions(user_id)
+        if not subs:
+            return
+        data = json.dumps(payload)
+        for sub in subs:
+            info = {"endpoint": sub["endpoint"],
+                    "keys": {"p256dh": sub["p256dh"], "auth": sub["auth"]}}
+            try:
+                if webpush_sender is not None:
+                    webpush_sender(info, data)
+                else:
+                    from pywebpush import webpush as _wp
+
+                    _wp(subscription_info=info, data=data,
+                        vapid_private_key=_vapid["priv"],
+                        vapid_claims={"sub": "mailto:stock-tracker@example.com"},
+                        timeout=5)
+            except Exception:
+                pass  # push failures never affect in-app delivery
+
     def _fire_webhook(user_id, payload):
         url = store.get_setting(user_id, "webhook_url", "")
         if not url:
@@ -317,6 +347,9 @@ def create_app(db_path=None, market=None, start_live=True,
                 "type": "notification", "kind": kind, "title": title,
                 "body": body, "link": link, "user_id": user_id,
             }, user_id=user_id)
+            _send_web_push(user_id, {
+                "kind": kind, "title": title, "body": body, "link": link,
+            })
 
     def flush_pending(user_id):
         rows = store.pending(user_id)
@@ -3288,6 +3321,9 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Planner", "GET", "/api/planner/sip", "SIP growth projection"),
         ("Planner", "GET", "/api/planner/goal", "Required monthly SIP for a target"),
         ("Account", "GET", "/api/account/audit-log", "Security audit trail (own actions)"),
+        ("Notifications", "GET", "/api/push/vapid-public-key", "Web-push VAPID public key + configured flag"),
+        ("Notifications", "POST", "/api/push/subscribe", "Register a Web Push subscription"),
+        ("Notifications", "DELETE", "/api/push/subscribe", "Remove a Web Push subscription"),
         ("Account", "POST", "/api/account/password", "Change password (revokes other sessions)"),
         ("Account", "POST", "/api/account/revoke-sessions", "Revoke all browser sessions"),
         ("Account", "DELETE", "/api/account", "Delete account + all its data (password confirmed)"),
@@ -3786,6 +3822,33 @@ def create_app(db_path=None, market=None, start_live=True,
                   "unknown": unknown, "backup": backup_name}
         audit("import_csv", str(counts))
         return jsonify(counts)
+
+    # -- API: web-push subscriptions ---------------------------------------------------
+    @app.get("/api/push/vapid-public-key")
+    def api_vapid_public_key():
+        return jsonify(public_key=_vapid["pub"], configured=_vapid["configured"])
+
+    @app.post("/api/push/subscribe")
+    def api_push_subscribe():
+        data = request.get_json(silent=True) or {}
+        sub = data.get("subscription") or {}
+        endpoint = str(sub.get("endpoint", ""))
+        keys = sub.get("keys") or {}
+        if not endpoint.startswith("https://") or not keys.get("p256dh") \
+                or not keys.get("auth"):
+            return jsonify(error="subscription with endpoint and keys{p256dh,auth} required"), 400
+        row = store.save_subscription(current_user_id(), endpoint,
+                                      str(keys["p256dh"]), str(keys["auth"]))
+        return jsonify(subscriptions=row), 201
+
+    @app.delete("/api/push/subscribe")
+    def api_push_unsubscribe():
+        data = request.get_json(silent=True) or {}
+        endpoint = str(data.get("endpoint", ""))
+        if not endpoint:
+            return jsonify(error="endpoint is required"), 400
+        store.delete_subscription(current_user_id(), endpoint)
+        return jsonify(removed=True)
 
     @app.errorhandler(404)
     def not_found(_err):

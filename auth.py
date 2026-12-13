@@ -44,6 +44,26 @@ def generate_api_key():
     return plaintext, hash_api_key(plaintext), plaintext[:12]
 
 
+def generate_vapid_keypair():
+    """(private_pem_str, public_b64url_str) for Web Push VAPID (ES256).
+    Production should set WEBPUSH_PRIVATE_KEY/WEBPUSH_PUBLIC_KEY env vars;
+    ephemeral keys only work until the process restarts."""
+    import base64
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    priv_pem = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption()).decode()
+    pub_bytes = key.public_key().public_numbers().x.to_bytes(32, "big") \
+        + key.public_key().public_numbers().y.to_bytes(32, "big")
+    public_b64 = base64.urlsafe_b64encode(b"\x04" + pub_bytes).decode().rstrip("=")
+    return priv_pem, public_b64
+
+
 def hash_api_key(plaintext):
     return hashlib.sha256(plaintext.encode()).hexdigest()
 

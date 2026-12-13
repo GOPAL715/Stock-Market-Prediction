@@ -143,6 +143,14 @@ CREATE TABLE IF NOT EXISTS saved_backtests (
     max_drawdown_pct REAL, n_trades INTEGER,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL DEFAULT 0,
+    endpoint TEXT NOT NULL UNIQUE,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 CREATE TABLE IF NOT EXISTS alert_templates (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL DEFAULT 0,
@@ -363,6 +371,7 @@ class Store:
                           "user_settings", "signal_state", "api_keys",
                           "analyst_target_state", "prediction_state",
                           "fundamental_alerts", "saved_backtests",
+                          "push_subscriptions",
                           "prediction_log", "digest_snapshots", "audit_log"):
                 conn.execute(f"DELETE FROM {table} WHERE user_id = ?", (user_id,))
             conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
@@ -1025,6 +1034,29 @@ class Store:
                 "DELETE FROM audit_log WHERE created_at < ?", (audit_cutoff,))
             audit_deleted = cur.rowcount
         return {"predictions_pruned": pred_deleted, "audit_pruned": audit_deleted}
+
+    # -- push subscriptions -------------------------------------------------------
+    def save_subscription(self, user_id, endpoint, p256dh, auth):
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth) "
+                "VALUES (?, ?, ?, ?) ON CONFLICT(endpoint) DO UPDATE SET "
+                "user_id = excluded.user_id, p256dh = excluded.p256dh, "
+                "auth = excluded.auth",
+                (user_id, endpoint, p256dh, auth))
+        return self.subscriptions(user_id)
+
+    def subscriptions(self, user_id):
+        with self._connect() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT id, endpoint, p256dh, auth, created_at "
+                "FROM push_subscriptions WHERE user_id = ? ORDER BY id", (user_id,))]
+
+    def delete_subscription(self, user_id, endpoint):
+        with self._connect() as conn:
+            conn.execute(
+                "DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?",
+                (user_id, endpoint))
 
     def alert_reactivate(self, alert_id):
         with self._connect() as conn:

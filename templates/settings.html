@@ -21,5 +21,10 @@
   signed with X-Webhook-Signature (HMAC-SHA256) if a secret is set.</p>
   <p><button type="submit">Save settings</button> <span id="msg" class="muted"></span></p>
 </form>
+
+<h2>Web push</h2>
+<p><button type="button" id="pushEnableBtn">Enable push notifications</button>
+<span id="pushMsg" class="muted"></span></p>
+<p class="muted">Deliver immediate alerts as device push notifications (in addition to in-app/toast/webhook).</p>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='js/settings.js') }}"></script>{% endblock %}
