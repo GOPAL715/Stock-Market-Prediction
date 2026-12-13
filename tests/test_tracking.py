@@ -138,8 +138,8 @@ class TestAccuracyApi(unittest.TestCase):
 
     def test_relative_accuracy_endpoint(self):
         data = self.client.get("/api/relative-accuracy?market=IN").get_json()
-        # India symbols with >=2 same-sector peers: 5 Finance + 3 Consumer.
-        self.assertEqual(data["symbols_scored"], 8)
+        # India symbols with >=2 same-sector peers: 5 Finance + 3 Consumer + 3 Energy.
+        self.assertEqual(data["symbols_scored"], 11)
         self.assertEqual(self.client.get(
             "/api/relative-accuracy?market=XX").status_code, 400)
         body = self.client.get(

@@ -16,9 +16,9 @@ class TestDataQuality(unittest.TestCase):
 
     def test_endpoint_shape(self):
         data = self.client.get("/api/data-quality").get_json()
-        self.assertEqual(data["summary"]["symbols"], 30)
-        self.assertEqual(data["summary"]["simulated"], 30)
-        self.assertEqual(len(data["rows"]), 30)
+        self.assertEqual(data["summary"]["symbols"], 40)
+        self.assertEqual(data["summary"]["simulated"], 40)
+        self.assertEqual(len(data["rows"]), 40)
         row = data["rows"][0]
         for key in ("symbol", "data_source", "history_days", "last_date",
                     "fundamentals_cached", "earnings_cached"):

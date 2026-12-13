@@ -49,8 +49,12 @@ class TestMarketEngine(unittest.TestCase):
         self.assertEqual(len(closes), 1835)
         self.assertAlmostEqual(closes[0], 100.0, places=3)
         self.assertTrue(all(c > 0 for c in closes[:50]))
-        # RELIANCE is the only India Energy name -> no peer basket.
+        # RELIANCE now has India Energy peers (NTPC, POWERGRID).
         closes, peers = self.market.peer_basket_closes("RELIANCE")
+        self.assertEqual(peers, ["NTPC", "POWERGRID"])
+        self.assertIsNotNone(closes)
+        # JSWSTEEL is the only Metals name -> no peer basket.
+        closes, peers = self.market.peer_basket_closes("JSWSTEEL")
         self.assertIsNone(closes)
         self.assertEqual(peers, [])
 

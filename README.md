@@ -9,7 +9,7 @@ falling back to simulated prices per symbol if a fetch fails. Set
 
 ## Features
 
-- **Market page** — 30 stocks (16 US, 14 India/NSE) with live-ticking prices,
+- **Market page** — 40 stocks (21 US, 19 India/NSE) with live-ticking prices,
   day change, sparklines, search, US/India market filter, sorting, and a
   persistent ★ watchlist.
 - **Predictions page** — forecast table for every stock (filter by market and

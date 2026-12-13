@@ -44,6 +44,16 @@ UNIVERSE = {
     "BAJFINANCE": ("Bajaj Finance Ltd.", "Finance", "INR", 6900.0, 0.018),
     "SUNPHARMA": ("Sun Pharmaceutical", "Healthcare", "INR", 1720.0, 0.014),
     "TITAN": ("Titan Company Ltd.", "Consumer", "INR", 3350.0, 0.016),
+    "COST": ("Costco Wholesale", "Consumer", "USD", 1049.0, 0.012),
+    "UNH": ("UnitedHealth Group", "Healthcare", "USD", 342.0, 0.016),
+    "JNJ": ("Johnson & Johnson", "Healthcare", "USD", 258.0, 0.010),
+    "HD": ("Home Depot", "Consumer", "USD", 346.0, 0.014),
+    "BRK-B": ("Berkshire Hathaway B", "Conglomerate", "USD", 561.0, 0.011),
+    "MARUTI": ("Maruti Suzuki India", "Automotive", "INR", 13750.0, 0.016),
+    "NTPC": ("NTPC Ltd.", "Energy", "INR", 318.0, 0.012),
+    "POWERGRID": ("Power Grid Corp.", "Energy", "INR", 265.0, 0.010),
+    "JSWSTEEL": ("JSW Steel Ltd.", "Metals", "INR", 1307.0, 0.018),
+    "ADANIPORTS": ("Adani Ports & SEZ", "Conglomerate", "INR", 1873.0, 0.016),
 }
 
 # currency -> (country code, market label)

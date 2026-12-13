@@ -21,13 +21,13 @@ class TestScreenerApi(unittest.TestCase):
 
     def test_default_returns_all_sorted_by_predicted_change(self):
         data = self.get().get_json()
-        self.assertEqual(data["count"], 30)
+        self.assertEqual(data["count"], 40)
         changes = [r["change_pct"] for r in data["results"]]
         self.assertEqual(changes, sorted(changes, reverse=True))
 
     def test_market_filter(self):
         data = self.get("market=IN").get_json()
-        self.assertEqual(data["count"], 14)
+        self.assertEqual(data["count"], 19)
         self.assertTrue(all(r["country"] == "IN" for r in data["results"]))
 
     def test_signal_filter(self):
@@ -84,7 +84,7 @@ class TestScreenerApi(unittest.TestCase):
             else:
                 self.assertNotEqual(entry["signal"], "Inconclusive", h)
         # Single-name sector/market group -> no relative signal.
-        p2 = self.client.get("/api/stocks/RELIANCE/prediction").get_json()
+        p2 = self.client.get("/api/stocks/JSWSTEEL/prediction").get_json()
         self.assertIsNone(p2["sector_relative"])
         # Filter consistency: outperform set from unfiltered == filtered set.
         all_rows = self.get().get_json()["results"]
