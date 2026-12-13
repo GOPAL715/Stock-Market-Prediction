@@ -102,7 +102,7 @@ class TestAccuracyApi(unittest.TestCase):
         fn = self.client.application.config["LOG_LIVE_PREDICTIONS"]
         self.assertTrue(fn(force=True))
         live = [r for r in store.prediction_log() if r["source"] == "live"]
-        self.assertEqual(len(live), 30 * 4)  # every symbol x every horizon
+        self.assertEqual(len(live), len(self.market.symbols()) * 4)  # every symbol x horizon
         # Throttled second call: no-op without force.
         self.assertFalse(fn())
         # Forced re-run dedupes by (user, symbol, date, horizon).
@@ -116,8 +116,8 @@ class TestAccuracyApi(unittest.TestCase):
         for md in data["models"].values():
             self.assertEqual(set(md["by_horizon"]), {"1", "7", "30", "90"})
             self.assertGreater(md["overall"]["matured"], 0)
-        # Simulated history: 9 origins x 14 Indian symbols per model/horizon
-        self.assertEqual(data["models"]["momentum"]["by_horizon"]["30"]["matured"], 126)
+        # Simulated history: 9 origins x 19 Indian symbols per model/horizon
+        self.assertEqual(data["models"]["momentum"]["by_horizon"]["30"]["matured"], 171)
         self.assertEqual(self.client.get(
             "/api/model-accuracy?market=XX").status_code, 400)
         csv_body = self.client.get(
@@ -131,8 +131,8 @@ class TestAccuracyApi(unittest.TestCase):
             row = out["by_horizon"][h]
             self.assertGreater(row["matured"], 0)
             self.assertTrue(0 <= row["directional_accuracy_pct"] <= 100)
-        # RELIANCE has no peer basket (only India Energy name).
-        out2 = relative_accuracy(self.market, ["RELIANCE"])
+        # JSWSTEEL has no peer basket (only Metals name).
+        out2 = relative_accuracy(self.market, ["JSWSTEEL"])
         self.assertEqual(out2["symbols_scored"], 0)
         self.assertEqual(out2["overall"]["matured"], 0)
 
