@@ -113,8 +113,9 @@ async function loadEarningsUpcoming() {
       ? d.upcoming.map((r) => `<tr>
           <td><a href="/stock/${r.symbol}">${r.symbol}</a></td><td>${r.name}</td>
           <td>${r.country === "IN" ? "India" : "US"}</td><td>${r.next_date}</td>
-          <td>${r.days_to}d</td><td>${r.eps_estimate ?? "—"}</td></tr>`).join("")
-      : "<tr><td colspan='6'>No earnings in the next 30 days (from cache).</td></tr>";
+          <td>${r.days_to}d</td><td>${r.eps_estimate ?? "—"}</td>
+          <td>${r.eps_surprise_streak > 0 ? `×${r.eps_surprise_streak}` : r.eps_surprise_streak < 0 ? `×${-r.eps_surprise_streak}` : "—"}</td></tr>`).join("")
+      : "<tr><td colspan='7'>No earnings in the next 30 days (from cache).</td></tr>";
   } catch { /* section is best-effort */ }
 }
 async function loadDivUpcoming() {

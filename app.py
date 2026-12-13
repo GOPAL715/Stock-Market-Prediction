@@ -3862,11 +3862,17 @@ def create_app(db_path=None, market=None, start_live=True,
             if d is None or not (0 <= d <= days):
                 continue
             q = market.get(sym)
+            try:
+                streak = surprise_streak(fundamentals_cache.earnings_surprises(sym))
+            except Exception:
+                streak = 0
             rows.append({
                 "symbol": sym, "name": q["name"] if q else "",
                 "country": q["country"] if q else "",
                 "next_date": (row or {}).get("next_earnings_date"),
                 "days_to": d, "eps_estimate": (row or {}).get("eps_estimate"),
+                "eps_surprise_streak": streak,
+                "last_surprise_pct": (row or {}).get("last_surprise_pct"),
             })
         rows.sort(key=lambda r: r["days_to"])
         return jsonify(days=days, upcoming=rows)

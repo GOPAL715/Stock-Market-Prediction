@@ -6,8 +6,9 @@ async function load() {
     ? d.upcoming.map((r) => `<tr>
         <td><a href="/stock/${r.symbol}">${r.symbol}</a></td><td>${r.name}</td>
         <td>${r.country === "IN" ? "India" : "US"}</td><td>${r.next_date}</td>
-        <td>${r.days_to}d</td><td>${r.eps_estimate ?? "—"}</td></tr>`).join("")
-    : "<tr><td colspan='6'>No earnings in this window (refresh to fetch).</td></tr>";
+        <td>${r.days_to}d</td><td>${r.eps_estimate ?? "—"}</td>
+        <td>${r.eps_surprise_streak > 0 ? `×${r.eps_surprise_streak} beats` : r.eps_surprise_streak < 0 ? `×${-r.eps_surprise_streak} misses` : "—"}</td></tr>`).join("")
+    : "<tr><td colspan='7'>No earnings in this window (refresh to fetch).</td></tr>";
 }
 document.querySelector("#daysInput").addEventListener("change", load);
 document.querySelector("#refreshBtn").addEventListener("click", async () => {

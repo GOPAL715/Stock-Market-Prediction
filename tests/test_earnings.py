@@ -206,9 +206,13 @@ class TestEarnings(unittest.TestCase):
         f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
         f.close()
         client = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
-                            auth_required=False,
+                            auth_required=False, earnings_fetcher=fake_earnings,
                             earnings_surprise_fetcher=fake_surprises).test_client()
+        client.post("/api/earnings/refresh?market=US")
         data = client.get("/api/stocks/AAPL/earnings-surprises").get_json()
+        upcoming = client.get("/api/earnings/upcoming?days=365").get_json()["upcoming"]
+        aapl_up = next(r for r in upcoming if r["symbol"] == "AAPL")
+        self.assertEqual(aapl_up["eps_surprise_streak"], 1)  # last surprise was a beat
         self.assertEqual(len(data["surprises"]), 2)
         self.assertEqual(data["surprises"][0]["date"], "2026-07-30")  # ascending
         self.assertEqual(data["surprises"][1]["surprise_pct"], 8.25)

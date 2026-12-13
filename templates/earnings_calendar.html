@@ -9,8 +9,8 @@
   <span id="status" class="muted"></span>
 </div>
 <table class="stocks">
-  <thead><tr><th>Symbol</th><th>Company</th><th>Market</th><th>Earnings date</th><th>In</th><th>EPS est</th></tr></thead>
-  <tbody id="rows"><tr><td colspan="6">Loading…</td></tr></tbody>
+  <thead><tr><th>Symbol</th><th>Company</th><th>Market</th><th>Earnings date</th><th>In</th><th>EPS est</th><th>Surprise streak</th></tr></thead>
+  <tbody id="rows"><tr><td colspan="7">Loading…</td></tr></tbody>
 </table>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='js/earnings_calendar.js') }}"></script>{% endblock %}
