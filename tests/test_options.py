@@ -94,5 +94,34 @@ class TestOptions(unittest.TestCase):
         self.assertIsNone(black_scholes_greeks(340.0, 340.0, 0, 0.3, True)["gamma"])
 
 
+    def test_iv_history_percentile(self):
+        holder = {"iv": 30.0}
+
+        def fake(sc):
+            if "AAPL" not in sc:
+                return {}
+            return {"AAPL": {"expiry": "2026-12-18", "atm_strike": 340.0,
+                             "straddle_mid": 12.5, "implied_move_pct": 3.7,
+                             "atm_iv_pct": holder["iv"],
+                             "put_call_oi_ratio": 0.8, "current_price": 338.0}}
+
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        client = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                            auth_required=False, options_fetcher=fake).test_client()
+        for iv in (30.0, 35.0, 40.0, 50.0, 45.0):
+            holder["iv"] = iv
+            self.assertEqual(client.post("/api/stocks/AAPL/options/refresh").status_code, 200)
+        data = client.get("/api/stocks/AAPL/options/iv-history").get_json()
+        self.assertEqual(data["stats"]["count"], 5)
+        self.assertEqual(data["stats"]["current_iv_pct"], 45.0)
+        self.assertEqual(data["stats"]["iv_percentile_pct"], 80.0)  # 4 of 5 <= 45
+        self.assertIsNotNone(data["history"][0]["fetched_at"])
+        # Prediction payload carries the percentile once >=5 snapshots exist.
+        p = client.get("/api/stocks/AAPL/prediction").get_json()
+        self.assertEqual(p["options_implied"]["iv_percentile_pct"], 80.0)
+        self.assertEqual(client.get("/api/stocks/NOPE/options/iv-history").status_code, 404)
+
+
 if __name__ == "__main__":
     unittest.main()

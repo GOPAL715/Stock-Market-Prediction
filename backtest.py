@@ -19,15 +19,15 @@ def _sma(closes, period):
     return out
 
 
-def sma_crossover(dated_closes, fast=20, slow=50, fee_pct=0.1, initial=100.0,
-                  max_points=500):
+def _simulate(dated_closes, signal_at, start, fee_pct=0.1, initial=100.0,
+              max_points=500, insufficient="Insufficient history"):
+    """Run a long-only strategy: signal_at(i, position) is evaluated at
+    each close from `start` and executed at the NEXT close (no look-ahead).
+    Returns the shared result shape (callers add strategy parameters)."""
     dates = [d for d, _ in dated_closes]
     closes = [float(c) for _, c in dated_closes]
-    fast_sma = _sma(closes, fast)
-    slow_sma = _sma(closes, slow)
-    start = slow - 1
     if len(closes) <= start + 1:
-        raise ValueError("Insufficient history for these SMA periods")
+        raise ValueError(insufficient)
 
     cash, shares, position = initial, 0.0, False
     pending = None
@@ -46,9 +46,10 @@ def sma_crossover(dated_closes, fast=20, slow=50, fee_pct=0.1, initial=100.0,
             position = False
             trades.append({"date": dates[i], "action": "sell", "price": round(price, 2)})
         pending = None
-        if fast_sma[i] > slow_sma[i] and not position:
+        want = signal_at(i, position)
+        if want == "buy" and not position:
             pending = "buy"
-        elif fast_sma[i] < slow_sma[i] and position:
+        elif want == "sell" and position:
             pending = "sell"
         equity.append({
             "date": dates[i],
@@ -66,7 +67,7 @@ def sma_crossover(dated_closes, fast=20, slow=50, fee_pct=0.1, initial=100.0,
         equity = equity[::step] + ([equity[-1]] if (len(equity) - 1) % step else [])
     final = equity[-1]["value"]
     return {
-        "fast": fast, "slow": slow, "fee_pct": fee_pct, "initial": initial,
+        "fee_pct": fee_pct, "initial": initial,
         "start_date": dates[start], "end_date": dates[-1],
         "final_value": final,
         "total_return_pct": round((final / initial - 1) * 100, 2),
@@ -76,6 +77,68 @@ def sma_crossover(dated_closes, fast=20, slow=50, fee_pct=0.1, initial=100.0,
         "trades": trades,
         "equity": equity,
     }
+
+
+def sma_crossover(dated_closes, fast=20, slow=50, fee_pct=0.1, initial=100.0,
+                  max_points=500):
+    closes = [float(c) for _, c in dated_closes]
+    fast_sma = _sma(closes, fast)
+    slow_sma = _sma(closes, slow)
+
+    def signal_at(i, position):
+        if fast_sma[i] > slow_sma[i]:
+            return "buy"
+        if fast_sma[i] < slow_sma[i]:
+            return "sell"
+        return None
+
+    result = _simulate(dated_closes, signal_at, slow - 1, fee_pct, initial,
+                       max_points, "Insufficient history for these SMA periods")
+    return {"strategy": "sma", "fast": fast, "slow": slow, **result}
+
+
+def _rsi_series(closes, period):
+    """Wilder's RSI per bar (None until `period` closes exist), matching
+    prediction._rsi's smoothing."""
+    out = [None] * len(closes)
+    if len(closes) <= period:
+        return out
+    gains = [max(closes[i] - closes[i - 1], 0.0) for i in range(1, len(closes))]
+    losses = [max(closes[i - 1] - closes[i], 0.0) for i in range(1, len(closes))]
+    avg_g = sum(gains[:period]) / period
+    avg_l = sum(losses[:period]) / period
+    for i in range(period, len(closes)):
+        if i > period:
+            avg_g = (avg_g * (period - 1) + gains[i - 1]) / period
+            avg_l = (avg_l * (period - 1) + losses[i - 1]) / period
+        out[i] = 100.0 if avg_l == 0 else 100 - 100 / (1 + avg_g / avg_l)
+    return out
+
+
+def rsi_mean_reversion(dated_closes, period=14, oversold=30.0, overbought=70.0,
+                       fee_pct=0.1, initial=100.0, max_points=500):
+    """Buy when RSI < oversold, sell when RSI > overbought (executed at the
+    next close like sma_crossover)."""
+    if period < 2:
+        raise ValueError("RSI period must be >= 2")
+    if not 0 < oversold < overbought < 100:
+        raise ValueError("Require 0 < oversold < overbought < 100")
+    closes = [float(c) for _, c in dated_closes]
+    rsi = _rsi_series(closes, period)
+
+    def signal_at(i, position):
+        if rsi[i] is None:
+            return None
+        if rsi[i] < oversold:
+            return "buy"
+        if rsi[i] > overbought:
+            return "sell"
+        return None
+
+    result = _simulate(dated_closes, signal_at, period, fee_pct, initial,
+                       max_points, "Insufficient history for this RSI period")
+    return {"strategy": "rsi", "period": period, "oversold": oversold,
+            "overbought": overbought, **result}
 
 
 def optimize_sma(dated_closes, fee_pct=0.1,

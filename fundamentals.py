@@ -401,7 +401,10 @@ class FundamentalsCache:
                 "symbol TEXT PRIMARY KEY, payload_json TEXT, fetched_at TEXT NOT NULL);"
                 "CREATE TABLE IF NOT EXISTS fundamentals_history ("
                 "id INTEGER PRIMARY KEY AUTOINCREMENT, symbol TEXT NOT NULL, "
-                "field TEXT NOT NULL, value REAL NOT NULL, fetched_at TEXT NOT NULL);")
+                "field TEXT NOT NULL, value REAL NOT NULL, fetched_at TEXT NOT NULL);"
+                "CREATE TABLE IF NOT EXISTS iv_snapshots ("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT, symbol TEXT NOT NULL, "
+                "iv_pct REAL NOT NULL, rv_pct REAL, fetched_at TEXT NOT NULL);")
             cols = [r[1] for r in conn.execute("PRAGMA table_info(earnings_cache)")]
             if "last_earnings_date" not in cols:
                 conn.execute(
@@ -559,6 +562,28 @@ class FundamentalsCache:
         if row is None:
             return None
         return {**json.loads(row[0]), "fetched_at": row[1]}
+
+    def record_iv_snapshot(self, symbol, iv_pct, rv_pct=None):
+        if iv_pct is None:
+            return None
+        now = datetime.now().isoformat(timespec="seconds")
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO iv_snapshots (symbol, iv_pct, rv_pct, fetched_at) "
+                "VALUES (?, ?, ?, ?)",
+                (symbol.upper(), float(iv_pct),
+                 float(rv_pct) if rv_pct is not None else None, now))
+        return {"symbol": symbol.upper(), "iv_pct": float(iv_pct),
+                "rv_pct": rv_pct, "fetched_at": now}
+
+    def iv_history(self, symbol, limit=200):
+        """Oldest->newest IV snapshots for a symbol (for percentile stats)."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT iv_pct, rv_pct, fetched_at FROM iv_snapshots "
+                "WHERE symbol = ? ORDER BY id DESC LIMIT ?",
+                (symbol.upper(), int(limit))).fetchall()
+        return [dict(r) for r in reversed(rows)]
 
     def load_all_options(self):
         with self._connect() as conn:

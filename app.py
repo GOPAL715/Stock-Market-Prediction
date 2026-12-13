@@ -28,7 +28,7 @@ from flask import (Flask, Response, g, jsonify, redirect, render_template,
                    request, session, url_for)
 
 from alerts import CONDITIONS, condition_met, enrich as enrich_alert
-from backtest import optimize_sma, sma_crossover
+from backtest import optimize_sma, rsi_mean_reversion, sma_crossover
 from auth import (LoginThrottle, generate_api_key, generate_vapid_keypair,
                   hash_api_key, hash_password, verify_password)
 from db import Store
@@ -47,7 +47,8 @@ from tracking import backfill as backfill_predictions
 from tracking import evaluate as evaluate_log
 from tracking import (compare_series, compare_snapshots, correlation_matrix,
                       dividend_income, diversification_benefit, earnings_coverage,
-                      trending_news, earnings_events, earnings_event_stats,
+                      trending_news, earnings_events, earnings_event_stats, iv_stats,
+                      realized_vol_pct,
                       earnings_move,
                       portfolio_optimize,
                       earnings_reactions,
@@ -816,6 +817,12 @@ def create_app(db_path=None, market=None, start_live=True,
             return None
         saved = fundamentals_cache.save_options(symbol, row)
         options_data[symbol.upper()] = saved
+        try:  # IV history for percentile stats (best-effort)
+            fundamentals_cache.record_iv_snapshot(
+                symbol, row.get("atm_iv_pct"),
+                realized_vol_pct(market.closes(symbol.upper())))
+        except Exception:
+            pass
         return saved
 
     def refresh_news(symbol):
@@ -1123,6 +1130,13 @@ def create_app(db_path=None, market=None, start_live=True,
                 _oi["realized_vol_30d_pct"] = _rv
                 _oi["iv_rv_ratio"] = round(_iv / _rv, 2)
                 _oi["iv_rv_spread_pct"] = round(_iv - _rv, 1)
+            try:
+                _stats = iv_stats(fundamentals_cache.iv_history(symbol.upper()))
+                if _stats["count"] >= 5:
+                    _oi["iv_percentile_pct"] = _stats["iv_percentile_pct"]
+                    _oi["iv_history_count"] = _stats["count"]
+            except Exception:
+                pass
         payload["options_implied"] = _oi
         if days_to is None and days_since is None:
             payload["earnings"] = None
@@ -2837,6 +2851,28 @@ def create_app(db_path=None, market=None, start_live=True,
     def api_backtest(symbol):
         if not market.has(symbol.upper()):
             return jsonify(error="Unknown symbol"), 404
+        strategy = (request.args.get("strategy") or "sma").lower()
+        if strategy not in {"sma", "rsi"}:
+            return jsonify(error="strategy must be sma or rsi"), 400
+        if strategy == "rsi":
+            try:
+                period = int(request.args.get("period", 14))
+                oversold = float(request.args.get("oversold", 30))
+                overbought = float(request.args.get("overbought", 70))
+                fee = float(request.args.get("fee", 0.1))
+            except (TypeError, ValueError):
+                return jsonify(error="period must be an integer, oversold/overbought/fee numbers"), 400
+            if not (2 <= period <= 50):
+                return jsonify(error="period must be between 2 and 50"), 400
+            if not 0 <= fee <= 5:
+                return jsonify(error="fee must be between 0 and 5 (%)"), 400
+            try:
+                result = rsi_mean_reversion(
+                    market.dated_closes(symbol.upper()), period=period,
+                    oversold=oversold, overbought=overbought, fee_pct=fee)
+            except ValueError as exc:
+                return jsonify(error=str(exc)), 400
+            return jsonify(symbol=symbol.upper(), **result)
         parsed, err = _backtest_params(request.args.get)
         if err:
             return err
@@ -3264,7 +3300,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Predictions", "GET", "/api/predictions?market=&horizon=", "Forecasts for all stocks"),
         ("Predictions", "GET", "/api/stocks/<symbol>/prediction-history?horizon=", "Logged forecast history for a symbol"),
         ("Predictions", "GET", "/api/screener?...", "Filter by signal/RSI/sector/fundamentals/earnings"),
-        ("Predictions", "GET", "/api/stocks/<symbol>/backtest?fast=&slow=&fee=", "SMA-crossover backtest"),
+        ("Predictions", "GET", "/api/stocks/<symbol>/backtest?fast=&slow=&fee=&strategy=", "SMA-crossover or RSI mean-reversion backtest"),
         ("Predictions", "POST", "/api/stocks/<symbol>/backtest/save", "Run and save a backtest"),
         ("Predictions", "GET", "/api/backtests", "List saved backtests"),
         ("Predictions", "DELETE", "/api/backtests/<int:bid>", "Delete saved backtest"),
@@ -3331,6 +3367,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Earnings", "GET", "/api/stocks/<symbol>/earnings-events", "Historical earnings-day reactions + 5d drift"),
         ("Earnings", "GET", "/api/stocks/<symbol>/options", "Options-implied move (cached, US chains)"),
         ("Earnings", "POST", "/api/stocks/<symbol>/options/refresh", "Refresh options summary"),
+        ("Earnings", "GET", "/api/stocks/<symbol>/options/iv-history", "ATM IV snapshot history + percentile stats"),
         ("Earnings", "GET", "/api/stocks/<symbol>/options/chain?expiry=", "Full options chain (near-ATM)"),
         ("Earnings", "POST", "/api/stocks/<symbol>/options/chain/refresh", "Refresh options chain"),
         ("Dividends", "GET", "/api/stocks/<symbol>/dividend", "Next ex-dividend date (cached)"),
@@ -3697,6 +3734,14 @@ def create_app(db_path=None, market=None, start_live=True,
         row = options_data.get(symbol.upper())
         return jsonify(symbol=symbol.upper(),
                        options=row, cached=bool(row))
+
+    @app.get("/api/stocks/<symbol>/options/iv-history")
+    def api_options_iv_history(symbol):
+        if not market.has(symbol.upper()):
+            return jsonify(error="Unknown symbol"), 404
+        history = fundamentals_cache.iv_history(symbol.upper())
+        return jsonify(symbol=symbol.upper(), history=history,
+                       stats=iv_stats(history))
 
     @app.post("/api/stocks/<symbol>/options/refresh")
     def api_options_refresh(symbol):

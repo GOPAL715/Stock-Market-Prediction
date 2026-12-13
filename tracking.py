@@ -18,6 +18,7 @@ import csv
 import io
 import math
 import re
+import statistics
 
 from prediction import HORIZONS, predict_symbol, widening_factor
 
@@ -1240,6 +1241,39 @@ def earnings_events(engine, symbol, earn_dates):
             if ti + 5 < len(closes) else None,
         })
     return out
+
+
+def realized_vol_pct(closes, window=30):
+    """Annualized realized vol (%) from the last `window` daily log
+    returns (same convention as prediction's volatility_30d)."""
+    closes = [float(c) for c in (closes or []) if c]
+    if len(closes) <= window:
+        return None
+    rets = [math.log(closes[i] / closes[i - 1]) for i in range(1, len(closes))]
+    return round(statistics.pstdev(rets[-window:]) * math.sqrt(252) * 100, 1)
+
+
+def iv_stats(history):
+    """Percentile/ratio stats over iv_snapshots rows (oldest->newest).
+    Percentile = share of snapshots with IV <= the latest snapshot's IV."""
+    history = history or []
+    ivs = [h["iv_pct"] for h in history if h.get("iv_pct") is not None]
+    if not ivs:
+        return {"count": 0, "current_iv_pct": None, "iv_percentile_pct": None,
+                "min_pct": None, "max_pct": None, "mean_pct": None,
+                "current_rv_pct": None, "current_ratio": None}
+    current = ivs[-1]
+    rv = next((h["rv_pct"] for h in reversed(history)
+               if h.get("rv_pct") is not None), None)
+    return {
+        "count": len(ivs),
+        "current_iv_pct": current,
+        "iv_percentile_pct": round(sum(1 for v in ivs if v <= current) / len(ivs) * 100, 1),
+        "min_pct": min(ivs), "max_pct": max(ivs),
+        "mean_pct": round(sum(ivs) / len(ivs), 1),
+        "current_rv_pct": rv,
+        "current_ratio": round(current / rv, 2) if rv else None,
+    }
 
 
 def earnings_event_stats(events):

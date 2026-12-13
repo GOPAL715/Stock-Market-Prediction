@@ -3,7 +3,7 @@ import unittest
 from datetime import date, timedelta
 
 from app import create_app
-from backtest import optimize_sma, sma_crossover
+from backtest import optimize_sma, rsi_mean_reversion, sma_crossover
 from market import MarketEngine
 
 
@@ -35,6 +35,27 @@ class TestSmaCrossover(unittest.TestCase):
             sma_crossover(series(range(100, 130)), fast=20, slow=50)
 
 
+class TestRsiMeanReversion(unittest.TestCase):
+    def test_buys_oversold_sells_overbought(self):
+        # 30 down bars (RSI pinned near 0), then 30 up bars (RSI near 100).
+        prices = list(range(200, 170, -1)) + list(range(171, 201))
+        out = rsi_mean_reversion(series(prices), period=14, fee_pct=0.1)
+        self.assertEqual(out["strategy"], "rsi")
+        self.assertEqual(out["period"], 14)
+        actions = [t["action"] for t in out["trades"]]
+        self.assertGreaterEqual(len(actions), 1)
+        self.assertEqual(actions[0], "buy")  # first signal is oversold
+        for prev, cur in zip(actions, actions[1:]):
+            self.assertNotEqual(prev, cur)
+        self.assertNotIn("fast", out)
+
+    def test_validation_and_insufficient(self):
+        with self.assertRaises(ValueError):
+            rsi_mean_reversion(series(range(100, 114)), period=14)
+        with self.assertRaises(ValueError):
+            rsi_mean_reversion(series(range(100, 300)), oversold=70, overbought=30)
+
+
 class TestOptimize(unittest.TestCase):
     def test_optimizer_ranks_and_splits(self):
         out = optimize_sma(series(range(100, 700)), fee_pct=0.1)
@@ -62,6 +83,12 @@ class TestBacktestApi(unittest.TestCase):
             "/api/stocks/AAPL/backtest?fast=1&slow=20").status_code, 400)
         self.assertEqual(self.client.get(
             "/api/stocks/NOPE/backtest").status_code, 404)
+        rsi = self.client.get("/api/stocks/AAPL/backtest?strategy=rsi").get_json()
+        self.assertEqual(rsi["strategy"], "rsi")
+        self.assertEqual(self.client.get(
+            "/api/stocks/AAPL/backtest?strategy=rsi&period=1").status_code, 400)
+        self.assertEqual(self.client.get(
+            "/api/stocks/AAPL/backtest?strategy=macd").status_code, 400)
         opt = self.client.get("/api/stocks/AAPL/backtest/optimize").get_json()
         self.assertGreater(opt["evaluated"], 0)
         self.assertIn("test_return_pct", opt["best_train"])

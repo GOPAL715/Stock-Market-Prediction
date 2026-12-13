@@ -59,8 +59,12 @@
 <h2>Price prediction</h2>
 <div id="prediction"><p class="muted">Computing forecast…</p></div>
 
-<h2>Backtest simulator (SMA crossover)</h2>
+<h2>Backtest simulator (SMA crossover / RSI mean-reversion)</h2>
 <form id="backtestForm" class="inline-form">
+  <label>Strategy <select name="strategy">
+    <option value="sma">SMA crossover</option>
+    <option value="rsi">RSI mean-reversion</option>
+  </select></label>
   <label>Fast <input name="fast" type="number" min="2" max="249" value="20"></label>
   <label>Slow <input name="slow" type="number" min="3" max="250" value="50"></label>
   <label>Fee % <input name="fee" type="number" step="any" min="0" max="5" value="0.1"></label>
@@ -72,7 +76,7 @@
 <div id="optResults"></div>
 <div id="backtestStats" class="cards"></div>
 <canvas id="btChart" width="1000" height="260" role="img" aria-label="Backtest equity chart"></canvas>
-<p class="muted">Green: SMA-crossover strategy (signals at close, executed next close, starting at 100). Grey dashed: buy &amp; hold.</p>
+<p class="muted">Green: selected strategy (signals at close, executed next close, starting at 100). Grey dashed: buy &amp; hold. RSI mode uses period 14 / 30 / 70; saving runs is SMA-only.</p>
 
 <h2>Price alert</h2>
 <form id="alertForm" class="inline-form">

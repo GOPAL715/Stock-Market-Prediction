@@ -172,7 +172,7 @@ async function loadPrediction() {
     ${p.earnings?.post_earnings_window ? `<p class="down">Post-earnings window: reported ${p.earnings.last_date} (${p.earnings.days_since}d ago${p.earnings.last_surprise_pct != null ? ", surprise " + sign(p.earnings.last_surprise_pct) + "%" : ""}) — intervals widened ${p.earnings.widening_factor}× for earnings risk</p>` : ""}
     ${p.earnings?.next_date ? `<p class="${p.earnings.days_to <= 30 ? "down" : "muted"}">Next earnings ${p.earnings.next_date} (in ${p.earnings.days_to}d${p.earnings.eps_estimate != null ? ", EPS est " + p.earnings.eps_estimate : ""})${p.earnings.avg_abs_surprise_pct != null ? ` · hist. avg surprise ±${p.earnings.avg_abs_surprise_pct}%` : ""}${p.earnings.crosses_horizon["30"] ? " — inside the 30d horizon, intervals widened" : ""}</p>` : ""}
     ${p.earnings_move ? `<p class="muted">Expected earnings-day move ±${fmt(p.earnings_move.expected_move, p.currency)} (hist. avg reaction ${p.earnings_move.avg_abs_reaction_pct}%, ${p.earnings_move.events} events) — range ${fmt(p.earnings_move.range_low, p.currency)}…${fmt(p.earnings_move.range_high, p.currency)}</p>` : ""}
-    ${p.options_implied ? `<p class="muted">Options-implied move ±${p.options_implied.implied_move_pct}% (straddle $${p.options_implied.straddle_mid} @ strike ${p.options_implied.atm_strike}, expiry ${p.options_implied.expiry}${p.options_implied.atm_iv_pct != null ? ", ATM IV " + p.options_implied.atm_iv_pct + "%" : ""}${p.options_implied.iv_rv_ratio != null ? ", vs RV " + p.options_implied.realized_vol_30d_pct + "% (" + p.options_implied.iv_rv_ratio + "×)" : ""}${p.options_implied.put_call_oi_ratio != null ? ", P/C OI " + p.options_implied.put_call_oi_ratio : ""})</p>` : ""}
+    ${p.options_implied ? `<p class="muted">Options-implied move ±${p.options_implied.implied_move_pct}% (straddle $${p.options_implied.straddle_mid} @ strike ${p.options_implied.atm_strike}, expiry ${p.options_implied.expiry}${p.options_implied.atm_iv_pct != null ? ", ATM IV " + p.options_implied.atm_iv_pct + "%" : ""}${p.options_implied.iv_rv_ratio != null ? ", vs RV " + p.options_implied.realized_vol_30d_pct + "% (" + p.options_implied.iv_rv_ratio + "×)" : ""}${p.options_implied.iv_percentile_pct != null ? ", IV percentile " + p.options_implied.iv_percentile_pct + "%" : ""}${p.options_implied.put_call_oi_ratio != null ? ", P/C OI " + p.options_implied.put_call_oi_ratio : ""})</p>` : ""}
     <p class="muted">${p.method} ${p.disclaimer}</p>`;
 }
 async function loadQuote() {
@@ -228,7 +228,7 @@ function drawEquity(canvas, equity) {
 
 async function loadBacktest() {
   const data = Object.fromEntries(new FormData(document.querySelector("#backtestForm")));
-  const res = await fetch(`/api/stocks/${symbol}/backtest?fast=${data.fast}&slow=${data.slow}&fee=${data.fee}`);
+  const res = await fetch(`/api/stocks/${symbol}/backtest?fast=${data.fast}&slow=${data.slow}&fee=${data.fee}&strategy=${data.strategy || "sma"}`);
   const bt = await res.json();
   const stats = document.querySelector("#backtestStats");
   if (!res.ok) { stats.innerHTML = `<p class="down">${bt.error}</p>`; return; }
@@ -258,6 +258,11 @@ async function loadSavedBacktests() {
 }
 document.querySelector("#saveBacktestBtn").addEventListener("click", async () => {
   const data = Object.fromEntries(new FormData(document.querySelector("#backtestForm")));
+  if (data.strategy === "rsi") {
+    document.querySelector("#backtestStats").innerHTML =
+      `<p class="muted">Saving is SMA-only for now — switch strategy back to SMA to save.</p>`;
+    return;
+  }
   await fetch(`/api/stocks/${symbol}/backtest/save`, { method: "POST",
     headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
   loadSavedBacktests();
