@@ -116,6 +116,15 @@ class TestAuthFlow(unittest.TestCase):
         self.assertIn('id="themeToggle"', body)
         self.assertIn("js/theme.js", body)
 
+    def test_accessibility_basics(self):
+        body = self.client.get("/login").get_data(as_text=True)
+        self.assertIn('class="skip-link"', body)
+        self.assertIn('id="main"', body)
+        self.register()
+        stock = self.client.get("/stock/AAPL").get_data(as_text=True)
+        self.assertIn('aria-label="Price chart"', stock)
+        self.assertIn('aria-label="RSI indicator chart"', stock)
+
     def test_security_headers(self):
         resp = self.client.get("/login")
         self.assertEqual(resp.headers.get("X-Content-Type-Options"), "nosniff")

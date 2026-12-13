@@ -27,15 +27,15 @@
     <option value="month">Monthly</option>
   </select>
 </div>
-<canvas id="chart" width="1000" height="380"></canvas>
-<canvas id="rsiChart" width="1000" height="120" hidden></canvas>
-<canvas id="macdChart" width="1000" height="120" hidden></canvas>
+<canvas id="chart" width="1000" height="380" role="img" aria-label="Price chart"></canvas>
+<canvas id="rsiChart" width="1000" height="120" hidden role="img" aria-label="RSI indicator chart"></canvas>
+<canvas id="macdChart" width="1000" height="120" hidden role="img" aria-label="MACD indicator chart"></canvas>
 <p id="tooltip" class="muted"></p>
 
 <dl class="stats" id="stats"></dl>
 
 <h3>Forecast history (30d predicted change %)</h3>
-<canvas id="predHistChart" width="1000" height="180"></canvas>
+<canvas id="predHistChart" width="1000" height="180" role="img" aria-label="Forecast history chart"></canvas>
 
 <h2>Fundamentals</h2>
 <div id="fundamentals"><p class="muted">Loading fundamentals…</p></div>
@@ -61,7 +61,7 @@
 <div id="savedBacktests" class="muted"></div>
 <div id="optResults"></div>
 <div id="backtestStats" class="cards"></div>
-<canvas id="btChart" width="1000" height="260"></canvas>
+<canvas id="btChart" width="1000" height="260" role="img" aria-label="Backtest equity chart"></canvas>
 <p class="muted">Green: SMA-crossover strategy (signals at close, executed next close, starting at 100). Grey dashed: buy &amp; hold.</p>
 
 <h2>Price alert</h2>

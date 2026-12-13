@@ -31,6 +31,10 @@ table.stocks th, table.stocks td { padding: .6rem .8rem; text-align: right; bord
 table.stocks th:first-child, table.stocks td:first-child,
 table.stocks th:nth-child(2), table.stocks td:nth-child(2),
 table.stocks th:nth-child(3), table.stocks td:nth-child(3) { text-align: left; }
+.skip-link { position: absolute; left: -9999px; top: auto; width: 1px; height: 1px; overflow: hidden; }
+.skip-link:focus { position: static; width: auto; height: auto; display: inline-block;
+  padding: .4rem .8rem; background: var(--panel); border: 1px solid var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .badge { background: var(--down); color: #fff; border-radius: 999px;
          padding: 0 .45rem; font-size: .75rem; font-weight: 700; }
 .chip { background: transparent; color: var(--down); border: 1px solid var(--down);

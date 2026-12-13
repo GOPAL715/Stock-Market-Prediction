@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
 </head>
 <body>
+  <a class="skip-link" href="#main">Skip to content</a>
   <header>
     <a class="brand" href="/">📈 Stock Tracker</a>
     <button type="button" id="themeToggle">Light mode</button>
@@ -45,7 +46,7 @@
       {% endif %}
     </nav>
   </header>
-  <main>{% block content %}{% endblock %}</main>
+  <main id="main" tabindex="-1">{% block content %}{% endblock %}</main>
   <footer>US &amp; India prices via Yahoo Finance (delayed) when available, simulated fallback otherwise — not investment advice.</footer>
   {% block scripts %}{% endblock %}
   <script src="{{ url_for('static', filename='js/search.js') }}"></script>

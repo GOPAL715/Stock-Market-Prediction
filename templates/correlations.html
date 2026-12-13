@@ -16,6 +16,6 @@
   </select>
   <span id="tooltip" class="muted"></span>
 </div>
-<canvas id="corrChart" width="760" height="760"></canvas>
+<canvas id="corrChart" width="760" height="760" role="img" aria-label="Correlation matrix heatmap"></canvas>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='js/correlations.js') }}"></script>{% endblock %}
