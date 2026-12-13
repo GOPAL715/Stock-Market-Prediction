@@ -3,7 +3,8 @@ import unittest
 from datetime import date, timedelta
 
 from app import create_app
-from backtest import (bollinger_breakout, macd_strategy, optimize_sma,
+from backtest import (bollinger_breakout, macd_strategy, optimize_bollinger,
+                      optimize_macd, optimize_rsi, optimize_sma,
                       rsi_mean_reversion, sma_crossover)
 from market import MarketEngine
 
@@ -106,6 +107,25 @@ class TestOptimize(unittest.TestCase):
         self.assertEqual(out["best_train"], out["top"][0])
 
 
+class TestStrategyOptimizers(unittest.TestCase):
+    def test_rsi_macd_bollinger_grids(self):
+        prices = series(range(100, 700))
+        rsi = optimize_rsi(prices)
+        self.assertEqual(rsi["evaluated"], 6)  # 3 periods x 2 oversold
+        self.assertEqual(len(rsi["top"]), 5)
+        self.assertIn("oversold", rsi["top"][0])
+        macd = optimize_macd(prices)
+        self.assertEqual(macd["evaluated"], 3)
+        self.assertEqual(macd["top"][0]["signal"], 9)
+        boll = optimize_bollinger(prices)
+        self.assertEqual(boll["evaluated"], 9)  # 3 periods x 3 mults
+        self.assertIn("mult", boll["top"][0])
+        for out in (rsi, macd, boll):
+            trains = [r["train_return_pct"] for r in out["top"]]
+            self.assertEqual(trains, sorted(trains, reverse=True))
+            self.assertEqual(out["best_train"], out["top"][0])
+
+
 class TestBacktestApi(unittest.TestCase):
     def setUp(self):
         f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
@@ -141,6 +161,13 @@ class TestBacktestApi(unittest.TestCase):
         opt = self.client.get("/api/stocks/AAPL/backtest/optimize").get_json()
         self.assertGreater(opt["evaluated"], 0)
         self.assertIn("test_return_pct", opt["best_train"])
+        for strat in ("rsi", "macd", "bollinger"):
+            o = self.client.get(
+                f"/api/stocks/AAPL/backtest/optimize?strategy={strat}").get_json()
+            self.assertEqual(o["strategy"], strat)
+            self.assertGreater(o["evaluated"], 0, strat)
+        self.assertEqual(self.client.get(
+            "/api/stocks/AAPL/backtest/optimize?strategy=nope").status_code, 400)
         self.assertEqual(self.client.get(
             "/api/stocks/NOPE/backtest/optimize").status_code, 404)
 

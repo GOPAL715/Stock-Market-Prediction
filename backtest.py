@@ -225,29 +225,27 @@ def bollinger_breakout(dated_closes, period=20, mult=2.0, fee_pct=0.1,
     return {"strategy": "bollinger", "period": period, "mult": mult, **result}
 
 
-def optimize_sma(dated_closes, fee_pct=0.1,
-                 fasts=(5, 10, 20, 30), slows=(20, 50, 100, 200)):
-    """Grid-search SMA pairs on the first half (train), then report the
-    top-5 by train return with their second-half (test) and full-history
-    returns. Split-half validation exposes overfit parameter choices."""
+def _split_half(dated_closes, param_sets, runner, fee_pct=0.1):
+    """Run `runner(series, fee_pct=, max_points=, **params)` on train/test/
+    full halves for each param dict; combos raising ValueError (insufficient
+    history for the split) are skipped. Top-5 by train return."""
     mid = len(dated_closes) // 2
     train, test = dated_closes[:mid], dated_closes[mid:]
     results = []
-    for fast in fasts:
-        for slow in slows:
-            if fast >= slow or len(train) <= slow + 1 or len(test) <= slow + 1:
-                continue
-            tr = sma_crossover(train, fast=fast, slow=slow, fee_pct=fee_pct, max_points=10)
-            te = sma_crossover(test, fast=fast, slow=slow, fee_pct=fee_pct, max_points=10)
-            full = sma_crossover(dated_closes, fast=fast, slow=slow,
-                                 fee_pct=fee_pct, max_points=2)
-            results.append({
-                "fast": fast, "slow": slow,
-                "train_return_pct": tr["total_return_pct"],
-                "test_return_pct": te["total_return_pct"],
-                "full_return_pct": full["total_return_pct"],
-                "max_drawdown_pct": full["max_drawdown_pct"],
-            })
+    for params in param_sets:
+        try:
+            tr = runner(train, fee_pct=fee_pct, max_points=10, **params)
+            te = runner(test, fee_pct=fee_pct, max_points=10, **params)
+            full = runner(dated_closes, fee_pct=fee_pct, max_points=2, **params)
+        except ValueError:
+            continue
+        results.append({
+            **params,
+            "train_return_pct": tr["total_return_pct"],
+            "test_return_pct": te["total_return_pct"],
+            "full_return_pct": full["total_return_pct"],
+            "max_drawdown_pct": full["max_drawdown_pct"],
+        })
     results.sort(key=lambda r: r["train_return_pct"], reverse=True)
     return {
         "evaluated": len(results),
@@ -256,3 +254,31 @@ def optimize_sma(dated_closes, fee_pct=0.1,
         "warning": "Only parameters that also held up on the second half "
                    "(test) deserve trust; train-only winners are overfit.",
     }
+
+
+def optimize_sma(dated_closes, fee_pct=0.1,
+                 fasts=(5, 10, 20, 30), slows=(20, 50, 100, 200)):
+    """Grid-search SMA pairs on the first half (train), then report the
+    top-5 by train return with their second-half (test) and full-history
+    returns. Split-half validation exposes overfit parameter choices."""
+    combos = [{"fast": f, "slow": s} for f in fasts for s in slows if f < s]
+    return _split_half(dated_closes, combos, sma_crossover, fee_pct)
+
+
+def optimize_rsi(dated_closes, fee_pct=0.1,
+                 periods=(7, 14, 21), oversolds=(25, 30), overbought=70.0):
+    combos = [{"period": p, "oversold": o, "overbought": overbought}
+              for p in periods for o in oversolds]
+    return _split_half(dated_closes, combos, rsi_mean_reversion, fee_pct)
+
+
+def optimize_macd(dated_closes, fee_pct=0.1,
+                  pairs=((8, 21), (12, 26), (19, 39)), signal=9):
+    combos = [{"fast": f, "slow": s, "signal": signal} for f, s in pairs]
+    return _split_half(dated_closes, combos, macd_strategy, fee_pct)
+
+
+def optimize_bollinger(dated_closes, fee_pct=0.1,
+                       periods=(15, 20, 30), mults=(1.5, 2.0, 2.5)):
+    combos = [{"period": p, "mult": m} for p in periods for m in mults]
+    return _split_half(dated_closes, combos, bollinger_breakout, fee_pct)

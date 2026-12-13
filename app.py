@@ -28,7 +28,8 @@ from flask import (Flask, Response, g, jsonify, redirect, render_template,
                    request, session, url_for)
 
 from alerts import CONDITIONS, condition_met, enrich as enrich_alert
-from backtest import (bollinger_breakout, macd_strategy, optimize_sma,
+from backtest import (bollinger_breakout, macd_strategy, optimize_bollinger,
+                      optimize_macd, optimize_rsi, optimize_sma,
                       rsi_mean_reversion, sma_crossover)
 from auth import (LoginThrottle, generate_api_key, generate_vapid_keypair,
                   hash_api_key, hash_password, verify_password)
@@ -3167,7 +3168,13 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error="fee must be a number"), 400
         if not 0 <= fee <= 5:
             return jsonify(error="fee must be between 0 and 5 (%)"), 400
-        return jsonify(symbol=sym, **optimize_sma(market.dated_closes(sym), fee_pct=fee))
+        strategy = (request.args.get("strategy") or "sma").lower()
+        optimizers = {"sma": optimize_sma, "rsi": optimize_rsi,
+                      "macd": optimize_macd, "bollinger": optimize_bollinger}
+        if strategy not in optimizers:
+            return jsonify(error="strategy must be sma, rsi, macd or bollinger"), 400
+        return jsonify(symbol=sym, strategy=strategy,
+                       **optimizers[strategy](market.dated_closes(sym), fee_pct=fee))
 
     @app.get("/api/relative-buckets")
     def api_relative_buckets():
@@ -3378,7 +3385,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Predictions", "POST", "/api/stocks/<symbol>/backtest/save", "Run and save a backtest"),
         ("Predictions", "GET", "/api/backtests", "List saved backtests"),
         ("Predictions", "DELETE", "/api/backtests/<int:bid>", "Delete saved backtest"),
-        ("Predictions", "GET", "/api/stocks/<symbol>/backtest/optimize", "Split-half SMA parameter search"),
+        ("Predictions", "GET", "/api/stocks/<symbol>/backtest/optimize?strategy=", "Split-half parameter search (sma/rsi/macd/bollinger)"),
         ("Accuracy", "GET", "/api/prediction-accuracy?market=&source=&horizon=", "Score logged forecasts vs actuals"),
         ("Accuracy", "GET", "/api/prediction-accuracy/maturing?days=", "Pending live predictions by estimated maturity date"),
         ("Accuracy", "GET", "/api/model-accuracy?market=", "Per-model accuracy at backfill origins"),
