@@ -267,6 +267,11 @@ class TestScreenerApi(unittest.TestCase):
         self.assertEqual([r["symbol"] for r in filt["results"]], ["NVDA"])
         self.assertEqual(client.get(
             "/api/screener?max_recommendation_mean=9").status_code, 400)
+        # Sort by recommendation ascending: best-rated (lowest) first.
+        asc = client.get(
+            "/api/screener?sort=recommendation_mean&order=asc").get_json()
+        self.assertEqual(asc["results"][0]["symbol"], "AAPL")
+        self.assertEqual(asc["results"][0]["recommendation_mean"], 1.8)
         self.assertEqual(client.get(
             "/api/screener?min_analysts=-1").status_code, 400)
 
