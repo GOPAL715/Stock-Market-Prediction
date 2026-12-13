@@ -405,7 +405,7 @@ def create_app(db_path=None, market=None, start_live=True,
         return sorted(groups.values(),
                       key=lambda r: r["relative_change_pct"], reverse=True)
 
-    def build_digest_payload(user_id, horizon=30):
+    def build_digest_payload(user_id, horizon=30, group_id=None):
         rows = store.prediction_log(user_id=user_id)
         symbols = {r["symbol"] for r in rows}
         meta = {s: market.get(s) for s in symbols}
@@ -414,7 +414,7 @@ def create_app(db_path=None, market=None, start_live=True,
         return {
             "generated_at": datetime.now().isoformat(timespec="seconds"),
             "horizon_days": horizon,
-            "watchlist": watchlist_digest_rows(user_id=user_id),
+            "watchlist": watchlist_digest_rows(user_id=user_id, group_id=group_id),
             "portfolio_forecast": portfolio_forecast_result(horizon, user_id=user_id),
             "sector_leaders": sector_leaders(horizon),
             "accuracy": {
@@ -1262,7 +1262,7 @@ def create_app(db_path=None, market=None, start_live=True,
         store.watchlist_remove(symbol.upper(), user_id=current_user_id())
         return jsonify(symbol=symbol.upper(), watched=False)
 
-    def watchlist_digest_rows(user_id=None):
+    def watchlist_digest_rows(user_id=None, group_id=None):
         """One-glance summary of the user's watchlist: live quote, 30d
         forecast, and the nearest active price alert (if any)."""
         uid = current_user_id() if user_id is None else user_id
@@ -1281,7 +1281,12 @@ def create_app(db_path=None, market=None, start_live=True,
             if cur is None or abs(signed) < abs(cur["distance_pct"]):
                 alerts_by_symbol[a["symbol"]] = cand
         rows = []
-        for sym in store.watchlist(uid):
+        watched = store.watchlist(uid)
+        if group_id is not None:
+            grp = store.group(group_id, uid)
+            members = set(grp["symbols"]) if grp else set()
+            watched = [s for s in watched if s in members]
+        for sym in watched:
             quote = market.get(sym)
             if quote is None:
                 continue
@@ -1368,7 +1373,17 @@ def create_app(db_path=None, market=None, start_live=True,
 
     @app.get("/api/watchlist/digest")
     def api_watchlist_digest():
-        return jsonify(watchlist_digest_rows())
+        group_id = request.args.get("group_id")
+        if group_id:
+            try:
+                group_id = int(group_id)
+            except ValueError:
+                return jsonify(error="group_id must be a number"), 400
+            if store.group(group_id, current_user_id()) is None:
+                return jsonify(error="Unknown group"), 404
+        else:
+            group_id = None
+        return jsonify(watchlist_digest_rows(group_id=group_id))
 
     # -- API: portfolio -------------------------------------------------------
     def portfolio_rows():
@@ -2346,7 +2361,18 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error=f"horizon must be one of {list(HORIZONS)}"), 400
         if store.prediction_log_count(user_id=current_user_id()) == 0:
             backfill_predictions(market, store)  # seed history on first use
-        return jsonify(build_digest_payload(current_user_id(), horizon))
+        group_id = request.args.get("group_id")
+        if group_id:
+            try:
+                group_id = int(group_id)
+            except ValueError:
+                return jsonify(error="group_id must be a number"), 400
+            if store.group(group_id, current_user_id()) is None:
+                return jsonify(error="Unknown group"), 404
+        else:
+            group_id = None
+        return jsonify(build_digest_payload(current_user_id(), horizon,
+                                            group_id=group_id))
 
     # -- API: digest snapshots -------------------------------------------------------
     @app.post("/api/digests/snapshot")

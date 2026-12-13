@@ -38,7 +38,9 @@
   <button type="button" id="wlImportBtn">Import watchlist CSV</button>
 </div>
 
-<h2>Watchlist digest</h2>
+<h2>Watchlist digest
+  <select id="digestGroupSelect"><option value="">All watchlist</option></select>
+</h2>
 <div class="cards" id="digest"><p class="muted">Star stocks above to pin a digest card here.</p></div>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='js/app.js') }}"></script>{% endblock %}

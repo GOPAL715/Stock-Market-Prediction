@@ -52,5 +52,19 @@ class TestWatchlistGroups(unittest.TestCase):
         self.assertEqual(self.client.post("/api/watchlist/import", json={}).status_code, 400)
 
 
+    def test_digest_by_group(self):
+        gid = self.client.post("/api/watchlist/groups",
+                               json={"name": "OnlyAAPL"}).get_json()["id"]
+        self.client.post(f"/api/watchlist/groups/{gid}/members", json={"symbol": "AAPL"})
+        self.client.post("/api/watchlist", json={"symbol": "AAPL"})
+        self.client.post("/api/watchlist", json={"symbol": "MSFT"})
+        rows = self.client.get(f"/api/watchlist/digest?group_id={gid}").get_json()
+        self.assertEqual([r["symbol"] for r in rows], ["AAPL"])
+        self.assertEqual(self.client.get(
+            "/api/watchlist/digest?group_id=9999").status_code, 404)
+        self.assertEqual(self.client.get(
+            "/api/watchlist/digest?group_id=abc").status_code, 400)
+
+
 if __name__ == "__main__":
     unittest.main()

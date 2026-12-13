@@ -82,7 +82,8 @@ async function loadBreadth() {
 
 async function loadDigest() {
   try {
-    const rows = await (await fetch("/api/watchlist/digest")).json();
+    const gid = $("#digestGroupSelect")?.value;
+    const rows = await (await fetch(`/api/watchlist/digest${gid ? `?group_id=${gid}` : ""}`)).json();
     if (!Array.isArray(rows)) return;
     $("#digest").innerHTML = rows.length ? rows.map((r) => `
       <div class="card">
@@ -138,6 +139,13 @@ async function loadGroups() {
     sel.innerHTML = `<option value="">All stocks</option>` +
       groups.map((g) => `<option value="${g.id}">${g.name} (${g.symbols.length})</option>`).join("");
     if (current) sel.value = current;
+    const dsel = $("#digestGroupSelect");
+    if (dsel) {
+      const dcur = dsel.value;
+      dsel.innerHTML = `<option value="">All watchlist</option>` +
+        groups.map((g) => `<option value="${g.id}">${g.name}</option>`).join("");
+      if (dcur) dsel.value = dcur;
+    }
     if (sel.value) {
       const g = groups.find((x) => String(x.id) === sel.value);
       groupFilter = g ? new Set(g.symbols) : null;
@@ -154,6 +162,7 @@ $("#groupCreate").addEventListener("click", async () => {
   $("#groupName").value = "";
   loadGroups();
 });
+$("#digestGroupSelect").addEventListener("change", loadDigest);
 $("#groupAdd").addEventListener("click", async () => {
   const gid = $("#groupSelect").value;
   const sym = $("#groupSymbol").value.trim().toUpperCase();
