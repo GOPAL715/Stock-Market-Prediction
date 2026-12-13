@@ -153,5 +153,18 @@ class TestOptions(unittest.TestCase):
         self.assertIsNone(max_pain_strike([], []))
 
 
+    def test_refresh_all(self):
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        client = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                            auth_required=False, options_fetcher=fake_options).test_client()
+        res = client.post("/api/options/refresh-all?market=US").get_json()
+        self.assertGreaterEqual(res["updated_symbols"], 1)
+        iv = client.get("/api/stocks/AAPL/options/iv-history").get_json()
+        self.assertEqual(iv["stats"]["count"], 1)
+        self.assertEqual(client.post(
+            "/api/options/refresh-all?market=XX").status_code, 400)
+
+
 if __name__ == "__main__":
     unittest.main()

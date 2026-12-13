@@ -1540,6 +1540,7 @@ def create_app(db_path=None, market=None, start_live=True,
                 "news_sentiment": None, "news_headlines": 0,
                 "atm_iv_pct": None, "iv_percentile_pct": None,
                 "earnings_avg_abs_reaction_pct": None,
+                "earnings_avg_drift5_pct": None,
                 "nearest_alert": alerts_by_symbol.get(sym),
             }
             try:
@@ -1574,8 +1575,9 @@ def create_app(db_path=None, market=None, start_live=True,
             try:
                 _hd = earnings_histories_data.get(sym)
                 if _hd:
-                    row["earnings_avg_abs_reaction_pct"] = earnings_event_stats(
-                        earnings_events(market, sym, _hd))["avg_abs_reaction_pct"]
+                    _es = earnings_event_stats(earnings_events(market, sym, _hd))
+                    row["earnings_avg_abs_reaction_pct"] = _es["avg_abs_reaction_pct"]
+                    row["earnings_avg_drift5_pct"] = _es["avg_drift5_pct"]
             except Exception:
                 pass
             rows.append(row)
@@ -3553,6 +3555,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Earnings", "GET", "/api/stocks/<symbol>/earnings-events", "Historical earnings-day reactions + 5d drift"),
         ("Earnings", "GET", "/api/stocks/<symbol>/options", "Options-implied move (cached, US chains)"),
         ("Earnings", "POST", "/api/stocks/<symbol>/options/refresh", "Refresh options summary"),
+        ("Earnings", "POST", "/api/options/refresh-all?market=", "Refresh options summaries (+IV snapshots) for all symbols"),
         ("Earnings", "GET", "/api/stocks/<symbol>/options/iv-history", "ATM IV snapshot history + percentile stats"),
         ("Earnings", "GET", "/api/stocks/<symbol>/options/chain?expiry=", "Full options chain (near-ATM)"),
         ("Earnings", "POST", "/api/stocks/<symbol>/options/chain/refresh", "Refresh options chain"),
@@ -3943,6 +3946,17 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error="Options data unavailable from provider"), 502
         return jsonify(symbol=symbol.upper(),
                        options=options_data[symbol.upper()], cached=True)
+
+    @app.post("/api/options/refresh-all")
+    def api_options_refresh_all():
+        market_filter = request.args.get("market", "ALL").upper()
+        if market_filter not in {"ALL", "US", "IN"}:
+            return jsonify(error="market must be ALL, US or IN"), 400
+        updated = 0
+        for q in market.list_all(market=market_filter):
+            if refresh_options(q["symbol"]) is not None:
+                updated += 1
+        return jsonify(updated_symbols=updated, market=market_filter)
 
     @app.get("/api/market-status")
     def api_market_status():
