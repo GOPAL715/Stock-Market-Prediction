@@ -7,7 +7,7 @@ falling back to simulated prices per symbol if a fetch fails. Set
 `STOCK_MARKET_MODE=simulated` for fully offline simulated data, or
 `STOCK_MARKET_MODE=real` to require live data.
 
-## Release v1.7
+## Release v1.8
 
 Complete stock platform: real US/India market data (Yahoo Finance, cached
 with simulated fallback), calibrated ensemble forecasts (v6: per-horizon
@@ -25,8 +25,13 @@ backtest strategies (SMA crossover, RSI mean-reversion, MACD, Bollinger
 breakout — all savable), multi-timeframe trend alignment, per-event
 earnings reaction history with drift stats, trending-news ranking,
 broker CSV import, metric alerts on RSI / MTF score / news sentiment /
-IV percentile, and screener IV + earnings-reaction fields.
-Verified by 250 automated tests and `scripts/smoke.py`.
+IV percentile, and screener IV + earnings-reaction fields. Later
+additions: scheduled/bulk options refresh with IV snapshots, IV term
+structure/skew/max-pain, per-symbol model accuracy and interval
+calibration, historical EPS surprises vs reactions, sentiment-swing
+and IV-jump digest notifications, and backtest slippage + win/loss
+trade statistics.
+Verified by 251 automated tests and `scripts/smoke.py`.
 
 ## Features
 
