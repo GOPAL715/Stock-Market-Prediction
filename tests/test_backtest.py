@@ -172,6 +172,23 @@ class TestDrawdownDuration(unittest.TestCase):
         short = sma_crossover(series(range(100, 200)), fast=5, slow=20, fee_pct=0.0)
         self.assertIsNone(short["cagr_pct"])
 
+    def test_sharpe_ratio(self):
+        # Zigzag: equity returns vary -> finite Sharpe.
+        prices = []
+        v = 100.0
+        for i in range(120):
+            v *= 1.03 if i % 2 == 0 else 0.99
+            prices.append(v)
+        out = sma_crossover(series(prices), fast=5, slow=20, fee_pct=0.0)
+        self.assertIsNotNone(out["sharpe_ratio"])
+        # Constant +1%/day: zero return variance -> Sharpe undefined (None).
+        steady = sma_crossover(series([100 * 1.01 ** i for i in range(120)]),
+                               fast=5, slow=20, fee_pct=0.0)
+        self.assertIsNone(steady["sharpe_ratio"])
+        # Too few bars -> None.
+        short = sma_crossover(series(range(100, 200)), fast=5, slow=20, fee_pct=0.0)
+        self.assertIsNone(short["sharpe_ratio"])
+
     def test_no_drawdown_zero_duration(self):
         out = sma_crossover(series(range(100, 400)), fast=5, slow=20, fee_pct=0.0)
         self.assertEqual(out["max_dd_duration_bars"], 0)

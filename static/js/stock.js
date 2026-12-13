@@ -241,6 +241,7 @@ async function loadBacktest() {
     card("Trades", `${bt.n_trades} <small>(${bt.exposure_pct}% time in market)</small>`),
     ...(bt.closed_trades ? [card("Win rate",
       `${bt.win_rate_pct}% <small>(${bt.closed_trades} closed · avg win ${bt.avg_win_pct ?? "—"}% / avg loss ${bt.avg_loss_pct ?? "—"}%)</small>`)] : []),
+    ...(bt.sharpe_ratio != null ? [card("Sharpe ratio", bt.sharpe_ratio)] : []),
   ].join("");
   drawEquity(document.querySelector("#btChart"), bt.equity);
 }
