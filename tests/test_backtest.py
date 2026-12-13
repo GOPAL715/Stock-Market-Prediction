@@ -187,6 +187,12 @@ class TestPortfolioBacktest(unittest.TestCase):
         self.assertIn("final_value", usd)
         self.assertGreater(usd["current_value"], 0)
         self.assertEqual(c.get("/api/portfolio/backtest?fast=30&slow=10").status_code, 400)
+        for strat in ("rsi", "macd", "bollinger"):
+            d = c.get(f"/api/portfolio/backtest?strategy={strat}").get_json()
+            self.assertEqual(d["strategy"], strat)
+            self.assertIn("final_value", d["by_currency"]["USD"], strat)
+        self.assertEqual(c.get("/api/portfolio/backtest?strategy=nope").status_code, 400)
+        self.assertEqual(c.get("/api/portfolio/backtest?strategy=rsi&period=99").status_code, 400)
 
 
 class TestPortfolioOptimize(unittest.TestCase):
@@ -202,6 +208,10 @@ class TestPortfolioOptimize(unittest.TestCase):
         data = c.get("/api/portfolio/backtest/optimize").get_json()
         self.assertGreater(data["by_currency"]["USD"]["evaluated"], 0)
         self.assertEqual(c.get("/api/portfolio/backtest/optimize?fee=9").status_code, 400)
+        d = c.get("/api/portfolio/backtest/optimize?strategy=bollinger").get_json()
+        self.assertEqual(d["strategy"], "bollinger")
+        self.assertGreater(d["by_currency"]["USD"]["evaluated"], 0)
+        self.assertEqual(c.get("/api/portfolio/backtest/optimize?strategy=nope").status_code, 400)
 
 
     def test_save_list_delete_backtest(self):

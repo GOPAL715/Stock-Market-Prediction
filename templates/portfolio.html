@@ -31,8 +31,14 @@
 <canvas id="optChart" width="700" height="320" role="img" aria-label="Efficient frontier chart"></canvas>
 <div id="optResults"></div>
 
-<h2>Portfolio backtest (SMA crossover)</h2>
+<h2>Portfolio backtest (SMA / RSI / MACD / Bollinger)</h2>
 <form id="portBacktestForm" class="inline-form">
+  <label>Strategy <select name="strategy">
+    <option value="sma">SMA crossover</option>
+    <option value="rsi">RSI mean-reversion</option>
+    <option value="macd">MACD momentum</option>
+    <option value="bollinger">Bollinger breakout</option>
+  </select></label>
   <label>Fast <input name="fast" type="number" min="2" max="249" value="20"></label>
   <label>Slow <input name="slow" type="number" min="3" max="250" value="50"></label>
   <label>Fee % <input name="fee" type="number" step="any" min="0" max="5" value="0.1"></label>

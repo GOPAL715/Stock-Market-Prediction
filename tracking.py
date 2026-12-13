@@ -726,11 +726,25 @@ def portfolio_risk(engine, holdings):
     return {"by_currency": out}
 
 
-def portfolio_backtest(engine, holdings, fast=20, slow=50, fee_pct=0.1):
-    """SMA-crossover backtest on each currency group's reconstructed
-    constant-quantity value series."""
-    from backtest import sma_crossover
+def portfolio_backtest(engine, holdings, fast=20, slow=50, fee_pct=0.1,
+                       strategy="sma", period=14, oversold=30.0,
+                       overbought=70.0, mult=2.0, signal=9):
+    """Strategy backtest on each currency group's reconstructed
+    constant-quantity value series (strategy: sma/rsi/macd/bollinger)."""
+    from backtest import (bollinger_breakout, macd_strategy,
+                          rsi_mean_reversion, sma_crossover)
 
+    runners = {
+        "sma": lambda s: sma_crossover(s, fast=fast, slow=slow, fee_pct=fee_pct),
+        "rsi": lambda s: rsi_mean_reversion(s, period=period, oversold=oversold,
+                                            overbought=overbought, fee_pct=fee_pct),
+        "macd": lambda s: macd_strategy(s, fast=fast, slow=slow, signal=signal,
+                                        fee_pct=fee_pct),
+        "bollinger": lambda s: bollinger_breakout(s, period=period, mult=mult,
+                                                  fee_pct=fee_pct),
+    }
+    if strategy not in runners:
+        raise ValueError("unknown strategy")
     groups = {}
     for h in holdings:
         groups.setdefault(h["currency"], []).append(h)
@@ -744,10 +758,11 @@ def portfolio_backtest(engine, holdings, fast=20, slow=50, fee_pct=0.1):
         if not maps:
             continue
         common = sorted(set.intersection(*[set(m) for _, m in maps]))
-        if len(common) <= slow + 1:
-            continue
         series = [(d, sum(q * m[d] for q, m in maps)) for d in common]
-        result = sma_crossover(series, fast=fast, slow=slow, fee_pct=fee_pct)
+        try:
+            result = runners[strategy](series)
+        except ValueError:
+            continue  # history too short for this strategy's parameters
         result["current_value"] = round(series[-1][1], 2)
         out[currency] = result
     return {"by_currency": out}
@@ -893,10 +908,16 @@ def diversification_benefit(engine, holdings):
     return {"by_currency": out}
 
 
-def portfolio_optimize(engine, holdings, fee_pct=0.1):
-    """Split-half SMA grid search per currency group on reconstructed
+def portfolio_optimize(engine, holdings, fee_pct=0.1, strategy="sma"):
+    """Split-half grid search per currency group on reconstructed
     constant-quantity portfolio value series."""
-    from backtest import optimize_sma
+    from backtest import (optimize_bollinger, optimize_macd, optimize_rsi,
+                          optimize_sma)
+
+    optimizers = {"sma": optimize_sma, "rsi": optimize_rsi,
+                  "macd": optimize_macd, "bollinger": optimize_bollinger}
+    if strategy not in optimizers:
+        raise ValueError("unknown strategy")
 
     groups = {}
     for h in holdings:
@@ -914,7 +935,7 @@ def portfolio_optimize(engine, holdings, fee_pct=0.1):
         if len(common) <= 402:
             continue
         series = [(d, sum(q * m[d] for q, m in maps)) for d in common]
-        out[currency] = optimize_sma(series, fee_pct=fee_pct)
+        out[currency] = optimizers[strategy](series, fee_pct=fee_pct)
     return {"by_currency": out}
 
 

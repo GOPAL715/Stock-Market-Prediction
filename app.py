@@ -1867,20 +1867,38 @@ def create_app(db_path=None, market=None, start_live=True,
 
     @app.get("/api/portfolio/backtest")
     def api_portfolio_backtest():
+        strategy = (request.args.get("strategy") or "sma").lower()
+        if strategy not in {"sma", "rsi", "macd", "bollinger"}:
+            return jsonify(error="strategy must be sma, rsi, macd or bollinger"), 400
         try:
             fast = int(request.args.get("fast", 20))
             slow = int(request.args.get("slow", 50))
             fee = float(request.args.get("fee", 0.1))
+            period = int(request.args.get("period", 14))
+            oversold = float(request.args.get("oversold", 30))
+            overbought = float(request.args.get("overbought", 70))
+            mult = float(request.args.get("mult", 2.0))
+            signal = int(request.args.get("signal", 9))
         except ValueError:
-            return jsonify(error="fast/slow must be integers, fee a number"), 400
-        if not (2 <= fast < slow <= 250):
+            return jsonify(error="backtest parameters must be numbers (fast/slow/period/signal integers)"), 400
+        if strategy == "sma" and not (2 <= fast < slow <= 250):
             return jsonify(error="Require 2 <= fast < slow <= 250"), 400
+        if strategy == "rsi" and not (2 <= period <= 50):
+            return jsonify(error="period must be between 2 and 50"), 400
+        if strategy == "bollinger" and not (2 <= period <= 100):
+            return jsonify(error="period must be between 2 and 100"), 400
         if not 0 <= fee <= 5:
             return jsonify(error="fee must be between 0 and 5 (%)"), 400
         summary = portfolio_summary()
+        try:
+            result = portfolio_backtest(
+                market, summary["holdings"], fast=fast, slow=slow, fee_pct=fee,
+                strategy=strategy, period=period, oversold=oversold,
+                overbought=overbought, mult=mult, signal=signal)
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
         return jsonify(generated_at=datetime.now().isoformat(timespec="seconds"),
-                       **portfolio_backtest(market, summary["holdings"],
-                                            fast=fast, slow=slow, fee_pct=fee))
+                       strategy=strategy, **result)
 
     @app.get("/api/portfolio/health")
     def api_portfolio_health():
@@ -1905,8 +1923,13 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error="fee must be a number"), 400
         if not 0 <= fee <= 5:
             return jsonify(error="fee must be between 0 and 5 (%)"), 400
+        strategy = (request.args.get("strategy") or "sma").lower()
+        if strategy not in {"sma", "rsi", "macd", "bollinger"}:
+            return jsonify(error="strategy must be sma, rsi, macd or bollinger"), 400
         summary = portfolio_summary()
-        return jsonify(**portfolio_optimize(market, summary["holdings"], fee_pct=fee))
+        return jsonify(strategy=strategy,
+                       **portfolio_optimize(market, summary["holdings"],
+                                            fee_pct=fee, strategy=strategy))
 
     @app.get("/api/portfolio/optimize")
     def api_portfolio_optimize():
@@ -3411,8 +3434,8 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Reports", "GET", "/api/portfolio/rebalance.csv", "Rebalance order ticket CSV"),
         ("Portfolio", "GET", "/api/portfolio/sector-allocation", "Sector weights per currency (+combined USD)"),
         ("Portfolio", "GET", "/api/portfolio/risk", "Volatility/drawdown/beta + equity curve"),
-        ("Portfolio", "GET", "/api/portfolio/backtest?fast=&slow=&fee=", "SMA backtest on the whole portfolio"),
-        ("Portfolio", "GET", "/api/portfolio/backtest/optimize", "Split-half SMA grid search on portfolio series"),
+        ("Portfolio", "GET", "/api/portfolio/backtest?fast=&slow=&fee=&strategy=", "Strategy backtest (sma/rsi/macd/bollinger) on the whole portfolio"),
+        ("Portfolio", "GET", "/api/portfolio/backtest/optimize?strategy=", "Split-half grid search on portfolio series (sma/rsi/macd/bollinger)"),
         ("Portfolio", "GET", "/api/portfolio/optimize", "Mean-variance optimized weights + frontier"),
         ("Portfolio", "GET", "/api/portfolio/tax-buckets", "≤365d vs >365d unrealised gains"),
         ("Alerts", "GET/POST", "/api/alerts", "List / create price alerts"),
