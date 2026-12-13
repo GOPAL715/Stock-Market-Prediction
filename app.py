@@ -2333,6 +2333,8 @@ def create_app(db_path=None, market=None, start_live=True,
             min_ern = num("min_earnings_reaction_pct")
             min_ivp = num("min_iv_percentile")
             min_sur = num("min_last_eps_surprise_pct")
+            max_rec = num("max_recommendation_mean")
+            min_an = num("min_analysts")
         except ValueError as exc:
             return jsonify(error=str(exc)), 400
         market_filter = request.args.get("market", "ALL").upper()
@@ -2401,6 +2403,10 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error="min_iv_percentile must be between 0 and 100"), 400
         if min_sur is not None and not -100 <= min_sur <= 100:
             return jsonify(error="min_last_eps_surprise_pct must be between -100 and 100"), 400
+        if max_rec is not None and not 1 <= max_rec <= 5:
+            return jsonify(error="max_recommendation_mean must be between 1 and 5"), 400
+        if min_an is not None and min_an < 0:
+            return jsonify(error="min_analysts must be >= 0"), 400
 
         rows = []
         for quote in market.list_all(market=market_filter):
@@ -2447,6 +2453,11 @@ def create_app(db_path=None, market=None, start_live=True,
                 continue
             if max_pe is not None and (fund.get("pe_ratio") is None
                                        or fund["pe_ratio"] > max_pe):
+                continue
+            if max_rec is not None and (fund.get("recommendation_mean") is None
+                                        or fund["recommendation_mean"] > max_rec):
+                continue
+            if min_an is not None and ((fund.get("analyst_count") or 0) < min_an):
                 continue
             earn_row, earn_days = earnings_days(quote["symbol"])
             if earn_within is not None and (earn_days is None or earn_days > earn_within):

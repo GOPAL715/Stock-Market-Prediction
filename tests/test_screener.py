@@ -245,6 +245,31 @@ class TestScreenerApi(unittest.TestCase):
         self.assertEqual(client.get(
             "/api/screener?min_last_eps_surprise_pct=101").status_code, 400)
 
+    def test_analyst_filters(self):
+        recs = {"AAPL": (1.8, 30), "MSFT": (2.2, 25), "NVDA": (2.9, 40)}
+
+        def fake_fund(sc):
+            return {s: {"market_cap": 1e11, "pe_ratio": 20.0,
+                        "dividend_yield": 0.5,
+                        "recommendation_mean": recs[s][0],
+                        "analyst_count": recs[s][1]}
+                    for s in sc if s in recs}
+
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        client = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                            auth_required=False,
+                            fundamentals_fetcher=fake_fund).test_client()
+        client.post("/api/fundamentals/refresh?market=US")
+        filt = client.get("/api/screener?max_recommendation_mean=2").get_json()
+        self.assertEqual([r["symbol"] for r in filt["results"]], ["AAPL"])
+        filt = client.get("/api/screener?min_analysts=35").get_json()
+        self.assertEqual([r["symbol"] for r in filt["results"]], ["NVDA"])
+        self.assertEqual(client.get(
+            "/api/screener?max_recommendation_mean=9").status_code, 400)
+        self.assertEqual(client.get(
+            "/api/screener?min_analysts=-1").status_code, 400)
+
     def test_screener_page_loads(self):
         self.assertEqual(self.client.get("/screener").status_code, 200)
         js = self.client.get("/static/js/screener.js").get_data(as_text=True)
