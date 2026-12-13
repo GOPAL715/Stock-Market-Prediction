@@ -631,6 +631,13 @@ def create_app(db_path=None, market=None, start_live=True,
                     f"{jump['prev_percentile']} → {jump['curr_percentile']} "
                     f"(Δ {jump['delta']:+}pts)",
                     link=f"/stock/{jump['symbol']}")
+            for chg in comp["upside_changes"]:
+                store.add_notification(
+                    user_id, "upside_change",
+                    f"Analyst upside changed: {chg['symbol']}",
+                    f"{chg['prev_upside_pct']:+}% → {chg['curr_upside_pct']:+}% "
+                    f"(Δ {chg['delta']:+}pts)",
+                    link=f"/stock/{chg['symbol']}")
             for chg in comp["rec_changes"]:
                 store.add_notification(
                     user_id, "rec_change",

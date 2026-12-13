@@ -15,7 +15,8 @@ class TestCompareSnapshots(unittest.TestCase):
             "watchlist": [
                 {"symbol": "AAPL", "change_pct_30d": 2.0, "signal": "Neutral",
                  "mtf_alignment": "Mixed", "mtf_score": 0, "news_sentiment": 0.1,
-                 "iv_percentile_pct": 20.0, "analyst_recommendation": 3.2},
+                 "iv_percentile_pct": 20.0, "analyst_recommendation": 3.2,
+                 "target_upside_pct": -20.0},
                 {"symbol": "TSLA", "change_pct_30d": -1.0, "signal": "Bearish"},
             ],
             "portfolio_forecast": {"by_currency": {"USD": {"predicted_value": 100.0}}},
@@ -33,7 +34,7 @@ class TestCompareSnapshots(unittest.TestCase):
                 {"symbol": "AAPL", "change_pct_30d": 3.5, "signal": "Bullish",
                  "mtf_alignment": "Aligned bullish", "mtf_score": 2,
                  "news_sentiment": 0.8, "iv_percentile_pct": 85.0,
-                 "analyst_recommendation": 1.9},
+                 "analyst_recommendation": 1.9, "target_upside_pct": 35.0},
                 {"symbol": "NVDA", "change_pct_30d": 1.0, "signal": "Bullish"},
             ],
             "portfolio_forecast": {"by_currency": {"USD": {"predicted_value": 110.0}}},
@@ -66,6 +67,9 @@ class TestCompareSnapshots(unittest.TestCase):
         self.assertEqual(out["rec_changes"], [{
             "symbol": "AAPL", "prev_recommendation": 3.2,
             "curr_recommendation": 1.9, "delta": -1.3}])
+        self.assertEqual(out["upside_changes"], [{
+            "symbol": "AAPL", "prev_upside_pct": -20.0, "curr_upside_pct": 35.0,
+            "delta": 55.0}])
 
 
 class TestDigestSnapshots(unittest.TestCase):
@@ -227,6 +231,36 @@ class TestDigestSnapshots(unittest.TestCase):
         self.assertEqual(len(notes), 1)
         self.assertIn("AAPL", notes[0]["title"])
         self.assertIn("1.9", notes[0]["body"])
+
+    def test_upside_change_creates_notification(self):
+        price = MarketEngine().get("AAPL")["price"]
+
+        def fake_fund(sc):
+            return {s: {"market_cap": 1e11, "pe_ratio": 20.0,
+                        "dividend_yield": 0.5, "target_mean": price * 1.5}
+                    for s in sc}
+
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        app = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                         auth_required=False, fundamentals_fetcher=fake_fund)
+        client = app.test_client()
+        client.post("/api/fundamentals/refresh?market=US")  # upside +50% cached
+        client.post("/api/watchlist", json={"symbol": "AAPL"})
+        store = Store(f.name)
+        fake_prev = {
+            "generated_at": "2026-01-01T00:00:00", "horizon_days": 30,
+            "watchlist": [{"symbol": "AAPL", "change_pct_30d": 1.0,
+                           "signal": "Neutral", "target_upside_pct": -20.0}],
+            "portfolio_forecast": {"by_currency": {}}, "sector_leaders": [],
+            "accuracy": {"total": 0, "matured": 0, "pending": 0,
+                         "directional_accuracy_pct": None, "mape_pct": None},
+        }
+        store.save_digest_snapshot(0, 30, fake_prev)
+        client.post("/api/digests/snapshot")
+        notes = [n for n in store.notifications(0) if n["kind"] == "upside_change"]
+        self.assertEqual(len(notes), 1)
+        self.assertIn("AAPL", notes[0]["title"])
 
     def test_scheduler_due_and_throttle(self):
         self.client.post("/api/digests/snapshot")
