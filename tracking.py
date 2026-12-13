@@ -1092,6 +1092,58 @@ def portfolio_mean_variance(engine, holdings, samples=4000, seed=7):
     return {"by_currency": out}
 
 
+def _sma_local(closes, n):
+    return sum(closes[-n:]) / n if len(closes) >= n else None
+
+
+def _tf_state(closes, fast, slow):
+    if len(closes) < slow:
+        return "Insufficient"
+    f, s = _sma_local(closes, fast), _sma_local(closes, slow)
+    if closes[-1] > f > s:
+        return "Uptrend"
+    if closes[-1] < f < s:
+        return "Downtrend"
+    return "Sideways"
+
+
+def multi_timeframe(engine, symbol):
+    """Trend state on daily (~50/200d), weekly (~10/26w) and monthly
+    (~6/12m) closes, plus an alignment summary."""
+    from datetime import datetime as _dt
+
+    dated = engine.dated_closes(symbol) or []
+    if len(dated) < 260:
+        return None
+    daily = [c for _, c in dated]
+    weeks, months = {}, {}
+    for d, c in dated:
+        try:
+            iso = _dt.strptime(d, "%Y-%m-%d").date().isocalendar()
+            weeks[(iso[0], iso[1])] = c
+        except ValueError:
+            continue
+        months[d[:7]] = c
+    frames = {
+        "daily": _tf_state(daily, 50, 200),
+        "weekly": _tf_state(list(weeks.values()), 10, 26),
+        "monthly": _tf_state(list(months.values()), 6, 12),
+    }
+    votes = [1 if v == "Uptrend" else -1 if v == "Downtrend" else 0
+             for v in frames.values()]
+    score = sum(votes)
+    if all(v > 0 for v in votes):
+        alignment = "Aligned bullish"
+    elif all(v < 0 for v in votes):
+        alignment = "Aligned bearish"
+    elif any(v > 0 for v in votes) and any(v < 0 for v in votes):
+        alignment = "Divergent"
+    else:
+        alignment = "Mixed"
+    return {**{k: {"state": v} for k, v in frames.items()},
+            "alignment": alignment, "score": score}
+
+
 def _aggregate(items):
     """items: list of dicts with correct(bool), ape, err — summarise."""
     matured = len(items)

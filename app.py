@@ -53,7 +53,8 @@ from tracking import (compare_series, compare_snapshots, correlation_matrix,
                       interval_calibration,
                       log_live_predictions, market_breadth, maturing_schedule,
                       model_accuracy,
-                      momentum_leaderboard, most_correlated_peers, portfolio_backtest,
+                      momentum_leaderboard, most_correlated_peers, multi_timeframe,
+                      portfolio_backtest,
                       portfolio_health, portfolio_mean_variance, portfolio_optimize,
                       portfolio_risk,
                       prediction_history_rows,
@@ -1051,6 +1052,10 @@ def create_app(db_path=None, market=None, start_live=True,
                 payload["beta_vs_country"] = None
         except Exception:
             payload["beta_vs_country"] = None
+        try:
+            payload["multi_timeframe"] = multi_timeframe(market, symbol)
+        except Exception:
+            payload["multi_timeframe"] = None
         return payload
 
     def enrich_earnings(symbol, payload):
@@ -2117,6 +2122,7 @@ def create_app(db_path=None, market=None, start_live=True,
         signal = request.args.get("signal", "any").lower()
         confidence = request.args.get("confidence", "any").lower()
         vol_regime = request.args.get("vol_regime", "any").lower()
+        mtf = request.args.get("mtf", "any").lower()
         trend = request.args.get("trend", "any").lower()
         sector = request.args.get("sector", "any").lower()
         relative = request.args.get("relative_signal", "any").lower()
@@ -2132,6 +2138,8 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error="confidence must be any, High, Medium or Low"), 400
         if vol_regime not in {"any", "low", "normal", "elevated", "high"}:
             return jsonify(error="vol_regime must be any, Low, Normal, Elevated or High"), 400
+        if mtf not in {"any", "aligned_bullish", "aligned_bearish", "divergent", "mixed"}:
+            return jsonify(error="mtf must be any, aligned_bullish, aligned_bearish, divergent or mixed"), 400
         if sector != "any" and sector not in {s.lower() for s in market.sectors()}:
             return jsonify(error=f"sector must be any or one of {market.sectors()}"), 400
         if relative not in {"any", "outperform", "underperform", "neutral", "inconclusive"}:
@@ -2181,6 +2189,9 @@ def create_app(db_path=None, market=None, start_live=True,
             if confidence != "any" and p["confidence"].lower() != confidence:
                 continue
             if vol_regime != "any" and ind["volatility_regime"].lower() != vol_regime:
+                continue
+            _mtf = p.get("multi_timeframe") or {}
+            if mtf != "any" and (_mtf.get("alignment") or "").lower().replace(" ", "_") != mtf:
                 continue
             if trend != "any" and ind["trend"].lower() != trend:
                 continue
@@ -2259,6 +2270,8 @@ def create_app(db_path=None, market=None, start_live=True,
                 "high_52w": ind["high_52w"], "low_52w": ind["low_52w"],
                 "pct_from_52w_high": ind["pct_from_52w_high"],
                 "beta_vs_country": (p.get("beta_vs_country") or {}).get("beta"),
+                "mtf_alignment": (p.get("multi_timeframe") or {}).get("alignment"),
+                "mtf_score": (p.get("multi_timeframe") or {}).get("score"),
                 "news_sentiment": news_sentiment,
                 "market_cap": fund.get("market_cap"),
                 "pe_ratio": fund.get("pe_ratio"),

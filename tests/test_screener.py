@@ -146,6 +146,14 @@ class TestScreenerApi(unittest.TestCase):
         rows = self.get().get_json()["results"]
         self.assertTrue(any(r["beta_vs_country"] is not None for r in rows))
 
+    def test_mtf_filter(self):
+        p = self.client.get("/api/stocks/AAPL/prediction").get_json()
+        self.assertIn(p["multi_timeframe"]["alignment"],
+                      {"Aligned bullish", "Aligned bearish", "Divergent", "Mixed"})
+        rows = self.get("mtf=aligned_bullish").get_json()["results"]
+        self.assertTrue(all(r["mtf_alignment"] == "Aligned bullish" for r in rows))
+        self.assertEqual(self.get("mtf=sideways").status_code, 400)
+
     def test_screener_page_loads(self):
         self.assertEqual(self.client.get("/screener").status_code, 200)
         js = self.client.get("/static/js/screener.js").get_data(as_text=True)
