@@ -294,6 +294,10 @@ class TestScreenerApi(unittest.TestCase):
         aapl = next(r for r in data["results"] if r["symbol"] == "AAPL")
         self.assertEqual(aapl["eps_surprise_streak"], 3)
         self.assertEqual(data["results"][0]["symbol"], "AAPL")
+        filt = client.get("/api/screener?min_surprise_streak=2").get_json()
+        self.assertEqual([r["symbol"] for r in filt["results"]], ["AAPL"])
+        self.assertEqual(client.get(
+            "/api/screener?min_surprise_streak=99").status_code, 400)
 
     def test_screener_page_loads(self):
         self.assertEqual(self.client.get("/screener").status_code, 200)

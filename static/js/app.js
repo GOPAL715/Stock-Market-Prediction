@@ -61,7 +61,7 @@ async function loadEarningsStrip() {
     $("#earningsStrip").innerHTML = rows.length
       ? rows.map((r) => `<div class="card"><h3>${r.symbol} · in ${r.days_to}d</h3>
           <div class="value">${r.next_date}</div>
-          <div class="muted">${r.name}${r.eps_estimate != null ? " · EPS est " + r.eps_estimate : ""}</div></div>`).join("")
+          <div class="muted">${r.name}${r.eps_estimate != null ? " · EPS est " + r.eps_estimate : ""}${r.eps_surprise_streak > 0 ? ` · ×${r.eps_surprise_streak} beats` : r.eps_surprise_streak < 0 ? ` · ×${-r.eps_surprise_streak} misses` : ""}</div></div>`).join("")
       : `<p class="muted">No earnings in the next 30 days (from cache).</p>`;
   } catch { /* strip is best-effort */ }
 }
