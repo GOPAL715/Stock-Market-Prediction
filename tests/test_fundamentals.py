@@ -111,5 +111,14 @@ class TestFundamentals(unittest.TestCase):
                             for r in rows))
 
 
+    def test_pe_percentile_history(self):
+        cache = FundamentalsCache(self.db_path)
+        for pe in (10.0, 20.0, 30.0):
+            cache.save("AAPL", {"pe_ratio": pe})
+        self.assertEqual(cache.pe_percentile("AAPL"), 100.0)
+        self.assertEqual(cache.pe_percentile("AAPL", 25.0), 66.7)
+        self.assertIsNone(cache.pe_percentile("MSFT", 15.0))  # no history
+
+
 if __name__ == "__main__":
     unittest.main()

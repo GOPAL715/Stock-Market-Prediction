@@ -292,7 +292,7 @@ async function loadFundamentals() {
   document.querySelector("#fundamentals").innerHTML = `
     <dl class="stats">
       <div><dt>Market cap</dt><dd>${cap}</dd></div>
-      <div><dt>P/E ratio</dt><dd>${f.pe_ratio ?? "—"}</dd></div>
+      <div><dt>P/E ratio</dt><dd>${f.pe_ratio ?? "—"}${f.pe_percentile != null ? ` (${f.pe_percentile}th pctile)` : ""}</dd></div>
       <div><dt>Dividend yield</dt><dd>${f.dividend_yield == null ? "—" : f.dividend_yield + "%"}</dd></div>
       <div><dt>Data</dt><dd>${f.cached ? "Cached " + new Date(f.fetched_at).toLocaleString() : "Not fetched yet"}</dd></div>
       <div><dt>Next ex-dividend</dt><dd>${div.ex_date ? `${div.ex_date} (in ${div.days_to_ex}d)` : "—"}</dd></div>

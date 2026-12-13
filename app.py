@@ -1695,6 +1695,7 @@ def create_app(db_path=None, market=None, start_live=True,
             "recommendation_mean": row.get("recommendation_mean"),
             "analyst_count": row.get("analyst_count"),
             "target_upside_pct": upside,
+            "pe_percentile": fundamentals_cache.pe_percentile(symbol, row.get("pe_ratio")),
             "fetched_at": row.get("fetched_at"),
             "cached": bool(row),
         }
@@ -2035,6 +2036,8 @@ def create_app(db_path=None, market=None, start_live=True,
                 "recommendation_mean": fund.get("recommendation_mean"),
                 "analyst_count": fund.get("analyst_count"),
                 "target_upside_pct": upside,
+                "pe_percentile": fundamentals_cache.pe_percentile(
+                    quote["symbol"], fund.get("pe_ratio")),
                 "data_source": quote["data_source"], "real": quote["real"],
             })
         if sort in {"market_cap", "pe_ratio", "sector_relative_change_pct",

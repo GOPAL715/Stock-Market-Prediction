@@ -246,7 +246,10 @@ class FundamentalsCache:
                 "symbol TEXT PRIMARY KEY, ex_date TEXT, payment_date TEXT, "
                 "dividend_rate REAL, fetched_at TEXT NOT NULL);"
                 "CREATE TABLE IF NOT EXISTS news_cache ("
-                "symbol TEXT PRIMARY KEY, items_json TEXT, fetched_at TEXT NOT NULL);")
+                "symbol TEXT PRIMARY KEY, items_json TEXT, fetched_at TEXT NOT NULL);"
+                "CREATE TABLE IF NOT EXISTS fundamentals_history ("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT, symbol TEXT NOT NULL, "
+                "field TEXT NOT NULL, value REAL NOT NULL, fetched_at TEXT NOT NULL);")
             cols = [r[1] for r in conn.execute("PRAGMA table_info(earnings_cache)")]
             if "last_earnings_date" not in cols:
                 conn.execute(
@@ -397,4 +400,28 @@ class FundamentalsCache:
                 f"(symbol, {', '.join(cols)}, fetched_at) "
                 f"VALUES ({', '.join(['?'] * (len(cols) + 2))})",
                 (symbol.upper(), *[row.get(c) for c in cols], now))
+            for field in ("pe_ratio", "dividend_yield", "target_mean"):
+                if row.get(field) is not None:
+                    conn.execute(
+                        "INSERT INTO fundamentals_history (symbol, field, value, fetched_at) "
+                        "VALUES (?, ?, ?, ?)",
+                        (symbol.upper(), field, float(row[field]), now))
         return self.load(symbol)
+
+    def history_series(self, symbol, field):
+        with self._connect() as conn:
+            return [(r["fetched_at"], r["value"]) for r in conn.execute(
+                "SELECT fetched_at, value FROM fundamentals_history "
+                "WHERE symbol = ? AND field = ? ORDER BY id",
+                (symbol.upper(), field))]
+
+    def pe_percentile(self, symbol, current=None):
+        series = self.history_series(symbol, "pe_ratio")
+        vals = [v for _, v in series]
+        if current is None:
+            if not vals:
+                return None
+            current = vals[-1]
+        if len(vals) < 3:
+            return None
+        return round(sum(1 for v in vals if v <= current) / len(vals) * 100, 1)
