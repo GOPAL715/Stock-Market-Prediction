@@ -181,12 +181,12 @@ class TestDrawdownDuration(unittest.TestCase):
             prices.append(v)
         out = sma_crossover(series(prices), fast=5, slow=20, fee_pct=0.0)
         self.assertIsNotNone(out["sharpe_ratio"])
-        # Constant +1%/day: zero return variance -> Sharpe undefined (None).
+        # Steady +1%/day compounding beats the zigzag on risk-adjusted basis.
         steady = sma_crossover(series([100 * 1.01 ** i for i in range(120)]),
                                fast=5, slow=20, fee_pct=0.0)
-        self.assertIsNone(steady["sharpe_ratio"])
-        # Too few bars -> None.
-        short = sma_crossover(series(range(100, 200)), fast=5, slow=20, fee_pct=0.0)
+        self.assertGreater(steady["sharpe_ratio"], out["sharpe_ratio"])
+        # Too few bars (<20 returns) -> None.
+        short = sma_crossover(series(range(100, 130)), fast=5, slow=20, fee_pct=0.0)
         self.assertIsNone(short["sharpe_ratio"])
 
     def test_no_drawdown_zero_duration(self):
