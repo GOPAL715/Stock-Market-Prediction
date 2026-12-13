@@ -749,6 +749,7 @@ def create_app(db_path=None, market=None, start_live=True,
         def work():
             try:
                 _write_backup_file()
+                store.prune_logs()  # retention sweep alongside the backup
             except Exception:
                 pass
             finally:

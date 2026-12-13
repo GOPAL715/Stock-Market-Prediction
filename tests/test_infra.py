@@ -149,5 +149,38 @@ class TestScheduledBackup(unittest.TestCase):
             gc.collect()  # release SQLite handles before Windows temp cleanup
 
 
+class TestRetentionPruning(unittest.TestCase):
+    def test_prune_old_live_and_audit_keeps_backfill(self):
+        import sqlite3
+        from datetime import date, timedelta
+
+        from db import Store
+
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        store = Store(f.name)
+        old = (date.today() - timedelta(days=500)).isoformat()
+        recent = (date.today() - timedelta(days=5)).isoformat()
+        base = {"symbol": "AAPL", "horizon_days": 30, "base_price": 100.0,
+                "predicted_price": 105.0, "signal": "Bullish",
+                "confidence": "Medium", "user_id": 0}
+        older = (date.today() - timedelta(days=530)).isoformat()
+        store.log_predictions([
+            {**base, "as_of_date": old, "source": "live"},
+            {**base, "as_of_date": recent, "source": "live"},
+            {**base, "as_of_date": older, "source": "backfill"},
+        ])
+        store.log_action(0, "login")
+        conn = sqlite3.connect(f.name)
+        conn.execute("UPDATE audit_log SET created_at = '2000-01-01 00:00:00'")
+        conn.commit(); conn.close()
+        out = store.prune_logs()
+        self.assertEqual(out["predictions_pruned"], 1)
+        self.assertEqual(out["audit_pruned"], 1)
+        remaining = store.prediction_log()
+        self.assertEqual(len(remaining), 2)  # recent live + old backfill kept
+        self.assertEqual(store.audit_log(0), [])
+
+
 if __name__ == "__main__":
     unittest.main()

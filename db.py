@@ -1007,6 +1007,25 @@ class Store:
                 "DELETE FROM saved_backtests WHERE id = ? AND user_id = ?",
                 (bid, user_id))
 
+    def prune_logs(self, prediction_days=400, audit_days=365):
+        """Delete aged live prediction rows and audit rows (backfill rows
+        are the permanent track record and are always kept)."""
+        from datetime import date as _date
+        from datetime import datetime as _dt
+        from datetime import timedelta as _td
+
+        pred_cutoff = (_date.today() - _td(days=prediction_days)).isoformat()
+        audit_cutoff = (_dt.now() - _td(days=audit_days)).strftime("%Y-%m-%d %H:%M:%S")
+        with self._connect() as conn:
+            cur = conn.execute(
+                "DELETE FROM prediction_log WHERE source = 'live' "
+                "AND as_of_date < ?", (pred_cutoff,))
+            pred_deleted = cur.rowcount
+            cur = conn.execute(
+                "DELETE FROM audit_log WHERE created_at < ?", (audit_cutoff,))
+            audit_deleted = cur.rowcount
+        return {"predictions_pruned": pred_deleted, "audit_pruned": audit_deleted}
+
     def alert_reactivate(self, alert_id):
         with self._connect() as conn:
             conn.execute(
