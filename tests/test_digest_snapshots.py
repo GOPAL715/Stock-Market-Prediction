@@ -159,6 +159,42 @@ class TestDigestSnapshots(unittest.TestCase):
         self.assertEqual(len(notes), 1)
         self.assertIn("AAPL", notes[0]["title"])
 
+    def test_iv_jump_creates_notification(self):
+        holder = {"iv": 30.0}
+
+        def fake_options(sc):
+            if "AAPL" not in sc:
+                return {}
+            return {"AAPL": {"expiry": "2026-12-18", "atm_strike": 340.0,
+                             "straddle_mid": 12.5, "implied_move_pct": 3.7,
+                             "atm_iv_pct": holder["iv"],
+                             "put_call_oi_ratio": 0.8, "current_price": 338.0}}
+
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        app = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                         auth_required=False, options_fetcher=fake_options)
+        client = app.test_client()
+        for iv in (30.0, 35.0, 40.0, 45.0, 99.0):  # latest percentile = 100%
+            holder["iv"] = iv
+            client.post("/api/stocks/AAPL/options/refresh")
+        client.post("/api/watchlist", json={"symbol": "AAPL"})
+        store = Store(f.name)
+        fake_prev = {
+            "generated_at": "2026-01-01T00:00:00", "horizon_days": 30,
+            "watchlist": [{"symbol": "AAPL", "change_pct_30d": 1.0,
+                           "signal": "Neutral", "iv_percentile_pct": 20.0}],
+            "portfolio_forecast": {"by_currency": {}}, "sector_leaders": [],
+            "accuracy": {"total": 0, "matured": 0, "pending": 0,
+                         "directional_accuracy_pct": None, "mape_pct": None},
+        }
+        store.save_digest_snapshot(0, 30, fake_prev)
+        client.post("/api/digests/snapshot")
+        notes = [n for n in store.notifications(0) if n["kind"] == "iv_jump"]
+        self.assertEqual(len(notes), 1)
+        self.assertIn("AAPL", notes[0]["title"])
+        self.assertIn("100.0", notes[0]["body"])
+
     def test_scheduler_due_and_throttle(self):
         self.client.post("/api/digests/snapshot")
         conn = sqlite3.connect(self.db_path)

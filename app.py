@@ -620,6 +620,13 @@ def create_app(db_path=None, market=None, start_live=True,
                         f"{lead['prev_symbol']} → {lead['curr_symbol']} "
                         f"(vs peers {lead['curr_relative_change_pct']}%)",
                         link=f"/stock/{lead['curr_symbol']}")
+            for jump in comp["iv_changes"]:
+                store.add_notification(
+                    user_id, "iv_jump",
+                    f"IV percentile jumped: {jump['symbol']}",
+                    f"{jump['prev_percentile']} → {jump['curr_percentile']} "
+                    f"(Δ {jump['delta']:+}pts)",
+                    link=f"/stock/{jump['symbol']}")
             for swing in comp["sentiment_changes"]:
                 store.add_notification(
                     user_id, "sentiment_swing",
@@ -2305,13 +2312,15 @@ def create_app(db_path=None, market=None, start_live=True,
                         "market_cap", "pe_ratio", "sector_relative_change_pct",
                         "trend_strength", "target_upside_pct",
                         "pct_from_52w_high", "news_sentiment", "atm_iv_pct",
-                        "iv_percentile_pct", "earnings_avg_abs_reaction_pct"}:
+                        "iv_percentile_pct", "earnings_avg_abs_reaction_pct",
+                        "earnings_avg_drift5_pct"}:
             return jsonify(error="sort must be change_pct, price, rsi_14, "
                                  "day_change_pct, market_cap, pe_ratio, "
                                  "sector_relative_change_pct, trend_strength, "
                                  "target_upside_pct, pct_from_52w_high, "
-                                 "news_sentiment, atm_iv_pct, iv_percentile_pct "
-                                 "or earnings_avg_abs_reaction_pct"), 400
+                                 "news_sentiment, atm_iv_pct, iv_percentile_pct, "
+                                 "earnings_avg_abs_reaction_pct or "
+                                 "earnings_avg_drift5_pct"), 400
         if min_rsi is not None and not 0 <= min_rsi <= 100:
             return jsonify(error="min_rsi must be between 0 and 100"), 400
         if max_rsi is not None and not 0 <= max_rsi <= 100:
@@ -2413,9 +2422,10 @@ def create_app(db_path=None, market=None, start_live=True,
                                               or news_sentiment < min_sentiment):
                 continue
             _hist_dates = earnings_histories_data.get(quote["symbol"])
-            _earn_abs = (earnings_event_stats(earnings_events(
-                market, quote["symbol"], _hist_dates))["avg_abs_reaction_pct"]
-                if _hist_dates else None)
+            _earn_stats = (earnings_event_stats(earnings_events(
+                market, quote["symbol"], _hist_dates)) if _hist_dates else None)
+            _earn_abs = _earn_stats["avg_abs_reaction_pct"] if _earn_stats else None
+            _earn_drift = _earn_stats["avg_drift5_pct"] if _earn_stats else None
             if min_ern is not None and (_earn_abs is None or _earn_abs < min_ern):
                 continue
             _oi_row = options_data.get(quote["symbol"]) or {}
@@ -2455,6 +2465,7 @@ def create_app(db_path=None, market=None, start_live=True,
                 "atm_iv_pct": _oi_row.get("atm_iv_pct"),
                 "iv_percentile_pct": _iv_pctile,
                 "earnings_avg_abs_reaction_pct": _earn_abs,
+                "earnings_avg_drift5_pct": _earn_drift,
                 "market_cap": fund.get("market_cap"),
                 "pe_ratio": fund.get("pe_ratio"),
                 "dividend_yield": fund.get("dividend_yield"),
@@ -2476,7 +2487,8 @@ def create_app(db_path=None, market=None, start_live=True,
         if sort in {"market_cap", "pe_ratio", "sector_relative_change_pct",
                     "target_upside_pct", "news_sentiment", "atm_iv_pct",
                     "iv_percentile_pct",
-                    "earnings_avg_abs_reaction_pct"}:  # unknowns last
+                    "earnings_avg_abs_reaction_pct",
+                    "earnings_avg_drift5_pct"}:  # unknowns last
             known = [r for r in rows if r[sort] is not None]
             known.sort(key=lambda r: r[sort], reverse=(order != "asc"))
             rows = known + [r for r in rows if r[sort] is None]

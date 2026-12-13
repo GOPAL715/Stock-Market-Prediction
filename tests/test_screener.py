@@ -205,6 +205,13 @@ class TestScreenerApi(unittest.TestCase):
                             for r in filt["results"]))
         self.assertEqual(client.get(
             "/api/screener?min_earnings_reaction_pct=-1").status_code, 400)
+        # 5d-drift field + sort (unknowns last).
+        drift = client.get("/api/screener?sort=earnings_avg_drift5_pct").get_json()
+        vals = [r["earnings_avg_drift5_pct"] for r in drift["results"]]
+        known = [v for v in vals if v is not None]
+        self.assertTrue(known)
+        self.assertEqual(known, sorted(known, reverse=True))
+        self.assertEqual(vals[:len(known)], known)
 
     def test_screener_page_loads(self):
         self.assertEqual(self.client.get("/screener").status_code, 200)
