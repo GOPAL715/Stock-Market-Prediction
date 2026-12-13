@@ -194,6 +194,16 @@ def compare_snapshots(prev, cur):
                     "symbol": sym, "prev_sentiment": p["news_sentiment"],
                     "curr_sentiment": c["news_sentiment"], "delta": delta,
                 })
+    iv_changes = []
+    for sym in sorted(set(prev_w) & set(cur_w)):
+        p, c = prev_w[sym], cur_w[sym]
+        if p.get("iv_percentile_pct") is not None and c.get("iv_percentile_pct") is not None:
+            delta = round(c["iv_percentile_pct"] - p["iv_percentile_pct"], 1)
+            if abs(delta) >= 30:
+                iv_changes.append({
+                    "symbol": sym, "prev_percentile": p["iv_percentile_pct"],
+                    "curr_percentile": c["iv_percentile_pct"], "delta": delta,
+                })
     mtf_changes = []
     for sym in sorted(set(prev_w) & set(cur_w)):
         p, c = prev_w[sym], cur_w[sym]
@@ -241,6 +251,7 @@ def compare_snapshots(prev, cur):
         "watchlist": watchlist,
         "mtf_changes": mtf_changes,
         "sentiment_changes": sentiment_changes,
+        "iv_changes": iv_changes,
         "sector_leaders": leaders,
         "added": sorted(set(cur_w) - set(prev_w)),
         "removed": sorted(set(prev_w) - set(cur_w)),

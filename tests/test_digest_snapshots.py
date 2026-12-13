@@ -14,7 +14,8 @@ class TestCompareSnapshots(unittest.TestCase):
             "generated_at": "2026-01-01T00:00:00",
             "watchlist": [
                 {"symbol": "AAPL", "change_pct_30d": 2.0, "signal": "Neutral",
-                 "mtf_alignment": "Mixed", "mtf_score": 0, "news_sentiment": 0.1},
+                 "mtf_alignment": "Mixed", "mtf_score": 0, "news_sentiment": 0.1,
+                 "iv_percentile_pct": 20.0},
                 {"symbol": "TSLA", "change_pct_30d": -1.0, "signal": "Bearish"},
             ],
             "portfolio_forecast": {"by_currency": {"USD": {"predicted_value": 100.0}}},
@@ -31,7 +32,7 @@ class TestCompareSnapshots(unittest.TestCase):
             "watchlist": [
                 {"symbol": "AAPL", "change_pct_30d": 3.5, "signal": "Bullish",
                  "mtf_alignment": "Aligned bullish", "mtf_score": 2,
-                 "news_sentiment": 0.8},
+                 "news_sentiment": 0.8, "iv_percentile_pct": 85.0},
                 {"symbol": "NVDA", "change_pct_30d": 1.0, "signal": "Bullish"},
             ],
             "portfolio_forecast": {"by_currency": {"USD": {"predicted_value": 110.0}}},
@@ -58,6 +59,9 @@ class TestCompareSnapshots(unittest.TestCase):
         self.assertEqual(out["sentiment_changes"], [{
             "symbol": "AAPL", "prev_sentiment": 0.1, "curr_sentiment": 0.8,
             "delta": 0.7}])
+        self.assertEqual(out["iv_changes"], [{
+            "symbol": "AAPL", "prev_percentile": 20.0, "curr_percentile": 85.0,
+            "delta": 65.0}])
 
 
 class TestDigestSnapshots(unittest.TestCase):
