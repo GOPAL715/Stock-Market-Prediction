@@ -1886,6 +1886,7 @@ def create_app(db_path=None, market=None, start_live=True,
             overbought = float(request.args.get("overbought", 70))
             mult = float(request.args.get("mult", 2.0))
             signal = int(request.args.get("signal", 9))
+            slip = float(request.args.get("slippage", 0) or 0)
         except ValueError:
             return jsonify(error="backtest parameters must be numbers (fast/slow/period/signal integers)"), 400
         if strategy == "sma" and not (2 <= fast < slow <= 250):
@@ -1896,12 +1897,15 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error="period must be between 2 and 100"), 400
         if not 0 <= fee <= 5:
             return jsonify(error="fee must be between 0 and 5 (%)"), 400
+        if not 0 <= slip <= 5:
+            return jsonify(error="slippage must be between 0 and 5 (%)"), 400
         summary = portfolio_summary()
         try:
             result = portfolio_backtest(
                 market, summary["holdings"], fast=fast, slow=slow, fee_pct=fee,
                 strategy=strategy, period=period, oversold=oversold,
-                overbought=overbought, mult=mult, signal=signal)
+                overbought=overbought, mult=mult, signal=signal,
+                slippage_pct=slip)
         except ValueError as exc:
             return jsonify(error=str(exc)), 400
         return jsonify(generated_at=datetime.now().isoformat(timespec="seconds"),
@@ -1926,17 +1930,21 @@ def create_app(db_path=None, market=None, start_live=True,
     def api_portfolio_backtest_optimize():
         try:
             fee = float(request.args.get("fee", 0.1))
+            slip = float(request.args.get("slippage", 0) or 0)
         except ValueError:
-            return jsonify(error="fee must be a number"), 400
+            return jsonify(error="fee/slippage must be numbers"), 400
         if not 0 <= fee <= 5:
             return jsonify(error="fee must be between 0 and 5 (%)"), 400
+        if not 0 <= slip <= 5:
+            return jsonify(error="slippage must be between 0 and 5 (%)"), 400
         strategy = (request.args.get("strategy") or "sma").lower()
         if strategy not in {"sma", "rsi", "macd", "bollinger"}:
             return jsonify(error="strategy must be sma, rsi, macd or bollinger"), 400
         summary = portfolio_summary()
         return jsonify(strategy=strategy,
                        **portfolio_optimize(market, summary["holdings"],
-                                            fee_pct=fee, strategy=strategy))
+                                            fee_pct=fee, strategy=strategy,
+                                            slippage_pct=slip))
 
     @app.get("/api/portfolio/optimize")
     def api_portfolio_optimize():
@@ -2934,6 +2942,12 @@ def create_app(db_path=None, market=None, start_live=True,
         if strategy not in {"sma", "rsi", "macd", "bollinger"}:
             return None, (jsonify(error="strategy must be sma, rsi, macd or bollinger"), 400)
         dated = market.dated_closes(sym_upper)
+        try:
+            slip = float(get("slippage", 0) or 0)
+        except (TypeError, ValueError):
+            return None, (jsonify(error="slippage must be a number"), 400)
+        if not 0 <= slip <= 5:
+            return None, (jsonify(error="slippage must be between 0 and 5 (%)"), 400)
         if strategy == "bollinger":
             try:
                 b_period = int(get("period", 20))
@@ -2947,7 +2961,7 @@ def create_app(db_path=None, market=None, start_live=True,
                 return None, (jsonify(error="fee must be between 0 and 5 (%)"), 400)
             try:
                 return bollinger_breakout(dated, period=b_period, mult=b_mult,
-                                          fee_pct=b_fee), None
+                                          fee_pct=b_fee, slippage_pct=slip), None
             except ValueError as exc:
                 return None, (jsonify(error=str(exc)), 400)
         if strategy == "macd":
@@ -2962,7 +2976,8 @@ def create_app(db_path=None, market=None, start_live=True,
                 return None, (jsonify(error="fee must be between 0 and 5 (%)"), 400)
             try:
                 return macd_strategy(dated, fast=m_fast, slow=m_slow,
-                                     signal=m_signal, fee_pct=m_fee), None
+                                     signal=m_signal, fee_pct=m_fee,
+                                     slippage_pct=slip), None
             except ValueError as exc:
                 return None, (jsonify(error=str(exc)), 400)
         if strategy == "rsi":
@@ -2979,7 +2994,8 @@ def create_app(db_path=None, market=None, start_live=True,
                 return None, (jsonify(error="fee must be between 0 and 5 (%)"), 400)
             try:
                 return rsi_mean_reversion(dated, period=period, oversold=oversold,
-                                          overbought=overbought, fee_pct=fee), None
+                                          overbought=overbought, fee_pct=fee,
+                                          slippage_pct=slip), None
             except ValueError as exc:
                 return None, (jsonify(error=str(exc)), 400)
         parsed, err = _backtest_params(get)
@@ -2987,7 +3003,8 @@ def create_app(db_path=None, market=None, start_live=True,
             return None, err
         fast, slow, fee = parsed
         try:
-            return sma_crossover(dated, fast=fast, slow=slow, fee_pct=fee), None
+            return sma_crossover(dated, fast=fast, slow=slow, fee_pct=fee,
+                                 slippage_pct=slip), None
         except ValueError as exc:
             return None, (jsonify(error=str(exc)), 400)
 
@@ -3205,17 +3222,21 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error="Unknown symbol"), 404
         try:
             fee = float(request.args.get("fee", 0.1))
+            slip = float(request.args.get("slippage", 0) or 0)
         except ValueError:
-            return jsonify(error="fee must be a number"), 400
+            return jsonify(error="fee/slippage must be numbers"), 400
         if not 0 <= fee <= 5:
             return jsonify(error="fee must be between 0 and 5 (%)"), 400
+        if not 0 <= slip <= 5:
+            return jsonify(error="slippage must be between 0 and 5 (%)"), 400
         strategy = (request.args.get("strategy") or "sma").lower()
         optimizers = {"sma": optimize_sma, "rsi": optimize_rsi,
                       "macd": optimize_macd, "bollinger": optimize_bollinger}
         if strategy not in optimizers:
             return jsonify(error="strategy must be sma, rsi, macd or bollinger"), 400
         return jsonify(symbol=sym, strategy=strategy,
-                       **optimizers[strategy](market.dated_closes(sym), fee_pct=fee))
+                       **optimizers[strategy](market.dated_closes(sym), fee_pct=fee,
+                                              slippage_pct=slip))
 
     @app.get("/api/relative-buckets")
     def api_relative_buckets():

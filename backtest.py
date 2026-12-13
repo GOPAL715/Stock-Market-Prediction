@@ -20,10 +20,13 @@ def _sma(closes, period):
 
 
 def _simulate(dated_closes, signal_at, start, fee_pct=0.1, initial=100.0,
-              max_points=500, insufficient="Insufficient history"):
+              max_points=500, insufficient="Insufficient history",
+              slippage_pct=0.0):
     """Run a long-only strategy: signal_at(i, position) is evaluated at
     each close from `start` and executed at the NEXT close (no look-ahead).
     Returns the shared result shape (callers add strategy parameters)."""
+    if slippage_pct < 0:
+        raise ValueError("slippage_pct must be >= 0")
     dates = [d for d, _ in dated_closes]
     closes = [float(c) for _, c in dated_closes]
     if len(closes) <= start + 1:
@@ -36,15 +39,19 @@ def _simulate(dated_closes, signal_at, start, fee_pct=0.1, initial=100.0,
     for i in range(start, len(closes)):
         price = closes[i]
         if pending == "buy" and not position:
-            shares = cash * (1 - fee_pct / 100) / price
+            exec_price = price * (1 + slippage_pct / 100)
+            shares = cash * (1 - fee_pct / 100) / exec_price
             cash = 0.0
             position = True
-            trades.append({"date": dates[i], "action": "buy", "price": round(price, 2)})
+            trades.append({"date": dates[i], "action": "buy",
+                           "price": round(exec_price, 2)})
         elif pending == "sell" and position:
-            cash = shares * price * (1 - fee_pct / 100)
+            exec_price = price * (1 - slippage_pct / 100)
+            cash = shares * exec_price * (1 - fee_pct / 100)
             shares = 0.0
             position = False
-            trades.append({"date": dates[i], "action": "sell", "price": round(price, 2)})
+            trades.append({"date": dates[i], "action": "sell",
+                           "price": round(exec_price, 2)})
         pending = None
         want = signal_at(i, position)
         if want == "buy" and not position:
@@ -67,7 +74,7 @@ def _simulate(dated_closes, signal_at, start, fee_pct=0.1, initial=100.0,
         equity = equity[::step] + ([equity[-1]] if (len(equity) - 1) % step else [])
     final = equity[-1]["value"]
     return {
-        "fee_pct": fee_pct, "initial": initial,
+        "fee_pct": fee_pct, "slippage_pct": slippage_pct, "initial": initial,
         "start_date": dates[start], "end_date": dates[-1],
         "final_value": final,
         "total_return_pct": round((final / initial - 1) * 100, 2),
@@ -80,7 +87,7 @@ def _simulate(dated_closes, signal_at, start, fee_pct=0.1, initial=100.0,
 
 
 def sma_crossover(dated_closes, fast=20, slow=50, fee_pct=0.1, initial=100.0,
-                  max_points=500):
+                  max_points=500, slippage_pct=0.0):
     closes = [float(c) for _, c in dated_closes]
     fast_sma = _sma(closes, fast)
     slow_sma = _sma(closes, slow)
@@ -93,7 +100,8 @@ def sma_crossover(dated_closes, fast=20, slow=50, fee_pct=0.1, initial=100.0,
         return None
 
     result = _simulate(dated_closes, signal_at, slow - 1, fee_pct, initial,
-                       max_points, "Insufficient history for these SMA periods")
+                       max_points, "Insufficient history for these SMA periods",
+                       slippage_pct=slippage_pct)
     return {"strategy": "sma", "fast": fast, "slow": slow, **result}
 
 
@@ -116,7 +124,8 @@ def _rsi_series(closes, period):
 
 
 def rsi_mean_reversion(dated_closes, period=14, oversold=30.0, overbought=70.0,
-                       fee_pct=0.1, initial=100.0, max_points=500):
+                       fee_pct=0.1, initial=100.0, max_points=500,
+                       slippage_pct=0.0):
     """Buy when RSI < oversold, sell when RSI > overbought (executed at the
     next close like sma_crossover)."""
     if period < 2:
@@ -136,7 +145,8 @@ def rsi_mean_reversion(dated_closes, period=14, oversold=30.0, overbought=70.0,
         return None
 
     result = _simulate(dated_closes, signal_at, period, fee_pct, initial,
-                       max_points, "Insufficient history for this RSI period")
+                       max_points, "Insufficient history for this RSI period",
+                       slippage_pct=slippage_pct)
     return {"strategy": "rsi", "period": period, "oversold": oversold,
             "overbought": overbought, **result}
 
@@ -156,7 +166,7 @@ def _ema_series(values, period):
 
 
 def macd_strategy(dated_closes, fast=12, slow=26, signal=9, fee_pct=0.1,
-                  initial=100.0, max_points=500):
+                  initial=100.0, max_points=500, slippage_pct=0.0):
     """MACD momentum: buy when MACD crosses above its signal line, sell
     when it crosses below (evaluated at close, executed next close)."""
     if not 2 <= fast < slow:
@@ -190,13 +200,14 @@ def macd_strategy(dated_closes, fast=12, slow=26, signal=9, fee_pct=0.1,
         return None
 
     result = _simulate(dated_closes, signal_at, start, fee_pct, initial,
-                       max_points, "Insufficient history for these MACD periods")
+                       max_points, "Insufficient history for these MACD periods",
+                       slippage_pct=slippage_pct)
     return {"strategy": "macd", "fast": fast, "slow": slow, "signal": signal,
             **result}
 
 
 def bollinger_breakout(dated_closes, period=20, mult=2.0, fee_pct=0.1,
-                       initial=100.0, max_points=500):
+                       initial=100.0, max_points=500, slippage_pct=0.0):
     """Breakout: buy when close > SMA(period) + mult*sigma(period),
     sell when close falls below the SMA."""
     import statistics
@@ -221,11 +232,12 @@ def bollinger_breakout(dated_closes, period=20, mult=2.0, fee_pct=0.1,
         return None
 
     result = _simulate(dated_closes, signal_at, period - 1, fee_pct, initial,
-                       max_points, "Insufficient history for this Bollinger period")
+                       max_points, "Insufficient history for this Bollinger period",
+                       slippage_pct=slippage_pct)
     return {"strategy": "bollinger", "period": period, "mult": mult, **result}
 
 
-def _split_half(dated_closes, param_sets, runner, fee_pct=0.1):
+def _split_half(dated_closes, param_sets, runner, fee_pct=0.1, slippage_pct=0.0):
     """Run `runner(series, fee_pct=, max_points=, **params)` on train/test/
     full halves for each param dict; combos raising ValueError (insufficient
     history for the split) are skipped. Top-5 by train return."""
@@ -234,9 +246,12 @@ def _split_half(dated_closes, param_sets, runner, fee_pct=0.1):
     results = []
     for params in param_sets:
         try:
-            tr = runner(train, fee_pct=fee_pct, max_points=10, **params)
-            te = runner(test, fee_pct=fee_pct, max_points=10, **params)
-            full = runner(dated_closes, fee_pct=fee_pct, max_points=2, **params)
+            tr = runner(train, fee_pct=fee_pct, max_points=10,
+                        slippage_pct=slippage_pct, **params)
+            te = runner(test, fee_pct=fee_pct, max_points=10,
+                        slippage_pct=slippage_pct, **params)
+            full = runner(dated_closes, fee_pct=fee_pct, max_points=2,
+                          slippage_pct=slippage_pct, **params)
         except ValueError:
             continue
         results.append({
@@ -256,29 +271,31 @@ def _split_half(dated_closes, param_sets, runner, fee_pct=0.1):
     }
 
 
-def optimize_sma(dated_closes, fee_pct=0.1,
+def optimize_sma(dated_closes, fee_pct=0.1, slippage_pct=0.0,
                  fasts=(5, 10, 20, 30), slows=(20, 50, 100, 200)):
     """Grid-search SMA pairs on the first half (train), then report the
     top-5 by train return with their second-half (test) and full-history
     returns. Split-half validation exposes overfit parameter choices."""
     combos = [{"fast": f, "slow": s} for f in fasts for s in slows if f < s]
-    return _split_half(dated_closes, combos, sma_crossover, fee_pct)
+    return _split_half(dated_closes, combos, sma_crossover, fee_pct, slippage_pct)
 
 
-def optimize_rsi(dated_closes, fee_pct=0.1,
+def optimize_rsi(dated_closes, fee_pct=0.1, slippage_pct=0.0,
                  periods=(7, 14, 21), oversolds=(25, 30), overbought=70.0):
     combos = [{"period": p, "oversold": o, "overbought": overbought}
               for p in periods for o in oversolds]
-    return _split_half(dated_closes, combos, rsi_mean_reversion, fee_pct)
+    return _split_half(dated_closes, combos, rsi_mean_reversion, fee_pct,
+                       slippage_pct)
 
 
-def optimize_macd(dated_closes, fee_pct=0.1,
+def optimize_macd(dated_closes, fee_pct=0.1, slippage_pct=0.0,
                   pairs=((8, 21), (12, 26), (19, 39)), signal=9):
     combos = [{"fast": f, "slow": s, "signal": signal} for f, s in pairs]
-    return _split_half(dated_closes, combos, macd_strategy, fee_pct)
+    return _split_half(dated_closes, combos, macd_strategy, fee_pct, slippage_pct)
 
 
-def optimize_bollinger(dated_closes, fee_pct=0.1,
+def optimize_bollinger(dated_closes, fee_pct=0.1, slippage_pct=0.0,
                        periods=(15, 20, 30), mults=(1.5, 2.0, 2.5)):
     combos = [{"period": p, "mult": m} for p in periods for m in mults]
-    return _split_half(dated_closes, combos, bollinger_breakout, fee_pct)
+    return _split_half(dated_closes, combos, bollinger_breakout, fee_pct,
+                       slippage_pct)

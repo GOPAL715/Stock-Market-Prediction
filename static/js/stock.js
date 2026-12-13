@@ -228,7 +228,7 @@ function drawEquity(canvas, equity) {
 
 async function loadBacktest() {
   const data = Object.fromEntries(new FormData(document.querySelector("#backtestForm")));
-  const res = await fetch(`/api/stocks/${symbol}/backtest?fast=${data.fast}&slow=${data.slow}&fee=${data.fee}&strategy=${data.strategy || "sma"}`);
+  const res = await fetch(`/api/stocks/${symbol}/backtest?fast=${data.fast}&slow=${data.slow}&fee=${data.fee}&strategy=${data.strategy || "sma"}&slippage=${data.slippage ?? 0}`);
   const bt = await res.json();
   const stats = document.querySelector("#backtestStats");
   if (!res.ok) { stats.innerHTML = `<p class="down">${bt.error}</p>`; return; }
@@ -276,10 +276,11 @@ document.querySelector("#savedBacktests").addEventListener("click", async (e) =>
 document.querySelector("#optimizeBtn").addEventListener("click", async () => {
   const form = document.querySelector("#backtestForm");
   const fee = form.querySelector("[name=fee]").value;
+  const slip = form.querySelector("[name=slippage]").value;
   const strategy = form.querySelector("[name=strategy]").value || "sma";
   const out = document.querySelector("#optResults");
   out.innerHTML = `<p class="muted">Searching parameter grid…</p>`;
-  const d = await (await fetch(`/api/stocks/${symbol}/backtest/optimize?fee=${fee}&strategy=${strategy}`)).json();
+  const d = await (await fetch(`/api/stocks/${symbol}/backtest/optimize?fee=${fee}&strategy=${strategy}&slippage=${slip}`)).json();
   if (d.error) { out.innerHTML = `<p class="down">${d.error}</p>`; return; }
   const label = (r) => r.period != null && r.oversold != null ? `RSI${r.period} ${r.oversold}/${r.overbought}`
     : r.period != null && r.mult != null ? `BB${r.period} ${r.mult}σ`

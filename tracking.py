@@ -728,20 +728,24 @@ def portfolio_risk(engine, holdings):
 
 def portfolio_backtest(engine, holdings, fast=20, slow=50, fee_pct=0.1,
                        strategy="sma", period=14, oversold=30.0,
-                       overbought=70.0, mult=2.0, signal=9):
+                       overbought=70.0, mult=2.0, signal=9, slippage_pct=0.0):
     """Strategy backtest on each currency group's reconstructed
     constant-quantity value series (strategy: sma/rsi/macd/bollinger)."""
     from backtest import (bollinger_breakout, macd_strategy,
                           rsi_mean_reversion, sma_crossover)
 
     runners = {
-        "sma": lambda s: sma_crossover(s, fast=fast, slow=slow, fee_pct=fee_pct),
+        "sma": lambda s: sma_crossover(s, fast=fast, slow=slow, fee_pct=fee_pct,
+                                       slippage_pct=slippage_pct),
         "rsi": lambda s: rsi_mean_reversion(s, period=period, oversold=oversold,
-                                            overbought=overbought, fee_pct=fee_pct),
+                                            overbought=overbought, fee_pct=fee_pct,
+                                            slippage_pct=slippage_pct),
         "macd": lambda s: macd_strategy(s, fast=fast, slow=slow, signal=signal,
-                                        fee_pct=fee_pct),
+                                        fee_pct=fee_pct,
+                                        slippage_pct=slippage_pct),
         "bollinger": lambda s: bollinger_breakout(s, period=period, mult=mult,
-                                                  fee_pct=fee_pct),
+                                                  fee_pct=fee_pct,
+                                                  slippage_pct=slippage_pct),
     }
     if strategy not in runners:
         raise ValueError("unknown strategy")
@@ -908,7 +912,8 @@ def diversification_benefit(engine, holdings):
     return {"by_currency": out}
 
 
-def portfolio_optimize(engine, holdings, fee_pct=0.1, strategy="sma"):
+def portfolio_optimize(engine, holdings, fee_pct=0.1, strategy="sma",
+                       slippage_pct=0.0):
     """Split-half grid search per currency group on reconstructed
     constant-quantity portfolio value series."""
     from backtest import (optimize_bollinger, optimize_macd, optimize_rsi,
@@ -935,7 +940,8 @@ def portfolio_optimize(engine, holdings, fee_pct=0.1, strategy="sma"):
         if len(common) <= 402:
             continue
         series = [(d, sum(q * m[d] for q, m in maps)) for d in common]
-        out[currency] = optimizers[strategy](series, fee_pct=fee_pct)
+        out[currency] = optimizers[strategy](series, fee_pct=fee_pct,
+                                              slippage_pct=slippage_pct)
     return {"by_currency": out}
 
 

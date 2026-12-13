@@ -165,7 +165,7 @@ function drawRiskCurve(canvas, curve) {
 
 async function loadPortBacktest() {
   const data = Object.fromEntries(new FormData(document.querySelector("#portBacktestForm")));
-  const res = await fetch(`/api/portfolio/backtest?fast=${data.fast}&slow=${data.slow}&fee=${data.fee}&strategy=${data.strategy || "sma"}`);
+  const res = await fetch(`/api/portfolio/backtest?fast=${data.fast}&slow=${data.slow}&fee=${data.fee}&strategy=${data.strategy || "sma"}&slippage=${data.slippage ?? 0}`);
   const d = await res.json();
   const stats = document.querySelector("#portBacktestStats");
   if (!res.ok) { stats.innerHTML = `<p class="down">${d.error}</p>`; return; }
@@ -183,10 +183,11 @@ document.querySelector("#portBacktestForm").addEventListener("submit", (e) => {
 document.querySelector("#portOptBtn").addEventListener("click", async () => {
   const form = document.querySelector("#portBacktestForm");
   const fee = form.querySelector("[name=fee]").value;
+  const slip = form.querySelector("[name=slippage]").value;
   const strategy = form.querySelector("[name=strategy]").value || "sma";
   const out = document.querySelector("#portOptResults");
   out.innerHTML = `<p class="muted">Searching grid…</p>`;
-  const d = await (await fetch(`/api/portfolio/backtest/optimize?fee=${fee}&strategy=${strategy}`)).json();
+  const d = await (await fetch(`/api/portfolio/backtest/optimize?fee=${fee}&strategy=${strategy}&slippage=${slip}`)).json();
   if (d.error) { out.innerHTML = `<p class="down">${d.error}</p>`; return; }
   const label = (r) => r.period != null && r.oversold != null ? `RSI${r.period} ${r.oversold}/${r.overbought}`
     : r.period != null && r.mult != null ? `BB${r.period} ${r.mult}σ`

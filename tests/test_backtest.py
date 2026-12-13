@@ -107,6 +107,23 @@ class TestOptimize(unittest.TestCase):
         self.assertEqual(out["best_train"], out["top"][0])
 
 
+class TestSlippage(unittest.TestCase):
+    def test_slippage_reduces_returns_and_prices_fills(self):
+        prices = series(range(100, 400))
+        clean = sma_crossover(prices, fast=5, slow=20, fee_pct=0.1)
+        slipped = sma_crossover(prices, fast=5, slow=20, fee_pct=0.1,
+                                slippage_pct=0.5)
+        self.assertEqual(clean["slippage_pct"], 0.0)
+        self.assertEqual(slipped["slippage_pct"], 0.5)
+        self.assertLess(slipped["final_value"], clean["final_value"])
+        # Buy fills are marked up by the slippage percentage.
+        buy_close = dict(prices)[slipped["trades"][0]["date"]]
+        self.assertAlmostEqual(slipped["trades"][0]["price"],
+                               buy_close * 1.005, places=1)
+        with self.assertRaises(ValueError):
+            sma_crossover(prices, fast=5, slow=20, slippage_pct=-1)
+
+
 class TestStrategyOptimizers(unittest.TestCase):
     def test_rsi_macd_bollinger_grids(self):
         prices = series(range(100, 700))
@@ -158,6 +175,13 @@ class TestBacktestApi(unittest.TestCase):
             "/api/stocks/AAPL/backtest?strategy=bollinger&period=1").status_code, 400)
         self.assertEqual(self.client.get(
             "/api/stocks/AAPL/backtest?strategy=ichimoku").status_code, 400)
+        slipped = self.client.get(
+            "/api/stocks/AAPL/backtest?strategy=rsi&slippage=0.5").get_json()
+        self.assertEqual(slipped["slippage_pct"], 0.5)
+        self.assertEqual(self.client.get(
+            "/api/stocks/AAPL/backtest?slippage=abc").status_code, 400)
+        self.assertEqual(self.client.get(
+            "/api/stocks/AAPL/backtest?slippage=9").status_code, 400)
         opt = self.client.get("/api/stocks/AAPL/backtest/optimize").get_json()
         self.assertGreater(opt["evaluated"], 0)
         self.assertIn("test_return_pct", opt["best_train"])
