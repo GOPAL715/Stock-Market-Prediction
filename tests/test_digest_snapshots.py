@@ -14,7 +14,7 @@ class TestCompareSnapshots(unittest.TestCase):
             "generated_at": "2026-01-01T00:00:00",
             "watchlist": [
                 {"symbol": "AAPL", "change_pct_30d": 2.0, "signal": "Neutral",
-                 "mtf_alignment": "Mixed", "mtf_score": 0},
+                 "mtf_alignment": "Mixed", "mtf_score": 0, "news_sentiment": 0.1},
                 {"symbol": "TSLA", "change_pct_30d": -1.0, "signal": "Bearish"},
             ],
             "portfolio_forecast": {"by_currency": {"USD": {"predicted_value": 100.0}}},
@@ -30,7 +30,8 @@ class TestCompareSnapshots(unittest.TestCase):
             "generated_at": "2026-01-08T00:00:00",
             "watchlist": [
                 {"symbol": "AAPL", "change_pct_30d": 3.5, "signal": "Bullish",
-                 "mtf_alignment": "Aligned bullish", "mtf_score": 2},
+                 "mtf_alignment": "Aligned bullish", "mtf_score": 2,
+                 "news_sentiment": 0.8},
                 {"symbol": "NVDA", "change_pct_30d": 1.0, "signal": "Bullish"},
             ],
             "portfolio_forecast": {"by_currency": {"USD": {"predicted_value": 110.0}}},
@@ -54,6 +55,9 @@ class TestCompareSnapshots(unittest.TestCase):
         self.assertEqual(out["mtf_changes"], [{
             "symbol": "AAPL", "prev_alignment": "Mixed",
             "curr_alignment": "Aligned bullish", "prev_score": 0, "curr_score": 2}])
+        self.assertEqual(out["sentiment_changes"], [{
+            "symbol": "AAPL", "prev_sentiment": 0.1, "curr_sentiment": 0.8,
+            "delta": 0.7}])
 
 
 class TestDigestSnapshots(unittest.TestCase):

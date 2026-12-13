@@ -184,6 +184,16 @@ def compare_snapshots(prev, cur):
             "curr_change_pct_30d": c.get("change_pct_30d"), "delta_pct_points": delta,
             "prev_signal": p.get("signal"), "curr_signal": c.get("signal"),
         })
+    sentiment_changes = []
+    for sym in sorted(set(prev_w) & set(cur_w)):
+        p, c = prev_w[sym], cur_w[sym]
+        if p.get("news_sentiment") is not None and c.get("news_sentiment") is not None:
+            delta = round(c["news_sentiment"] - p["news_sentiment"], 2)
+            if abs(delta) >= 0.3:
+                sentiment_changes.append({
+                    "symbol": sym, "prev_sentiment": p["news_sentiment"],
+                    "curr_sentiment": c["news_sentiment"], "delta": delta,
+                })
     mtf_changes = []
     for sym in sorted(set(prev_w) & set(cur_w)):
         p, c = prev_w[sym], cur_w[sym]
@@ -230,6 +240,7 @@ def compare_snapshots(prev, cur):
         "from": prev.get("generated_at"), "to": cur.get("generated_at"),
         "watchlist": watchlist,
         "mtf_changes": mtf_changes,
+        "sentiment_changes": sentiment_changes,
         "sector_leaders": leaders,
         "added": sorted(set(cur_w) - set(prev_w)),
         "removed": sorted(set(prev_w) - set(cur_w)),

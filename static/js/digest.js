@@ -79,6 +79,8 @@ async function loadCompare() {
         (c.sector_leaders || []).filter((l) => l.prev_symbol !== l.curr_symbol).length),
       card("MTF alignment changes",
         (c.mtf_changes || []).map((m) => `${m.symbol}: ${m.prev_alignment} → ${m.curr_alignment}`).join("; ") || "—"),
+      card("News sentiment swings (≥0.3)",
+        (c.sentiment_changes || []).map((s) => `${s.symbol}: ${s.prev_sentiment} → ${s.curr_sentiment}`).join("; ") || "—"),
     ].join("");
     rows.innerHTML = c.watchlist.length
       ? c.watchlist.map((r) => `<tr><td>${r.symbol}</td>
