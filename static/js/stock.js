@@ -594,6 +594,13 @@ async function loadOptionsChain(expiry) {
     drawIvSkew(chain);
   } catch { panel.innerHTML = `<p class="muted">Options chain unavailable.</p>`; }
 }
+document.querySelector("#ivRefreshBtn").addEventListener("click", async () => {
+  const msg = document.querySelector("#optMsg");
+  msg.textContent = "Refreshing IV…";
+  const res = await fetch(`/api/stocks/${symbol}/options/refresh`, { method: "POST" });
+  msg.textContent = res.ok ? "IV summary refreshed." : "IV summary unavailable from provider.";
+  if (res.ok) { loadPrediction(); loadIvHistory(); }
+});
 document.querySelector("#optExpiry").addEventListener("change", (e) => loadOptionsChain(e.target.value));
 document.querySelector("#optRefreshBtn").addEventListener("click", async () => {
   const expiry = document.querySelector("#optExpiry").value;
