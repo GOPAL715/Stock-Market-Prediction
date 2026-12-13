@@ -629,9 +629,19 @@ async function loadEarnEvents() {
     } catch { /* surprises are best-effort */ }
     const rows = (d.events || []).slice(-8).reverse();
     const st = d.stats;
+    const pairs = (d.events || []).filter((e) => surMap[e.date] != null)
+      .map((e) => [surMap[e.date], e.reaction_pct]);
+    let corrTxt = "";
+    if (pairs.length >= 4) {
+      const mx = pairs.reduce((s, p) => s + p[0], 0) / pairs.length;
+      const my = pairs.reduce((s, p) => s + p[1], 0) / pairs.length;
+      let cov = 0, vx = 0, vy = 0;
+      for (const [x, y] of pairs) { cov += (x - mx) * (y - my); vx += (x - mx) ** 2; vy += (y - my) ** 2; }
+      if (vx > 0 && vy > 0) corrTxt = ` · surprise→reaction corr ${(cov / Math.sqrt(vx * vy)).toFixed(2)} (n=${pairs.length})`;
+    }
     document.querySelector("#earnEvents").innerHTML = rows.length ? `
       <h3>Earnings reactions (last ${rows.length})</h3>
-      ${st?.count ? `<p class="muted">Avg reaction ${sign(st.avg_reaction_pct)}% · avg |reaction| ${st.avg_abs_reaction_pct}% · avg 5d drift ${st.avg_drift5_pct == null ? "—" : sign(st.avg_drift5_pct) + "%"} · positive ${st.positive_rate_pct}% of ${st.count}</p>` : ""}
+      ${st?.count ? `<p class="muted">Avg reaction ${sign(st.avg_reaction_pct)}% · avg |reaction| ${st.avg_abs_reaction_pct}% · avg 5d drift ${st.avg_drift5_pct == null ? "—" : sign(st.avg_drift5_pct) + "%"} · positive ${st.positive_rate_pct}% of ${st.count}${corrTxt}</p>` : ""}
       <table class="stocks"><thead><tr><th>Earnings date</th><th>EPS surprise %</th><th>Reaction %</th><th>5d drift %</th></tr></thead>
       <tbody>${rows.map((e) => `<tr><td>${e.date}</td>
         <td>${surMap[e.date] == null ? "—" : `<span class="${surMap[e.date] >= 0 ? "up" : "down"}">${sign(surMap[e.date])}%</span>`}</td>
