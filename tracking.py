@@ -14,7 +14,10 @@ per symbol.
 
 import bisect
 import copy
+import csv
+import io
 import math
+import re
 
 from prediction import HORIZONS, predict_symbol, widening_factor
 
@@ -1178,6 +1181,42 @@ def trending_news(news_data, engine, days=7, top_n=10):
         })
     rows.sort(key=lambda r: (r["mentions"], r["avg_sentiment"] or -2), reverse=True)
     return {"days": days, "trending": rows[:top_n]}
+
+
+def parse_broker_csv(text):
+    """Parse a broker holdings CSV (Zerodha/Upstox/generic headers).
+    Returns [{symbol_raw, qty, avg_buy_price}] with float-or-None numerics.
+    Raises ValueError if required columns are missing."""
+    reader = csv.DictReader(io.StringIO(text))
+    if not reader.fieldnames:
+        raise ValueError("CSV has no header row")
+    norm = {re.sub(r"[^a-z0-9]", "", (h or "").lower()): h for h in reader.fieldnames}
+
+    def find(*aliases):
+        for a in aliases:
+            if a in norm:
+                return norm[a]
+        return None
+
+    sym_col = find("tradingsymbol", "symbol", "instrument", "stock", "ticker", "scrip")
+    qty_col = find("qty", "quantity", "shares", "units")
+    avg_col = find("avgprice", "averageprice", "buyprice", "price",
+                   "avgcost", "costprice", "netavgprice")
+    if not (sym_col and qty_col and avg_col):
+        raise ValueError("CSV must include symbol, qty and avg price columns")
+    rows = []
+    for raw in reader:
+        def _f(col):
+            try:
+                return float(str(raw.get(col) or "").replace(",", ""))
+            except ValueError:
+                return None
+
+        rows.append({
+            "symbol_raw": str(raw.get(sym_col) or "").strip().upper(),
+            "qty": _f(qty_col), "avg_buy_price": _f(avg_col),
+        })
+    return rows
 
 
 def _aggregate(items):

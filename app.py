@@ -55,7 +55,7 @@ from tracking import (compare_series, compare_snapshots, correlation_matrix,
                       log_live_predictions, market_breadth, maturing_schedule,
                       model_accuracy,
                       momentum_leaderboard, most_correlated_peers, multi_timeframe,
-                      portfolio_backtest,
+                      parse_broker_csv, portfolio_backtest,
                       portfolio_health, portfolio_mean_variance, portfolio_optimize,
                       portfolio_risk,
                       prediction_history_rows,
@@ -3231,6 +3231,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Watchlist", "GET", "/api/watchlist/digest", "Watchlist quotes + 30d forecasts + nearest alerts"),
         ("Portfolio", "GET", "/api/portfolio", "Holdings, totals, FX-converted combined totals"),
         ("Portfolio", "POST", "/api/portfolio", "Add/average a holding"),
+        ("Portfolio", "POST", "/api/portfolio/import-csv", "Import holdings from broker CSV"),
         ("Portfolio", "DELETE", "/api/portfolio/<symbol>", "Remove holding"),
         ("Portfolio", "GET", "/api/portfolio/forecast?horizon=", "Forecast value per holding + per-currency totals"),
         ("Portfolio", "GET", "/api/portfolio/drift", "Equal-weight drift + suggested trades"),
@@ -3743,6 +3744,48 @@ def create_app(db_path=None, market=None, start_live=True,
         maybe_refresh_news(force=True)  # synchronous when not threaded
         updated = sum(1 for s in market.symbols() if s in news_data)
         return jsonify(updated_symbols=updated)
+
+    @app.post("/api/portfolio/import-csv")
+    def api_portfolio_import_csv():
+        data = request.get_json(silent=True) or {}
+        csv_text = data.get("csv")
+        if not isinstance(csv_text, str) or not csv_text.strip():
+            return jsonify(error="csv text is required"), 400
+        try:
+            rows = parse_broker_csv(csv_text)
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        uid = current_user_id()
+        try:  # safety snapshot before mutating holdings
+            backup_name = _write_backup_file().name
+        except Exception:
+            backup_name = None
+        imported, skipped, unknown = 0, 0, []
+
+        def _clean(token):
+            u = (token or "").upper().strip()
+            for cand in (u, u.split(".")[0], u.split("-")[0], u.split()[0] if u else ""):
+                if cand and market.has(cand):
+                    return cand
+            return None
+
+        for r in rows:
+            sym = _clean(r["symbol_raw"])
+            if sym is None:
+                if r["symbol_raw"]:
+                    unknown.append(r["symbol_raw"])
+                skipped += 1
+                continue
+            qty, avg = r.get("qty"), r.get("avg_buy_price")
+            if qty is None or avg is None or qty <= 0 or avg <= 0:
+                skipped += 1
+                continue
+            store.holding_add(sym, qty, avg, user_id=uid)
+            imported += 1
+        counts = {"imported": imported, "skipped": skipped,
+                  "unknown": unknown, "backup": backup_name}
+        audit("import_csv", str(counts))
+        return jsonify(counts)
 
     @app.errorhandler(404)
     def not_found(_err):

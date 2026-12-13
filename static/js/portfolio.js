@@ -303,6 +303,20 @@ async function loadOptimize() {
 }
 document.querySelector("#optAllocBtn").addEventListener("click", loadOptimize);
 
+document.querySelector("#brokerImportBtn").addEventListener("click", async () => {
+  const file = document.querySelector("#brokerCsvFile").files[0];
+  const msg = document.querySelector("#brokerMsg");
+  if (!file) { msg.textContent = "Choose a CSV file first."; return; }
+  const res = await fetch("/api/portfolio/import-csv", { method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ csv: await file.text() }) });
+  const out = await res.json();
+  msg.textContent = res.ok
+    ? `Imported ${out.imported} holding(s), skipped ${out.skipped}${out.unknown.length ? `, unknown: ${out.unknown.join(", ")}` : ""}.`
+    : out.error;
+  if (res.ok) { load(); loadForecast(); loadDrift(); loadSectorAllocation(); loadPortBacktest(); }
+});
+
 loadRisk();
 loadTax();
 loadDividendIncome();

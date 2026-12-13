@@ -92,5 +92,8 @@
   <button type="submit">Add</button>
 </form>
 <p id="formMsg" class="muted"></p>
+<p><label>Broker CSV <input type="file" id="brokerCsvFile" accept=".csv,text/csv"></label>
+<button type="button" id="brokerImportBtn">Import broker CSV</button>
+<span id="brokerMsg" class="muted"></span></p>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='js/portfolio.js') }}"></script>{% endblock %}

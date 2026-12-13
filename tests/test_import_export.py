@@ -70,5 +70,27 @@ class TestImportExport(unittest.TestCase):
         self.assertEqual(dst.get("/api/watchlist").get_json()[0]["symbol"], "AAPL")
 
 
+    def test_broker_csv_import(self):
+        import os
+        import tempfile
+        from unittest.mock import patch
+
+        client = make_client()
+        csv_text = ("Tradingsymbol,Qty.,Avg. Price\n"
+                    "RELIANCE-EQ,10,2500\nAAPL,3,180\nNOPE,1,10\nMSFT,bad,100\n")
+        with tempfile.TemporaryDirectory() as td:
+            with patch.dict(os.environ, {"STOCK_BACKUP_DIR": td}):
+                out = client.post("/api/portfolio/import-csv",
+                                  json={"csv": csv_text}).get_json()
+        self.assertEqual(out["imported"], 2)
+        self.assertEqual(out["unknown"], ["NOPE"])
+        self.assertGreaterEqual(out["skipped"], 2)
+        self.assertIsNotNone(out["backup"])
+        holdings = client.get("/api/portfolio").get_json()["holdings"]
+        self.assertEqual({h["symbol"] for h in holdings}, {"AAPL", "RELIANCE"})
+        self.assertEqual(client.post("/api/portfolio/import-csv",
+                                     json={"csv": "a,b\n1,2"}).status_code, 400)
+
+
 if __name__ == "__main__":
     unittest.main()
