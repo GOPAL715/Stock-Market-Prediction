@@ -6,11 +6,15 @@ from market import MarketEngine
 
 
 class TestScreenerApi(unittest.TestCase):
-    def setUp(self):
+    # One shared app/engine for the class: screener tests are read-only
+    # apart from preset CRUD (which cleans up after itself), and sharing
+    # keeps the prediction/relative-accuracy caches warm across tests.
+    @classmethod
+    def setUpClass(cls):
         f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
         f.close()
-        self.client = create_app(db_path=f.name, market=MarketEngine(),
-                                 start_live=False, auth_required=False).test_client()
+        cls.client = create_app(db_path=f.name, market=MarketEngine(),
+                                start_live=False, auth_required=False).test_client()
 
     def get(self, qs=""):
         return self.client.get(f"/api/screener?{qs}")
