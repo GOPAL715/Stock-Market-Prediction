@@ -122,6 +122,18 @@ CREATE TABLE IF NOT EXISTS prediction_state (
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (user_id, symbol)
 );
+CREATE TABLE IF NOT EXISTS fundamental_alerts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL DEFAULT 0,
+    symbol TEXT NOT NULL,
+    metric TEXT NOT NULL CHECK (metric IN ('pe', 'target_upside')),
+    threshold REAL NOT NULL,
+    direction TEXT NOT NULL CHECK (direction IN ('above', 'below')),
+    active INTEGER NOT NULL DEFAULT 1,
+    last_value REAL,
+    triggered_at TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 CREATE TABLE IF NOT EXISTS alert_templates (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL DEFAULT 0,
@@ -341,6 +353,7 @@ class Store:
                           "notifications", "pending_digest", "screener_presets",
                           "user_settings", "signal_state", "api_keys",
                           "analyst_target_state", "prediction_state",
+                          "fundamental_alerts",
                           "prediction_log", "digest_snapshots", "audit_log"):
                 conn.execute(f"DELETE FROM {table} WHERE user_id = ?", (user_id,))
             conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
@@ -890,6 +903,68 @@ class Store:
                 "change_pct = excluded.change_pct, "
                 "updated_at = CURRENT_TIMESTAMP",
                 (user_id, symbol, change_pct))
+
+    # -- fundamental-value alerts ---------------------------------------------------
+    def fund_alerts(self, user_id, active_only=False):
+        sql = ("SELECT id, symbol, metric, threshold, direction, active, "
+               "last_value, triggered_at, created_at FROM fundamental_alerts "
+               "WHERE user_id = ?")
+        if active_only:
+            sql += " AND active = 1"
+        sql += " ORDER BY id DESC"
+        with self._connect() as conn:
+            rows = [dict(r) for r in conn.execute(sql, (user_id,))]
+        for r in rows:
+            r["active"] = bool(r["active"])
+        return rows
+
+    def all_active_fund_alerts(self):
+        with self._connect() as conn:
+            rows = [dict(r) for r in conn.execute(
+                "SELECT id, user_id, symbol, metric, threshold, direction, "
+                "last_value FROM fundamental_alerts WHERE active = 1 ORDER BY id")]
+        return rows
+
+    def fund_alert(self, fid):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT id, user_id, symbol, metric, threshold, direction, active, "
+                "last_value, triggered_at, created_at FROM fundamental_alerts "
+                "WHERE id = ?", (fid,)).fetchone()
+        if row is None:
+            return None
+        out = dict(row)
+        out["active"] = bool(out["active"])
+        return out
+
+    def create_fund_alert(self, user_id, symbol, metric, threshold, direction,
+                          last_value=None):
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO fundamental_alerts "
+                "(user_id, symbol, metric, threshold, direction, last_value) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (user_id, symbol, metric, threshold, direction, last_value))
+            fid = cur.lastrowid
+        return self.fund_alert(fid)
+
+    def fund_alert_update(self, fid, last_value, triggered=False):
+        with self._connect() as conn:
+            if triggered:
+                conn.execute(
+                    "UPDATE fundamental_alerts SET last_value = ?, active = 0, "
+                    "triggered_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (last_value, fid))
+            else:
+                conn.execute(
+                    "UPDATE fundamental_alerts SET last_value = ? WHERE id = ?",
+                    (last_value, fid))
+
+    def delete_fund_alert(self, fid, user_id):
+        with self._connect() as conn:
+            conn.execute(
+                "DELETE FROM fundamental_alerts WHERE id = ? AND user_id = ?",
+                (fid, user_id))
 
     def alert_reactivate(self, alert_id):
         with self._connect() as conn:

@@ -104,7 +104,37 @@ document.querySelector("#tplDelete").addEventListener("click", async () => {
   msg.textContent = "Template deleted.";
   loadTemplates();
 });
+async function loadFundAlerts() {
+  try {
+    const rows = await (await fetch("/api/fundamental-alerts")).json();
+    document.querySelector("#fundAlertRows").innerHTML = Array.isArray(rows) && rows.length
+      ? rows.map((a) => `<tr><td><a href="/stock/${a.symbol}">${a.symbol}</a></td>
+          <td>${a.metric}</td><td>${a.direction} ${a.threshold}</td>
+          <td>${a.last_value ?? "—"}</td>
+          <td>${a.triggered_at ? "Triggered" : a.active ? "Watching" : "Inactive"}</td>
+          <td><button data-funddel="${a.id}">Delete</button></td></tr>`).join("")
+      : "<tr><td colspan='6'>No fundamental alerts.</td></tr>";
+  } catch { /* best-effort */ }
+}
+document.querySelector("#fundAlertForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const data = Object.fromEntries(new FormData(e.target));
+  data.symbol = (data.symbol || "").toUpperCase();
+  data.threshold = parseFloat(data.threshold);
+  const res = await fetch("/api/fundamental-alerts", { method: "POST",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+  document.querySelector("#fundAlertMsg").textContent =
+    res.ok ? "Fundamental alert created." : (await res.json()).error;
+  if (res.ok) loadFundAlerts();
+});
+document.querySelector("#fundAlertRows").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-funddel]");
+  if (!b) return;
+  await fetch(`/api/fundamental-alerts/${b.dataset.funddel}`, { method: "DELETE" });
+  loadFundAlerts();
+});
 loadSymbols();
 loadTemplates();
+loadFundAlerts();
 load();
 setInterval(load, 10000);

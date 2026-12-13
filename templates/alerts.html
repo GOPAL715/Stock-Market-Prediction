@@ -35,5 +35,25 @@ Use “Reactivate” to arm it again.</p>
   <thead><tr><th>Symbol</th><th>Condition</th><th>Current</th><th>Distance %</th><th>Status</th><th>Note</th><th></th></tr></thead>
   <tbody id="rows"><tr><td colspan="7">Loading…</td></tr></tbody>
 </table>
+
+<h2>Fundamental alerts</h2>
+<form id="fundAlertForm" class="inline-form">
+  <input name="symbol" list="symbols" placeholder="Symbol" required>
+  <select name="metric">
+    <option value="pe">P/E ratio</option>
+    <option value="target_upside">Analyst upside %</option>
+  </select>
+  <select name="direction">
+    <option value="above">Crosses above</option>
+    <option value="below">Crosses below</option>
+  </select>
+  <label>Threshold <input name="threshold" type="number" step="any" required></label>
+  <button type="submit">Create fundamental alert</button>
+</form>
+<p id="fundAlertMsg" class="muted"></p>
+<table class="stocks">
+  <thead><tr><th>Symbol</th><th>Metric</th><th>Threshold</th><th>Last value</th><th>Status</th><th></th></tr></thead>
+  <tbody id="fundAlertRows"><tr><td colspan="6">Loading…</td></tr></tbody>
+</table>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='js/alerts.js') }}"></script>{% endblock %}

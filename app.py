@@ -295,6 +295,64 @@ def create_app(db_path=None, market=None, start_live=True,
                 return True
         return False
 
+    def fundamental_metric(symbol, metric):
+        fund = fund_data.get(symbol) or {}
+        if metric == "pe":
+            return fund.get("pe_ratio")
+        if metric == "target_upside":
+            quote = market.get(symbol)
+            if fund.get("target_mean") and quote and quote["price"]:
+                return round((fund["target_mean"] / quote["price"] - 1) * 100, 2)
+        return None
+
+    _fund_alert_state = {"running": False, "at": 0.0}
+
+    def maybe_check_fundamental_alerts(force=False, threaded=False):
+        """Hourly: fire fundamental alerts when their metric crosses the
+        threshold in the configured direction (one-shot, then inactive)."""
+        if _fund_alert_state["running"]:
+            return False
+        now = time.time()
+        if not force and now - _fund_alert_state["at"] < 3600:
+            return False
+        _fund_alert_state["at"] = now
+
+        def work():
+            try:
+                for alert in store.all_active_fund_alerts():
+                    value = fundamental_metric(alert["symbol"], alert["metric"])
+                    if value is None:
+                        continue
+                    prev = alert.get("last_value")
+                    if prev is None:
+                        store.fund_alert_update(alert["id"], value)
+                        continue
+                    thr = alert["threshold"]
+                    crossed = (alert["direction"] == "above" and prev < thr <= value) \
+                        or (alert["direction"] == "below" and prev > thr >= value)
+                    if crossed:
+                        notify_user(
+                            alert["user_id"], "fundamental_alert",
+                            f"{alert['symbol']} {alert['metric']} crossed "
+                            f"{alert['direction']} {thr}: now {value}",
+                            f"{alert['metric']} on {alert['symbol']} is {value} "
+                            f"(threshold {thr}).",
+                            link=f"/stock/{alert['symbol']}")
+                        store.fund_alert_update(alert["id"], value, triggered=True)
+                    else:
+                        store.fund_alert_update(alert["id"], value)
+            except Exception:
+                pass
+            finally:
+                _fund_alert_state["running"] = False
+
+        if threaded:
+            _fund_alert_state["running"] = True
+            threading.Thread(target=work, daemon=True).start()
+        else:
+            work()
+        return True
+
     def maybe_refresh_fundamentals(force=False, threaded=False):
         """Refresh fundamentals when missing/stale (>24h). Background ticks
         run it on a thread so a ~20s Yahoo fetch never stalls the loop."""
@@ -762,6 +820,7 @@ def create_app(db_path=None, market=None, start_live=True,
         maybe_precompute_relative(threaded=True)
         maybe_check_signal_flips(threaded=True)
         maybe_daily_digest()
+        maybe_check_fundamental_alerts(threaded=True)
         maybe_daily_backup(threaded=True)
         maybe_check_target_alerts(threaded=True)
 
@@ -2159,6 +2218,7 @@ def create_app(db_path=None, market=None, start_live=True,
 
     app.config["PRECOMPUTE_RELATIVE"] = maybe_precompute_relative
     app.config["CHECK_SIGNAL_FLIPS"] = maybe_check_signal_flips
+    app.config["CHECK_FUNDAMENTAL_ALERTS"] = maybe_check_fundamental_alerts
     app.config["DAILY_DIGEST"] = maybe_daily_digest
     app.config["DAILY_BACKUP"] = maybe_daily_backup
     app.config["CHECK_TARGET_ALERTS"] = maybe_check_target_alerts
@@ -2939,6 +2999,8 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Alerts", "GET/POST", "/api/alert-templates", "Reusable alert configurations"),
         ("Alerts", "DELETE", "/api/alert-templates/<int:tpl_id>", "Delete template"),
         ("Alerts", "POST", "/api/alert-templates/<int:tpl_id>/apply", "Create alert from template"),
+        ("Alerts", "GET/POST", "/api/fundamental-alerts", "P/E & analyst-upside crossing alerts"),
+        ("Alerts", "DELETE", "/api/fundamental-alerts/<int:fid>", "Delete fundamental alert"),
         ("Notifications", "GET", "/api/notifications?unread=&limit=&offset=", "Notification center feed"),
         ("Notifications", "POST", "/api/notifications/<int:nid>/read", "Mark one read"),
         ("Notifications", "POST", "/api/notifications/read-all", "Mark all read"),
@@ -3249,6 +3311,40 @@ def create_app(db_path=None, market=None, start_live=True,
                 if r["symbol"] == symbol.upper()]
         return jsonify(symbol=symbol.upper(), horizon_days=horizon,
                        history=prediction_history_rows(rows, horizon))
+
+    # -- API: fundamental-value alerts ---------------------------------------------------
+    @app.get("/api/fundamental-alerts")
+    def api_fund_alerts():
+        return jsonify(store.fund_alerts(current_user_id()))
+
+    @app.post("/api/fundamental-alerts")
+    def api_fund_alert_create():
+        data = request.get_json(silent=True) or {}
+        symbol = str(data.get("symbol", "")).upper()
+        metric = str(data.get("metric", "")).lower()
+        direction = str(data.get("direction", "")).lower()
+        if not market.has(symbol):
+            return jsonify(error="Unknown symbol"), 400
+        if metric not in ("pe", "target_upside"):
+            return jsonify(error="metric must be pe or target_upside"), 400
+        if direction not in ("above", "below"):
+            return jsonify(error="direction must be above or below"), 400
+        try:
+            threshold = float(data["threshold"])
+        except (KeyError, TypeError, ValueError):
+            return jsonify(error="threshold (number) is required"), 400
+        row = store.create_fund_alert(
+            current_user_id(), symbol, metric, threshold, direction,
+            last_value=fundamental_metric(symbol, metric))
+        return jsonify(row), 201
+
+    @app.delete("/api/fundamental-alerts/<int:fid>")
+    def api_fund_alert_delete(fid):
+        row = store.fund_alert(fid)
+        if row is None or row["user_id"] != current_user_id():
+            return jsonify(error="Unknown fundamental alert"), 404
+        store.delete_fund_alert(fid, current_user_id())
+        return jsonify(id=fid, removed=True)
 
     @app.errorhandler(404)
     def not_found(_err):
