@@ -194,8 +194,10 @@ document.querySelector("#portOptBtn").addEventListener("click", async () => {
     : r.period != null && r.mult != null ? `BB${r.period} ${r.mult}σ`
     : r.signal != null ? `${r.fast}/${r.slow}/${r.signal}`
     : `${r.fast}/${r.slow}`;
+  const rankLabel = d.sort === "robust" ? "worse of train/test (robust)"
+    : `train ${d.sort === "sortino" ? "Sortino" : d.sort === "calmar" ? "Calmar" : d.sort === "sharpe" ? "Sharpe" : "return"}`;
   out.innerHTML = Object.entries(d.by_currency || {}).map(([cur, g]) => `
-    <h3>${cur} — top by train half</h3>
+    <h3>${cur} — top by ${rankLabel}</h3>
     <table class="stocks"><thead><tr><th>Params</th><th>Train ${d.sort === "sortino" ? "Sortino" : d.sort === "calmar" ? "Calmar" : "Sharpe"}</th><th>Train %</th><th>Test %</th><th>Full %</th></tr></thead>
     <tbody>${(g.top || []).map((r) => `<tr><td>${label(r)}</td><td>${d.sort === "sortino" ? (r.train_sortino ?? "—") : d.sort === "calmar" ? (r.train_calmar ?? "—") : (r.train_sharpe ?? "—")}</td>
       <td class="${r.train_return_pct >= 0 ? "up" : "down"}">${sign(r.train_return_pct)}%</td>
