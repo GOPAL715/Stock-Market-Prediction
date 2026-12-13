@@ -211,11 +211,13 @@ app.py            Flask app factory, pages + JSON API
 market.py         Ticker universe (US + India), seeded history, live ticks
 prediction.py     Forecast ensemble (drift/linear/AR1/momentum/fastmom, per-horizon weights) + backtest + RSI/SMA
 realdata.py       Yahoo Finance (yfinance) fetch + SQLite price cache (price_history)
-fundamentals.py   Market cap/P/E/dividend-yield fetch + SQLite cache
-db.py             SQLite store (watchlist + holdings + alerts)
+fundamentals.py   Yahoo fetch+cache: fundamentals, earnings (+surprises), dividends, news, options summary/chains, IV snapshots
+backtest.py       SMA/RSI/MACD/Bollinger backtests + split-half optimizers (shared runner, fees/slippage)
+db.py             SQLite store (watchlist + holdings + alerts + notifications + snapshots + users)
 alerts.py         Alert condition/distance/status evaluation logic
-tracking.py       Prediction logging, walk-forward backfill, accuracy scoring
-auth.py           PBKDF2 password hashing
+tracking.py       Prediction logging, walk-forward backfill, accuracy/calibration scoring, digest/portfolio analytics
+planner.py        SIP / goal planner math
+auth.py           PBKDF2 password hashing, API keys, VAPID keypairs
 Dockerfile        Production image (gunicorn, 1 worker)
 templates/        base / index / stock / portfolio / predictions / alerts / screener / accuracy / login / register pages
 static/css|js/    Styles, market, predictions & screener tables, chart, stock & portfolio pages
