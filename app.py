@@ -13,6 +13,7 @@ import io
 import json
 import math
 import os
+import queue
 import urllib.request
 import re
 from zoneinfo import ZoneInfo
@@ -256,6 +257,20 @@ def create_app(db_path=None, market=None, start_live=True,
             "img-src 'self' data:")
         return resp
 
+    _stream_subscribers = set()
+    _stream_lock = threading.Lock()
+
+    def _publish_event(payload, user_id=None):
+        with _stream_lock:
+            subs = list(_stream_subscribers)
+        for q, uid in subs:
+            if user_id is not None and uid not in (None, user_id):
+                continue
+            try:
+                q.put_nowait(payload)
+            except queue.Full:
+                pass
+
     def _fire_webhook(user_id, payload):
         url = store.get_setting(user_id, "webhook_url", "")
         if not url:
@@ -291,6 +306,10 @@ def create_app(db_path=None, market=None, start_live=True,
                 "user_id": user_id,
                 "occurred_at": datetime.now().isoformat(timespec="seconds"),
             })
+            _publish_event({
+                "type": "notification", "kind": kind, "title": title,
+                "body": body, "link": link, "user_id": user_id,
+            }, user_id=user_id)
 
     def flush_pending(user_id):
         rows = store.pending(user_id)
@@ -932,6 +951,7 @@ def create_app(db_path=None, market=None, start_live=True,
         maybe_check_signal_flips(threaded=True)
         maybe_daily_digest()
         maybe_check_fundamental_alerts(threaded=True)
+        _publish_event({"type": "tick"})
         maybe_daily_backup(threaded=True)
         maybe_check_target_alerts(threaded=True)
 
@@ -3155,6 +3175,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Market", "GET", "/api/stocks/<symbol>/history?range=&format=&agg=", "Close or OHLC series (agg=week|month)"),
         ("Market", "GET", "/api/indices", "Headline indices + USD/INR (cached 5m)"),
         ("Market", "GET", "/api/market-status", "US/India open-closed status (weekend/holiday-aware)"),
+        ("Market", "GET", "/api/stream", "SSE live stream (tick + notification events)"),
         ("Market", "GET", "/api/market-breadth?market=", "Breadth stats overall + by sector"),
         ("Market", "GET", "/api/correlations?market=&lookback=", "Pairwise return correlations"),
         ("Comparison", "GET", "/api/compare?symbols=&range=", "Normalized multi-symbol series + returns"),
@@ -3615,6 +3636,33 @@ def create_app(db_path=None, market=None, start_live=True,
         dated = {s: market.dated_closes(s) for s in symbols}
         return jsonify(**maturing_schedule(rows, dated, within_days=within))
 
+    @app.get("/api/stream")
+    def api_stream():
+        q = queue.Queue(maxsize=100)
+        uid = current_user_id()
+        with _stream_lock:
+            _stream_subscribers.add((q, uid))
+
+        def gen():
+            try:
+                yield f"event: connected\ndata: {json.dumps({'user_id': uid})}\n\n"
+                while True:
+                    try:
+                        payload = q.get(timeout=15)
+                    except queue.Empty:
+                        yield ": heartbeat\n\n"
+                        continue
+                    yield (f"event: {payload.get('type', 'message')}\n"
+                           f"data: {json.dumps(payload)}\n\n")
+            finally:
+                with _stream_lock:
+                    _stream_subscribers.discard((q, uid))
+
+        return Response(gen(), mimetype="text/event-stream", headers={
+            "Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+    app.config["PUBLISH_EVENT"] = _publish_event
+
     @app.errorhandler(404)
     def not_found(_err):
         if request.path.startswith("/api/"):
@@ -3638,4 +3686,4 @@ if __name__ == "__main__":
     # available, simulated fallback per symbol).
     mode = os.environ.get("STOCK_MARKET_MODE", "auto")
     app = create_app(market_mode=mode)
-    app.run(debug=True, port=5000)
+    app.run(debug=True, port=5000, threaded=True)

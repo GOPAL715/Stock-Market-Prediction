@@ -213,6 +213,7 @@ loadBreadth();
 loadIndices();
 loadEarningsStrip();
 setInterval(load, 5000);
+window.addEventListener("stocktick", load);
 setInterval(loadDigest, 60000);
 setInterval(loadBreadth, 300000);
 setInterval(loadIndices, 300000);
