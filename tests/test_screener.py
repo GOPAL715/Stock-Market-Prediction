@@ -213,6 +213,31 @@ class TestScreenerApi(unittest.TestCase):
         self.assertEqual(known, sorted(known, reverse=True))
         self.assertEqual(vals[:len(known)], known)
 
+    def test_last_surprise_sort(self):
+        def fake_earnings(sc):
+            return {"AAPL": {"next_earnings_date": "2027-01-29",
+                             "eps_estimate": 1.5, "last_earnings_date": "2026-10-29",
+                             "last_surprise_pct": 8.25, "avg_abs_surprise_pct": 6.5},
+                    "MSFT": {"next_earnings_date": "2027-01-28",
+                             "eps_estimate": 3.0, "last_earnings_date": "2026-10-28",
+                             "last_surprise_pct": -3.1,
+                             "avg_abs_surprise_pct": 5.0}}
+
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        client = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                            auth_required=False,
+                            earnings_fetcher=fake_earnings).test_client()
+        client.post("/api/earnings/refresh?market=US")
+        data = client.get("/api/screener?sort=last_eps_surprise_pct").get_json()
+        by_sym = {r["symbol"]: r for r in data["results"]}
+        self.assertEqual(by_sym["AAPL"]["last_eps_surprise_pct"], 8.25)
+        self.assertEqual(by_sym["MSFT"]["last_eps_surprise_pct"], -3.1)
+        known = [r["last_eps_surprise_pct"] for r in data["results"]
+                 if r["last_eps_surprise_pct"] is not None]
+        self.assertEqual(known, sorted(known, reverse=True))
+        self.assertEqual(data["results"][0]["symbol"], "AAPL")
+
     def test_screener_page_loads(self):
         self.assertEqual(self.client.get("/screener").status_code, 200)
         js = self.client.get("/static/js/screener.js").get_data(as_text=True)

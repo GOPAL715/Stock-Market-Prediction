@@ -639,6 +639,11 @@ async function loadEarnEvents() {
       for (const [x, y] of pairs) { cov += (x - mx) * (y - my); vx += (x - mx) ** 2; vy += (y - my) ** 2; }
       if (vx > 0 && vy > 0) corrTxt = ` · surprise→reaction corr ${(cov / Math.sqrt(vx * vy)).toFixed(2)} (n=${pairs.length})`;
     }
+    const driftOf = (rows_) => rows_.length
+      ? (rows_.reduce((s, e) => s + e.drift5_pct, 0) / rows_.length).toFixed(2) : null;
+    const posDrift = driftOf((d.events || []).filter((e) => surMap[e.date] > 0 && e.drift5_pct != null));
+    const negDrift = driftOf((d.events || []).filter((e) => surMap[e.date] < 0 && e.drift5_pct != null));
+    if (posDrift != null && negDrift != null) corrTxt += ` · post-earnings drift after beats ${sign(+posDrift)}% vs misses ${sign(+negDrift)}%`;
     document.querySelector("#earnEvents").innerHTML = rows.length ? `
       <h3>Earnings reactions (last ${rows.length})</h3>
       ${st?.count ? `<p class="muted">Avg reaction ${sign(st.avg_reaction_pct)}% · avg |reaction| ${st.avg_abs_reaction_pct}% · avg 5d drift ${st.avg_drift5_pct == null ? "—" : sign(st.avg_drift5_pct) + "%"} · positive ${st.positive_rate_pct}% of ${st.count}${corrTxt}</p>` : ""}
