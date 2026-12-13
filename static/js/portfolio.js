@@ -196,8 +196,8 @@ document.querySelector("#portOptBtn").addEventListener("click", async () => {
     : `${r.fast}/${r.slow}`;
   out.innerHTML = Object.entries(d.by_currency || {}).map(([cur, g]) => `
     <h3>${cur} — top by train half</h3>
-    <table class="stocks"><thead><tr><th>Params</th><th>Train Sharpe</th><th>Train %</th><th>Test %</th><th>Full %</th></tr></thead>
-    <tbody>${(g.top || []).map((r) => `<tr><td>${label(r)}</td><td>${r.train_sharpe ?? "—"}</td>
+    <table class="stocks"><thead><tr><th>Params</th><th>Train ${d.sort === "sortino" ? "Sortino" : d.sort === "calmar" ? "Calmar" : "Sharpe"}</th><th>Train %</th><th>Test %</th><th>Full %</th></tr></thead>
+    <tbody>${(g.top || []).map((r) => `<tr><td>${label(r)}</td><td>${d.sort === "sortino" ? (r.train_sortino ?? "—") : d.sort === "calmar" ? (r.train_calmar ?? "—") : (r.train_sharpe ?? "—")}</td>
       <td class="${r.train_return_pct >= 0 ? "up" : "down"}">${sign(r.train_return_pct)}%</td>
       <td class="${r.test_return_pct >= 0 ? "up" : "down"}">${sign(r.test_return_pct)}%</td>
       <td class="${r.full_return_pct >= 0 ? "up" : "down"}">${sign(r.full_return_pct)}%</td></tr>`).join("")}</tbody></table>
