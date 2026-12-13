@@ -2582,26 +2582,61 @@ def create_app(db_path=None, market=None, start_live=True,
         return jsonify(id=preset_id, removed=True)
 
     # -- API: backtest simulator ---------------------------------------------------------
+    def _backtest_params(get):
+        try:
+            fast = int(get("fast", 20))
+            slow = int(get("slow", 50))
+            fee = float(get("fee", 0.1))
+        except (TypeError, ValueError):
+            return None, (jsonify(error="fast/slow must be integers, fee a number"), 400)
+        if not (2 <= fast < slow <= 250):
+            return None, (jsonify(error="Require 2 <= fast < slow <= 250"), 400)
+        if not 0 <= fee <= 5:
+            return None, (jsonify(error="fee must be between 0 and 5 (%)"), 400)
+        return (fast, slow, fee), None
+
     @app.get("/api/stocks/<symbol>/backtest")
     def api_backtest(symbol):
         if not market.has(symbol.upper()):
             return jsonify(error="Unknown symbol"), 404
-        try:
-            fast = int(request.args.get("fast", 20))
-            slow = int(request.args.get("slow", 50))
-            fee = float(request.args.get("fee", 0.1))
-        except ValueError:
-            return jsonify(error="fast/slow must be integers, fee a number"), 400
-        if not (2 <= fast < slow <= 250):
-            return jsonify(error="Require 2 <= fast < slow <= 250"), 400
-        if not 0 <= fee <= 5:
-            return jsonify(error="fee must be between 0 and 5 (%)"), 400
+        parsed, err = _backtest_params(request.args.get)
+        if err:
+            return err
+        fast, slow, fee = parsed
         try:
             result = sma_crossover(market.dated_closes(symbol.upper()),
                                    fast=fast, slow=slow, fee_pct=fee)
         except ValueError as exc:
             return jsonify(error=str(exc)), 400
         return jsonify(symbol=symbol.upper(), **result)
+
+    @app.post("/api/stocks/<symbol>/backtest/save")
+    def api_backtest_save(symbol):
+        if not market.has(symbol.upper()):
+            return jsonify(error="Unknown symbol"), 404
+        data = request.get_json(silent=True) or {}
+        parsed, err = _backtest_params(lambda k, d=None: data.get(k, d))
+        if err:
+            return err
+        fast, slow, fee = parsed
+        try:
+            result = sma_crossover(market.dated_closes(symbol.upper()),
+                                   fast=fast, slow=slow, fee_pct=fee)
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        row = store.save_backtest(current_user_id(), symbol.upper(), fast, slow, fee, result)
+        return jsonify(row), 201
+
+    @app.get("/api/backtests")
+    def api_backtests_list():
+        return jsonify(store.backtests(current_user_id()))
+
+    @app.delete("/api/backtests/<int:bid>")
+    def api_backtest_delete(bid):
+        if store.backtest(bid, current_user_id()) is None:
+            return jsonify(error="Unknown saved backtest"), 404
+        store.delete_backtest(bid, current_user_id())
+        return jsonify(id=bid, removed=True)
 
     # -- API: data quality -------------------------------------------------------------
     @app.get("/api/data-quality")
@@ -2990,6 +3025,9 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Predictions", "GET", "/api/stocks/<symbol>/prediction-history?horizon=", "Logged forecast history for a symbol"),
         ("Predictions", "GET", "/api/screener?...", "Filter by signal/RSI/sector/fundamentals/earnings"),
         ("Predictions", "GET", "/api/stocks/<symbol>/backtest?fast=&slow=&fee=", "SMA-crossover backtest"),
+        ("Predictions", "POST", "/api/stocks/<symbol>/backtest/save", "Run and save a backtest"),
+        ("Predictions", "GET", "/api/backtests", "List saved backtests"),
+        ("Predictions", "DELETE", "/api/backtests/<int:bid>", "Delete saved backtest"),
         ("Predictions", "GET", "/api/stocks/<symbol>/backtest/optimize", "Split-half SMA parameter search"),
         ("Accuracy", "GET", "/api/prediction-accuracy?market=&source=&horizon=", "Score logged forecasts vs actuals"),
         ("Accuracy", "GET", "/api/model-accuracy?market=", "Per-model accuracy at backfill origins"),

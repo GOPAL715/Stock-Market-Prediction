@@ -134,6 +134,15 @@ CREATE TABLE IF NOT EXISTS fundamental_alerts (
     triggered_at TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS saved_backtests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL DEFAULT 0,
+    symbol TEXT NOT NULL,
+    fast INTEGER NOT NULL, slow INTEGER NOT NULL, fee REAL NOT NULL,
+    final_value REAL, total_return_pct REAL, buyhold_return_pct REAL,
+    max_drawdown_pct REAL, n_trades INTEGER,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 CREATE TABLE IF NOT EXISTS alert_templates (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL DEFAULT 0,
@@ -353,7 +362,7 @@ class Store:
                           "notifications", "pending_digest", "screener_presets",
                           "user_settings", "signal_state", "api_keys",
                           "analyst_target_state", "prediction_state",
-                          "fundamental_alerts",
+                          "fundamental_alerts", "saved_backtests",
                           "prediction_log", "digest_snapshots", "audit_log"):
                 conn.execute(f"DELETE FROM {table} WHERE user_id = ?", (user_id,))
             conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
@@ -965,6 +974,38 @@ class Store:
             conn.execute(
                 "DELETE FROM fundamental_alerts WHERE id = ? AND user_id = ?",
                 (fid, user_id))
+
+    # -- saved backtests ---------------------------------------------------------
+    def save_backtest(self, user_id, symbol, fast, slow, fee, result):
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO saved_backtests (user_id, symbol, fast, slow, fee, "
+                "final_value, total_return_pct, buyhold_return_pct, "
+                "max_drawdown_pct, n_trades) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (user_id, symbol, fast, slow, fee, result.get("final_value"),
+                 result.get("total_return_pct"), result.get("buyhold_return_pct"),
+                 result.get("max_drawdown_pct"), result.get("n_trades")))
+            bid = cur.lastrowid
+        return self.backtest(bid, user_id)
+
+    def backtest(self, bid, user_id):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM saved_backtests WHERE id = ? AND user_id = ?",
+                (bid, user_id)).fetchone()
+        return dict(row) if row else None
+
+    def backtests(self, user_id):
+        with self._connect() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT * FROM saved_backtests WHERE user_id = ? ORDER BY id DESC",
+                (user_id,))]
+
+    def delete_backtest(self, bid, user_id):
+        with self._connect() as conn:
+            conn.execute(
+                "DELETE FROM saved_backtests WHERE id = ? AND user_id = ?",
+                (bid, user_id))
 
     def alert_reactivate(self, alert_id):
         with self._connect() as conn:

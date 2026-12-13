@@ -101,5 +101,25 @@ class TestPortfolioOptimize(unittest.TestCase):
         self.assertEqual(c.get("/api/portfolio/backtest/optimize?fee=9").status_code, 400)
 
 
+    def test_save_list_delete_backtest(self):
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        self.client = create_app(db_path=f.name, market=MarketEngine(),
+                                 start_live=False, auth_required=False).test_client()
+        res = self.client.post("/api/stocks/AAPL/backtest/save",
+                               json={"fast": 10, "slow": 30, "fee": 0.1})
+        self.assertEqual(res.status_code, 201, res.get_json())
+        row = res.get_json()
+        self.assertEqual(row["symbol"], "AAPL")
+        listed = self.client.get("/api/backtests").get_json()
+        self.assertEqual(len(listed), 1)
+        self.assertEqual(self.client.post("/api/stocks/AAPL/backtest/save",
+                                          json={"fast": 50, "slow": 10}).status_code, 400)
+        self.assertEqual(self.client.delete(
+            f"/api/backtests/{row['id']}").status_code, 200)
+        self.assertEqual(self.client.get("/api/backtests").get_json(), [])
+        self.assertEqual(self.client.delete("/api/backtests/9999").status_code, 404)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -244,6 +244,29 @@ async function loadBacktest() {
 document.querySelector("#backtestForm").addEventListener("submit", (e) => {
   e.preventDefault(); loadBacktest();
 });
+async function loadSavedBacktests() {
+  try {
+    const rows = await (await fetch("/api/backtests")).json();
+    const mine = (Array.isArray(rows) ? rows : []).filter((b) => b.symbol === symbol);
+    document.querySelector("#savedBacktests").innerHTML = mine.length
+      ? `<strong>Saved runs:</strong> ` + mine.map((b) =>
+          `${b.fast}/${b.slow} → ${sign(b.total_return_pct)}% ` +
+          `(<button data-delbt="${b.id}">delete</button>)`).join(" · ")
+      : "";
+  } catch { /* saved list is best-effort */ }
+}
+document.querySelector("#saveBacktestBtn").addEventListener("click", async () => {
+  const data = Object.fromEntries(new FormData(document.querySelector("#backtestForm")));
+  await fetch(`/api/stocks/${symbol}/backtest/save`, { method: "POST",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+  loadSavedBacktests();
+});
+document.querySelector("#savedBacktests").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-delbt]");
+  if (!b) return;
+  await fetch(`/api/backtests/${b.dataset.delbt}`, { method: "DELETE" });
+  loadSavedBacktests();
+});
 document.querySelector("#optimizeBtn").addEventListener("click", async () => {
   const fee = document.querySelector("#backtestForm [name=fee]").value;
   const out = document.querySelector("#optResults");
@@ -406,5 +429,5 @@ async function loadPredHistory() {
   } catch { /* history chart is best-effort */ }
 }
 
-Promise.all([loadQuote(), loadPrediction()]).then(() => Promise.all([loadChart(), loadFundamentals(), loadBacktest(), loadNews(), loadPeers(), loadPredHistory()]));
+Promise.all([loadQuote(), loadPrediction()]).then(() => Promise.all([loadChart(), loadFundamentals(), loadBacktest(), loadNews(), loadPeers(), loadPredHistory(), loadSavedBacktests()]));
 setInterval(loadQuote, 5000);
