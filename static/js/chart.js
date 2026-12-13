@@ -51,7 +51,7 @@ function _drawVolume(ctx, series, xCenter, barW, top, bottom) {
   });
 }
 
-function drawChart(canvas, series, onHover, forecast, smaLines, fan) {
+function drawChart(canvas, series, onHover, forecast, smaLines, fan, markers) {
   const ctx = canvas.getContext("2d");
   const W = canvas.width, H = canvas.height;
   const values = series.map((p) => p.close);
@@ -126,16 +126,27 @@ function drawChart(canvas, series, onHover, forecast, smaLines, fan) {
     ctx.fillText("forecast →", x(values.length) + 4, y(fc[fc.length - 1]) - 8);
   }
 
+  (markers || []).forEach((m) => {
+    if (m.index == null || m.index < 0 || m.index >= all.length) return;
+    const xx = x(m.index);
+    ctx.strokeStyle = m.color || "#f85149";
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.moveTo(xx, PAD.t); ctx.lineTo(xx, mainBottom); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = m.color || "#f85149"; ctx.font = "12px system-ui";
+    ctx.fillText(m.label || "", xx + 4, PAD.t + 12);
+  });
+
   canvas.onmousemove = (e) => {
     const rect = canvas.getBoundingClientRect(), sx = (e.clientX - rect.left) * (W / rect.width);
     const i = Math.max(0, Math.min(values.length - 1,
       Math.round(((sx - PAD.l) / (W - PAD.l - PAD.r)) * (all.length - 1))));
-    drawChart(canvas, series, onHover, fc, smaLines, fan);
+    drawChart(canvas, series, onHover, fc, smaLines, fan, markers);
     ctx.beginPath(); ctx.arc(x(i), y(values[i]), 4, 0, Math.PI * 2);
     ctx.fillStyle = color; ctx.fill();
     onHover && onHover(series[i]);
   };
-  canvas.onmouseleave = () => { drawChart(canvas, series, null, fc, smaLines, fan); onHover && onHover(null); };
+  canvas.onmouseleave = () => { drawChart(canvas, series, null, fc, smaLines, fan, markers); onHover && onHover(null); };
 }
 
 function drawCandles(canvas, series, onHover, smaLines) {

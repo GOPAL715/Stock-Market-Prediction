@@ -3,7 +3,7 @@ const symbol = location.pathname.split("/").pop();
 const fmt = (n, cur) =>
   new Intl.NumberFormat("en", { style: "currency", currency: cur || "USD", maximumFractionDigits: 2 }).format(n);
 const sign = (n) => (n >= 0 ? "+" : "") + n.toFixed(2);
-let range = "1M", quote = null, forecastPath = [], fanData = [];
+let range = "1M", quote = null, forecastPath = [], fanData = [], earnDaysTo = null;
 let chartType = "line";
 
 function smaValues(closes, period) {
@@ -109,7 +109,10 @@ async function loadChart() {
     const fc = range === "1D" ? null : forecastPath.slice(0, 30);
     const fan = (range !== "1D" && document.querySelector("#fanToggle")?.checked)
       ? fanData.slice(0, 30) : null;
-    drawChart(canvas, series, hover, fc, smaLines, fan);
+    const markers = (fc && earnDaysTo != null && earnDaysTo >= 0)
+      ? [{ index: series.length + Math.min(earnDaysTo, fc.length), label: "earnings", color: "#f85149" }]
+      : [];
+    drawChart(canvas, series, hover, fc, smaLines, fan, markers);
   }
   const rsiCanvas = document.querySelector("#rsiChart");
   const showRsi = document.querySelector("#indRsiToggle")?.checked;
@@ -151,6 +154,7 @@ async function loadPrediction() {
   const p = await (await fetch(`/api/stocks/${symbol}/prediction`)).json();
   forecastPath = p.forecast_path || [];
   fanData = p.monte_carlo_fan || [];
+  earnDaysTo = p.earnings?.days_to ?? null;
   const sigCls = p.signal === "Bullish" ? "up" : p.signal === "Bearish" ? "down" : "";
   const ind = p.indicators, bt = p.backtest.ensemble;
   document.querySelector("#prediction").innerHTML = `
