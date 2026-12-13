@@ -126,7 +126,7 @@ CREATE TABLE IF NOT EXISTS fundamental_alerts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL DEFAULT 0,
     symbol TEXT NOT NULL,
-    metric TEXT NOT NULL CHECK (metric IN ('pe', 'target_upside')),
+    metric TEXT NOT NULL CHECK (metric IN ('pe', 'target_upside', 'rsi', 'mtf_score', 'news_sentiment', 'iv_percentile')),
     threshold REAL NOT NULL,
     direction TEXT NOT NULL CHECK (direction IN ('above', 'below')),
     active INTEGER NOT NULL DEFAULT 1,
@@ -276,6 +276,31 @@ class Store:
         elif "trailing_pct" not in cols("alerts"):
             conn.execute("ALTER TABLE alerts ADD COLUMN trailing_pct REAL")
             conn.execute("ALTER TABLE alerts ADD COLUMN peak_price REAL")
+        _fund_sql = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='fundamental_alerts'"
+        ).fetchone()
+        if _fund_sql and "'rsi'" not in (_fund_sql[0] or ""):
+            # Recreate with the wider metric CHECK constraint, preserving rows.
+            _old_fcols = [c for c in (
+                "id", "user_id", "symbol", "metric", "threshold", "direction",
+                "active", "last_value", "triggered_at", "created_at")
+                if c in cols("fundamental_alerts")]
+            conn.execute("ALTER TABLE fundamental_alerts RENAME TO fundamental_alerts_old")
+            conn.execute(
+                "CREATE TABLE fundamental_alerts ("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                "user_id INTEGER NOT NULL DEFAULT 0, symbol TEXT NOT NULL, "
+                "metric TEXT NOT NULL CHECK (metric IN ('pe', 'target_upside', 'rsi', 'mtf_score', 'news_sentiment', 'iv_percentile')), "
+                "threshold REAL NOT NULL, "
+                "direction TEXT NOT NULL CHECK (direction IN ('above', 'below')), "
+                "active INTEGER NOT NULL DEFAULT 1, last_value REAL, "
+                "triggered_at TEXT, "
+                "created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
+            _fcollist = ", ".join(_old_fcols)
+            conn.execute(
+                f"INSERT OR IGNORE INTO fundamental_alerts ({_fcollist}) "
+                f"SELECT {_fcollist} FROM fundamental_alerts_old")
+            conn.execute("DROP TABLE fundamental_alerts_old")
         if "user_id" not in cols("prediction_log"):
             had_rel = "relative_change_pct" in cols("prediction_log")
             conn.execute("ALTER TABLE prediction_log RENAME TO prediction_log_old")

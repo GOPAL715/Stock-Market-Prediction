@@ -59,11 +59,12 @@
 <h2>Price prediction</h2>
 <div id="prediction"><p class="muted">Computing forecast…</p></div>
 
-<h2>Backtest simulator (SMA crossover / RSI mean-reversion)</h2>
+<h2>Backtest simulator (SMA crossover / RSI mean-reversion / MACD)</h2>
 <form id="backtestForm" class="inline-form">
   <label>Strategy <select name="strategy">
     <option value="sma">SMA crossover</option>
     <option value="rsi">RSI mean-reversion</option>
+    <option value="macd">MACD momentum</option>
   </select></label>
   <label>Fast <input name="fast" type="number" min="2" max="249" value="20"></label>
   <label>Slow <input name="slow" type="number" min="3" max="250" value="50"></label>

@@ -141,6 +141,60 @@ def rsi_mean_reversion(dated_closes, period=14, oversold=30.0, overbought=70.0,
             "overbought": overbought, **result}
 
 
+def _ema_series(values, period):
+    """EMA per bar (None until `period` values exist; SMA-seeded)."""
+    out = [None] * len(values)
+    if len(values) < period:
+        return out
+    k = 2 / (period + 1)
+    ema = sum(values[:period]) / period
+    out[period - 1] = ema
+    for i in range(period, len(values)):
+        ema = values[i] * k + ema * (1 - k)
+        out[i] = ema
+    return out
+
+
+def macd_strategy(dated_closes, fast=12, slow=26, signal=9, fee_pct=0.1,
+                  initial=100.0, max_points=500):
+    """MACD momentum: buy when MACD crosses above its signal line, sell
+    when it crosses below (evaluated at close, executed next close)."""
+    if not 2 <= fast < slow:
+        raise ValueError("Require 2 <= fast < slow")
+    if not 2 <= signal <= 50:
+        raise ValueError("signal must be between 2 and 50")
+    closes = [float(c) for _, c in dated_closes]
+    ema_fast = _ema_series(closes, fast)
+    ema_slow = _ema_series(closes, slow)
+    macd_raw = [(f - s) if (f is not None and s is not None) else None
+                for f, s in zip(ema_fast, ema_slow)]
+    first = slow - 1  # first index with a MACD value
+    sig_series = [None] * len(closes)
+    if first + signal <= len(closes):
+        seg = macd_raw[first:first + signal]
+        k = 2 / (signal + 1)
+        line = sum(seg) / signal
+        sig_series[first + signal - 1] = line
+        for i in range(first + signal, len(closes)):
+            line = macd_raw[i] * k + line * (1 - k)
+            sig_series[i] = line
+    start = first + signal - 1
+
+    def signal_at(i, position):
+        if macd_raw[i] is None or sig_series[i] is None:
+            return None
+        if macd_raw[i] > sig_series[i]:
+            return "buy"
+        if macd_raw[i] < sig_series[i]:
+            return "sell"
+        return None
+
+    result = _simulate(dated_closes, signal_at, start, fee_pct, initial,
+                       max_points, "Insufficient history for these MACD periods")
+    return {"strategy": "macd", "fast": fast, "slow": slow, "signal": signal,
+            **result}
+
+
 def optimize_sma(dated_closes, fee_pct=0.1,
                  fasts=(5, 10, 20, 30), slows=(20, 50, 100, 200)):
     """Grid-search SMA pairs on the first half (train), then report the

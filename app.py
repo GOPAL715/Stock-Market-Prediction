@@ -28,7 +28,8 @@ from flask import (Flask, Response, g, jsonify, redirect, render_template,
                    request, session, url_for)
 
 from alerts import CONDITIONS, condition_met, enrich as enrich_alert
-from backtest import optimize_sma, rsi_mean_reversion, sma_crossover
+from backtest import (macd_strategy, optimize_sma, rsi_mean_reversion,
+                      sma_crossover)
 from auth import (LoginThrottle, generate_api_key, generate_vapid_keypair,
                   hash_api_key, hash_password, verify_password)
 from db import Store
@@ -463,6 +464,24 @@ def create_app(db_path=None, market=None, start_live=True,
             quote = market.get(symbol)
             if fund.get("target_mean") and quote and quote["price"]:
                 return round((fund["target_mean"] / quote["price"] - 1) * 100, 2)
+        if metric in ("rsi", "mtf_score"):
+            try:
+                p = get_prediction(symbol)
+            except Exception:
+                return None
+            if metric == "rsi":
+                return (p.get("indicators") or {}).get("rsi_14")
+            return (p.get("multi_timeframe") or {}).get("score")
+        if metric == "news_sentiment":
+            items = (news_data.get(symbol.upper()) or {}).get("items") or []
+            sents = [i["sentiment"] for i in items if i.get("sentiment") is not None]
+            return round(sum(sents) / len(sents), 2) if sents else None
+        if metric == "iv_percentile":
+            try:
+                stats = iv_stats(fundamentals_cache.iv_history(symbol.upper()))
+            except Exception:
+                return None
+            return stats["iv_percentile_pct"] if stats["count"] >= 5 else None
         return None
 
     _fund_alert_state = {"running": False, "at": 0.0}
@@ -2852,8 +2871,25 @@ def create_app(db_path=None, market=None, start_live=True,
         if not market.has(symbol.upper()):
             return jsonify(error="Unknown symbol"), 404
         strategy = (request.args.get("strategy") or "sma").lower()
-        if strategy not in {"sma", "rsi"}:
-            return jsonify(error="strategy must be sma or rsi"), 400
+        if strategy not in {"sma", "rsi", "macd"}:
+            return jsonify(error="strategy must be sma, rsi or macd"), 400
+        if strategy == "macd":
+            try:
+                m_fast = int(request.args.get("fast", 12))
+                m_slow = int(request.args.get("slow", 26))
+                m_signal = int(request.args.get("signal", 9))
+                m_fee = float(request.args.get("fee", 0.1))
+            except (TypeError, ValueError):
+                return jsonify(error="fast/slow/signal must be integers, fee a number"), 400
+            if not 0 <= m_fee <= 5:
+                return jsonify(error="fee must be between 0 and 5 (%)"), 400
+            try:
+                result = macd_strategy(market.dated_closes(symbol.upper()),
+                                       fast=m_fast, slow=m_slow,
+                                       signal=m_signal, fee_pct=m_fee)
+            except ValueError as exc:
+                return jsonify(error=str(exc)), 400
+            return jsonify(symbol=symbol.upper(), **result)
         if strategy == "rsi":
             try:
                 period = int(request.args.get("period", 14))
@@ -3300,7 +3336,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Predictions", "GET", "/api/predictions?market=&horizon=", "Forecasts for all stocks"),
         ("Predictions", "GET", "/api/stocks/<symbol>/prediction-history?horizon=", "Logged forecast history for a symbol"),
         ("Predictions", "GET", "/api/screener?...", "Filter by signal/RSI/sector/fundamentals/earnings"),
-        ("Predictions", "GET", "/api/stocks/<symbol>/backtest?fast=&slow=&fee=&strategy=", "SMA-crossover or RSI mean-reversion backtest"),
+        ("Predictions", "GET", "/api/stocks/<symbol>/backtest?fast=&slow=&fee=&strategy=", "SMA / RSI / MACD backtest strategies"),
         ("Predictions", "POST", "/api/stocks/<symbol>/backtest/save", "Run and save a backtest"),
         ("Predictions", "GET", "/api/backtests", "List saved backtests"),
         ("Predictions", "DELETE", "/api/backtests/<int:bid>", "Delete saved backtest"),
@@ -3339,7 +3375,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Alerts", "GET/POST", "/api/alert-templates", "Reusable alert configurations"),
         ("Alerts", "DELETE", "/api/alert-templates/<int:tpl_id>", "Delete template"),
         ("Alerts", "POST", "/api/alert-templates/<int:tpl_id>/apply", "Create alert from template"),
-        ("Alerts", "GET/POST", "/api/fundamental-alerts", "P/E & analyst-upside crossing alerts"),
+        ("Alerts", "GET/POST", "/api/fundamental-alerts", "Metric crossing alerts: P/E, analyst upside, RSI, MTF score, news sentiment, IV percentile"),
         ("Alerts", "DELETE", "/api/fundamental-alerts/<int:fid>", "Delete fundamental alert"),
         ("Notifications", "GET", "/api/notifications?unread=&limit=&offset=", "Notification center feed"),
         ("Notifications", "POST", "/api/notifications/<int:nid>/read", "Mark one read"),
@@ -3705,14 +3741,20 @@ def create_app(db_path=None, market=None, start_live=True,
         direction = str(data.get("direction", "")).lower()
         if not market.has(symbol):
             return jsonify(error="Unknown symbol"), 400
-        if metric not in ("pe", "target_upside"):
-            return jsonify(error="metric must be pe or target_upside"), 400
+        _ranges = {"pe": None, "target_upside": None, "rsi": (0, 100),
+                   "mtf_score": (-3, 3), "news_sentiment": (-1, 1),
+                   "iv_percentile": (0, 100)}
+        if metric not in _ranges:
+            return jsonify(error="metric must be one of " + ", ".join(_ranges)), 400
         if direction not in ("above", "below"):
             return jsonify(error="direction must be above or below"), 400
         try:
             threshold = float(data["threshold"])
         except (KeyError, TypeError, ValueError):
             return jsonify(error="threshold (number) is required"), 400
+        _rng = _ranges[metric]
+        if _rng is not None and not _rng[0] <= threshold <= _rng[1]:
+            return jsonify(error=f"threshold for {metric} must be between {_rng[0]} and {_rng[1]}"), 400
         row = store.create_fund_alert(
             current_user_id(), symbol, metric, threshold, direction,
             last_value=fundamental_metric(symbol, metric))

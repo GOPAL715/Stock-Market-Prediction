@@ -258,7 +258,7 @@ async function loadSavedBacktests() {
 }
 document.querySelector("#saveBacktestBtn").addEventListener("click", async () => {
   const data = Object.fromEntries(new FormData(document.querySelector("#backtestForm")));
-  if (data.strategy === "rsi") {
+  if (data.strategy && data.strategy !== "sma") {
     document.querySelector("#backtestStats").innerHTML =
       `<p class="muted">Saving is SMA-only for now — switch strategy back to SMA to save.</p>`;
     return;

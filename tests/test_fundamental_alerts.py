@@ -53,5 +53,50 @@ class TestFundamentalAlerts(unittest.TestCase):
             "/api/fundamental-alerts/9999").status_code, 404)
 
 
+    def test_new_metric_ranges_and_seeding(self):
+        # Out-of-range thresholds are rejected per metric.
+        for metric, thr in (("rsi", 150), ("mtf_score", 9), ("news_sentiment", 2),
+                            ("iv_percentile", -5)):
+            self.assertEqual(self.client.post("/api/fundamental-alerts", json={
+                "symbol": "AAPL", "metric": metric, "threshold": thr,
+                "direction": "above"}).status_code, 400, metric)
+        # RSI alert creation seeds last_value from the live prediction.
+        rsi_now = self.client.get("/api/stocks/AAPL/prediction").get_json()[
+            "indicators"]["rsi_14"]
+        res = self.client.post("/api/fundamental-alerts", json={
+            "symbol": "AAPL", "metric": "rsi", "threshold": 30, "direction": "below"})
+        self.assertEqual(res.status_code, 201, res.get_json())
+        self.assertEqual(res.get_json()["last_value"], rsi_now)
+        # IV percentile alert is allowed but unseeded until >=5 snapshots exist.
+        res = self.client.post("/api/fundamental-alerts", json={
+            "symbol": "AAPL", "metric": "iv_percentile", "threshold": 90,
+            "direction": "above"})
+        self.assertEqual(res.status_code, 201, res.get_json())
+        self.assertIsNone(res.get_json()["last_value"])
+
+    def test_news_sentiment_crossing_fires(self):
+        holder = {"sentiment": 0.0}
+
+        def fake_news(sc):
+            return {s: [{"title": "story", "sentiment": holder["sentiment"],
+                         "published_at": "2026-12-13"}] for s in sc}
+
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        app = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                         auth_required=False, news_fetcher=fake_news)
+        client = app.test_client()
+        client.post("/api/stocks/AAPL/news/refresh")
+        res = client.post("/api/fundamental-alerts", json={
+            "symbol": "AAPL", "metric": "news_sentiment", "threshold": 0.5,
+            "direction": "above"})
+        self.assertEqual(res.get_json()["last_value"], 0.0)
+        holder["sentiment"] = 0.9
+        client.post("/api/stocks/AAPL/news/refresh")
+        self.assertTrue(app.config["CHECK_FUNDAMENTAL_ALERTS"](force=True))
+        notes = Store(f.name).notifications(0)
+        self.assertEqual([n["kind"] for n in notes], ["fundamental_alert"])
+
+
 if __name__ == "__main__":
     unittest.main()
