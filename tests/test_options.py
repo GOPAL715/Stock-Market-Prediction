@@ -10,6 +10,7 @@ def fake_options(symbol_currency):
         return {}
     return {"AAPL": {"expiry": "2026-12-18", "atm_strike": 340.0,
                      "straddle_mid": 12.5, "implied_move_pct": 3.7,
+                     "atm_iv_pct": 42.1,
                      "put_call_oi_ratio": 0.8, "current_price": 338.0}}
 
 
@@ -27,6 +28,7 @@ class TestOptions(unittest.TestCase):
         res = self.client.post("/api/stocks/AAPL/options/refresh")
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.get_json()["options"]["implied_move_pct"], 3.7)
+        self.assertEqual(res.get_json()["options"]["atm_iv_pct"], 42.1)
         # Prediction payload now carries the implied move.
         p = self.client.get("/api/stocks/AAPL/prediction").get_json()
         self.assertEqual(p["options_implied"]["implied_move_pct"], 3.7)

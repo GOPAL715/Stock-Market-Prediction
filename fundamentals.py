@@ -154,11 +154,18 @@ def fetch_options_summary(symbol_currency):
             straddle = _mid(atm_call.iloc[0]) + _mid(atm_put.iloc[0])
             call_oi = float(calls["openInterest"].fillna(0).sum())
             put_oi = float(puts["openInterest"].fillna(0).sum())
+            # Brenner-Subrahmanyam ATM straddle approximation: IV ≈ straddle / (0.8·S·√T)
+            try:
+                days = max(1, (date.fromisoformat(str(expiry)) - date.today()).days)
+            except Exception:
+                days = 30
+            iv_pct = round(straddle / (0.8 * price * math.sqrt(days / 365)) * 100, 1)
             out[symbol.upper()] = {
                 "expiry": str(expiry),
                 "atm_strike": float(atm_call.iloc[0]["strike"]),
                 "straddle_mid": round(straddle, 2),
                 "implied_move_pct": round(straddle / price * 100, 2),
+                "atm_iv_pct": iv_pct,
                 "put_call_oi_ratio": round(put_oi / call_oi, 3) if call_oi else None,
                 "current_price": round(price, 2),
             }
