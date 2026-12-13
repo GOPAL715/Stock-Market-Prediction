@@ -13,7 +13,8 @@ class TestCompareSnapshots(unittest.TestCase):
         prev = {
             "generated_at": "2026-01-01T00:00:00",
             "watchlist": [
-                {"symbol": "AAPL", "change_pct_30d": 2.0, "signal": "Neutral"},
+                {"symbol": "AAPL", "change_pct_30d": 2.0, "signal": "Neutral",
+                 "mtf_alignment": "Mixed", "mtf_score": 0},
                 {"symbol": "TSLA", "change_pct_30d": -1.0, "signal": "Bearish"},
             ],
             "portfolio_forecast": {"by_currency": {"USD": {"predicted_value": 100.0}}},
@@ -28,7 +29,8 @@ class TestCompareSnapshots(unittest.TestCase):
         cur = {
             "generated_at": "2026-01-08T00:00:00",
             "watchlist": [
-                {"symbol": "AAPL", "change_pct_30d": 3.5, "signal": "Bullish"},
+                {"symbol": "AAPL", "change_pct_30d": 3.5, "signal": "Bullish",
+                 "mtf_alignment": "Aligned bullish", "mtf_score": 2},
                 {"symbol": "NVDA", "change_pct_30d": 1.0, "signal": "Bullish"},
             ],
             "portfolio_forecast": {"by_currency": {"USD": {"predicted_value": 110.0}}},
@@ -49,6 +51,9 @@ class TestCompareSnapshots(unittest.TestCase):
         self.assertEqual(leaders[("Technology", "US")]["curr_symbol"], "AAPL")
         self.assertIsNone(leaders[("Finance", "IN")]["curr_symbol"])
         self.assertIsNone(leaders[("Finance", "IN")]["delta_pct_points"])
+        self.assertEqual(out["mtf_changes"], [{
+            "symbol": "AAPL", "prev_alignment": "Mixed",
+            "curr_alignment": "Aligned bullish", "prev_score": 0, "curr_score": 2}])
 
 
 class TestDigestSnapshots(unittest.TestCase):

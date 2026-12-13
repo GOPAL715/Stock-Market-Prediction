@@ -154,6 +154,33 @@ class TestScreenerApi(unittest.TestCase):
         self.assertTrue(all(r["mtf_alignment"] == "Aligned bullish" for r in rows))
         self.assertEqual(self.get("mtf=sideways").status_code, 400)
 
+    def test_iv_fields_and_sort(self):
+        holder = {"iv": 30.0}
+
+        def fake_options(sc):
+            if "AAPL" not in sc:
+                return {}
+            return {"AAPL": {"expiry": "2026-12-18", "atm_strike": 340.0,
+                             "straddle_mid": 12.5, "implied_move_pct": 3.7,
+                             "atm_iv_pct": holder["iv"],
+                             "put_call_oi_ratio": 0.8, "current_price": 338.0}}
+
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        client = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                            auth_required=False, options_fetcher=fake_options).test_client()
+        for iv in (30.0, 35.0, 40.0, 50.0, 45.0):
+            holder["iv"] = iv
+            client.post("/api/stocks/AAPL/options/refresh")
+        data = client.get("/api/screener?sort=iv_percentile_pct").get_json()
+        aapl = next(r for r in data["results"] if r["symbol"] == "AAPL")
+        self.assertEqual(aapl["atm_iv_pct"], 45.0)
+        self.assertEqual(aapl["iv_percentile_pct"], 80.0)
+        # Unknowns (no cached options) sort last; AAPL is the only known row.
+        self.assertEqual(data["results"][0]["symbol"], "AAPL")
+        self.assertIsNone(data["results"][1]["iv_percentile_pct"])
+        self.assertEqual(client.get("/api/screener?sort=iv_rank").status_code, 400)
+
     def test_screener_page_loads(self):
         self.assertEqual(self.client.get("/screener").status_code, 200)
         js = self.client.get("/static/js/screener.js").get_data(as_text=True)

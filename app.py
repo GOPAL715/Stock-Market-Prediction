@@ -2238,12 +2238,13 @@ def create_app(db_path=None, market=None, start_live=True,
         if sort not in {"change_pct", "price", "rsi_14", "day_change_pct",
                         "market_cap", "pe_ratio", "sector_relative_change_pct",
                         "trend_strength", "target_upside_pct",
-                        "pct_from_52w_high", "news_sentiment"}:
+                        "pct_from_52w_high", "news_sentiment", "atm_iv_pct",
+                        "iv_percentile_pct"}:
             return jsonify(error="sort must be change_pct, price, rsi_14, "
                                  "day_change_pct, market_cap, pe_ratio, "
                                  "sector_relative_change_pct, trend_strength, "
-                                 "target_upside_pct, pct_from_52w_high or "
-                                 "news_sentiment"), 400
+                                 "target_upside_pct, pct_from_52w_high, "
+                                 "news_sentiment, atm_iv_pct or iv_percentile_pct"), 400
         if min_rsi is not None and not 0 <= min_rsi <= 100:
             return jsonify(error="min_rsi must be between 0 and 100"), 400
         if max_rsi is not None and not 0 <= max_rsi <= 100:
@@ -2340,6 +2341,15 @@ def create_app(db_path=None, market=None, start_live=True,
             if min_sentiment is not None and (news_sentiment is None
                                               or news_sentiment < min_sentiment):
                 continue
+            _oi_row = options_data.get(quote["symbol"]) or {}
+            _iv_pctile = None
+            if _oi_row.get("atm_iv_pct") is not None:
+                try:
+                    _st = iv_stats(fundamentals_cache.iv_history(quote["symbol"]))
+                    if _st["count"] >= 5:
+                        _iv_pctile = _st["iv_percentile_pct"]
+                except Exception:
+                    pass
             rows.append({
                 "symbol": quote["symbol"], "name": quote["name"],
                 "sector": quote["sector"],
@@ -2363,6 +2373,8 @@ def create_app(db_path=None, market=None, start_live=True,
                 "mtf_alignment": (p.get("multi_timeframe") or {}).get("alignment"),
                 "mtf_score": (p.get("multi_timeframe") or {}).get("score"),
                 "news_sentiment": news_sentiment,
+                "atm_iv_pct": _oi_row.get("atm_iv_pct"),
+                "iv_percentile_pct": _iv_pctile,
                 "market_cap": fund.get("market_cap"),
                 "pe_ratio": fund.get("pe_ratio"),
                 "dividend_yield": fund.get("dividend_yield"),
@@ -2382,7 +2394,8 @@ def create_app(db_path=None, market=None, start_live=True,
                 "data_source": quote["data_source"], "real": quote["real"],
             })
         if sort in {"market_cap", "pe_ratio", "sector_relative_change_pct",
-                    "target_upside_pct", "news_sentiment"}:  # unknowns last
+                    "target_upside_pct", "news_sentiment", "atm_iv_pct",
+                    "iv_percentile_pct"}:  # unknowns last
             known = [r for r in rows if r[sort] is not None]
             known.sort(key=lambda r: r[sort], reverse=(order != "asc"))
             rows = known + [r for r in rows if r[sort] is None]

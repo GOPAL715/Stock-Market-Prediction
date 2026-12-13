@@ -184,6 +184,16 @@ def compare_snapshots(prev, cur):
             "curr_change_pct_30d": c.get("change_pct_30d"), "delta_pct_points": delta,
             "prev_signal": p.get("signal"), "curr_signal": c.get("signal"),
         })
+    mtf_changes = []
+    for sym in sorted(set(prev_w) & set(cur_w)):
+        p, c = prev_w[sym], cur_w[sym]
+        if p.get("mtf_alignment") and c.get("mtf_alignment") \
+                and p["mtf_alignment"] != c["mtf_alignment"]:
+            mtf_changes.append({
+                "symbol": sym, "prev_alignment": p["mtf_alignment"],
+                "curr_alignment": c["mtf_alignment"],
+                "prev_score": p.get("mtf_score"), "curr_score": c.get("mtf_score"),
+            })
     prev_fc = (prev.get("portfolio_forecast") or {}).get("by_currency", {})
     cur_fc = (cur.get("portfolio_forecast") or {}).get("by_currency", {})
     portfolio = {}
@@ -219,6 +229,7 @@ def compare_snapshots(prev, cur):
     return {
         "from": prev.get("generated_at"), "to": cur.get("generated_at"),
         "watchlist": watchlist,
+        "mtf_changes": mtf_changes,
         "sector_leaders": leaders,
         "added": sorted(set(cur_w) - set(prev_w)),
         "removed": sorted(set(prev_w) - set(cur_w)),

@@ -75,6 +75,8 @@ async function loadCompare() {
       card("Removed", c.removed.join(", ") || "—"),
       card("Sector leader changes",
         (c.sector_leaders || []).filter((l) => l.prev_symbol !== l.curr_symbol).length),
+      card("MTF alignment changes",
+        (c.mtf_changes || []).map((m) => `${m.symbol}: ${m.prev_alignment} → ${m.curr_alignment}`).join("; ") || "—"),
     ].join("");
     rows.innerHTML = c.watchlist.length
       ? c.watchlist.map((r) => `<tr><td>${r.symbol}</td>
