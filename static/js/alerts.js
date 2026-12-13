@@ -107,9 +107,12 @@ document.querySelector("#tplDelete").addEventListener("click", async () => {
 async function loadFundAlerts() {
   try {
     const rows = await (await fetch("/api/fundamental-alerts")).json();
+    const labels = { pe: "P/E", target_upside: "Analyst upside %", rsi: "RSI(14)",
+                     mtf_score: "MTF score", news_sentiment: "News sentiment",
+                     iv_percentile: "IV percentile" };
     document.querySelector("#fundAlertRows").innerHTML = Array.isArray(rows) && rows.length
       ? rows.map((a) => `<tr><td><a href="/stock/${a.symbol}">${a.symbol}</a></td>
-          <td>${a.metric}</td><td>${a.direction} ${a.threshold}</td>
+          <td>${labels[a.metric] || a.metric}</td><td>${a.direction} ${a.threshold}</td>
           <td>${a.last_value ?? "—"}</td>
           <td>${a.triggered_at ? "Triggered" : a.active ? "Watching" : "Inactive"}</td>
           <td><button data-funddel="${a.id}">Delete</button></td></tr>`).join("")

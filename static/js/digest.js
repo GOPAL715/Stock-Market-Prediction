@@ -105,8 +105,20 @@ async function loadEarningsUpcoming() {
       : "<tr><td colspan='6'>No earnings in the next 30 days (from cache).</td></tr>";
   } catch { /* section is best-effort */ }
 }
+async function loadDivUpcoming() {
+  try {
+    const d = await (await fetch("/api/dividends/upcoming?days=30")).json();
+    document.querySelector("#divUpcomingRows").innerHTML = (d.upcoming || []).length
+      ? d.upcoming.map((r) => `<tr>
+          <td><a href="/stock/${r.symbol}">${r.symbol}</a></td><td>${r.name}</td>
+          <td>${r.country === "IN" ? "India" : "US"}</td><td>${r.ex_date}</td>
+          <td>${r.days_to_ex}d</td><td>${r.dividend_rate ?? "—"}</td></tr>`).join("")
+      : "<tr><td colspan='6'>No ex-dates in the next 30 days (from cache).</td></tr>";
+  } catch { /* section is best-effort */ }
+}
 document.querySelector("#horizonSelect").addEventListener("change", load);
 document.querySelector("#printBtn").addEventListener("click", () => window.print());
 load();
 loadCompare();
 loadEarningsUpcoming();
+loadDivUpcoming();

@@ -2246,6 +2246,7 @@ def create_app(db_path=None, market=None, start_live=True,
             min_upside = num("min_target_upside_pct")
             min_sentiment = num("min_news_sentiment")
             min_ern = num("min_earnings_reaction_pct")
+            min_ivp = num("min_iv_percentile")
         except ValueError as exc:
             return jsonify(error=str(exc)), 400
         market_filter = request.args.get("market", "ALL").upper()
@@ -2308,6 +2309,8 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error="min_news_sentiment must be between -1 and 1"), 400
         if min_ern is not None and not 0 <= min_ern <= 100:
             return jsonify(error="min_earnings_reaction_pct must be between 0 and 100"), 400
+        if min_ivp is not None and not 0 <= min_ivp <= 100:
+            return jsonify(error="min_iv_percentile must be between 0 and 100"), 400
 
         rows = []
         for quote in market.list_all(market=market_filter):
@@ -2399,6 +2402,8 @@ def create_app(db_path=None, market=None, start_live=True,
                         _iv_pctile = _st["iv_percentile_pct"]
                 except Exception:
                     pass
+            if min_ivp is not None and (_iv_pctile is None or _iv_pctile < min_ivp):
+                continue
             rows.append({
                 "symbol": quote["symbol"], "name": quote["name"],
                 "sector": quote["sector"],

@@ -180,6 +180,9 @@ class TestScreenerApi(unittest.TestCase):
         self.assertEqual(data["results"][0]["symbol"], "AAPL")
         self.assertIsNone(data["results"][1]["iv_percentile_pct"])
         self.assertEqual(client.get("/api/screener?sort=iv_rank").status_code, 400)
+        filt = client.get("/api/screener?min_iv_percentile=50").get_json()
+        self.assertEqual([r["symbol"] for r in filt["results"]], ["AAPL"])
+        self.assertEqual(client.get("/api/screener?min_iv_percentile=101").status_code, 400)
 
     def test_earnings_reaction_field(self):
         f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
