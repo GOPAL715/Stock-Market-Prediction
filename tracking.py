@@ -949,6 +949,55 @@ def prediction_history_rows(rows, horizon=30):
     return out
 
 
+def _add_business_days(date_str, n):
+    from datetime import datetime as _dt
+    from datetime import timedelta as _td
+
+    d = _dt.strptime(date_str, "%Y-%m-%d").date()
+    added = 0
+    while added < n:
+        d += _td(days=1)
+        if d.weekday() < 5:
+            added += 1
+    return d.isoformat()
+
+
+def maturing_schedule(rows, dated_by_symbol, within_days=30):
+    """Pending live predictions grouped by estimated maturity date
+    (remaining trading days from the last available close, weekends
+    skipped)."""
+    from datetime import datetime as _dt
+
+    today = _dt.now().date()
+    groups = {}
+    total = 0
+    for r in rows:
+        if r.get("source") != "live":
+            continue
+        dated = dated_by_symbol.get(r["symbol"])
+        if not dated:
+            continue
+        dates = [d for d, _ in dated]
+        try:
+            idx = dates.index(r["as_of_date"])
+        except ValueError:
+            continue
+        remaining = (idx + r["horizon_days"]) - (len(dates) - 1)
+        if remaining <= 0:
+            continue  # already matured (scored elsewhere)
+        est = _add_business_days(dates[-1], remaining)
+        days_away = (_dt.strptime(est, "%Y-%m-%d").date() - today).days
+        if days_away > within_days:
+            continue
+        total += 1
+        g = groups.setdefault(est, {"date": est, "count": 0, "symbols": set()})
+        g["count"] += 1
+        g["symbols"].add(r["symbol"])
+    by_date = [{"date": d, "count": g["count"], "symbols": sorted(g["symbols"])}
+               for d, g in sorted(groups.items())]
+    return {"by_date": by_date, "total_pending": total, "within_days": within_days}
+
+
 def _aggregate(items):
     """items: list of dicts with correct(bool), ape, err — summarise."""
     matured = len(items)

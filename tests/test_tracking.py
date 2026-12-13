@@ -191,6 +191,22 @@ class TestAccuracyApi(unittest.TestCase):
         self.assertEqual(self.client.get(
             "/api/stocks/NOPE/prediction-history").status_code, 404)
 
+    def test_maturing_schedule(self):
+        from tracking import maturing_schedule
+
+        dated = self.market.dated_closes("AAPL")
+        last_date = dated[-1][0]
+        rows = [{"symbol": "AAPL", "as_of_date": last_date, "horizon_days": 30,
+                 "source": "live"}]
+        out = maturing_schedule(rows, {"AAPL": dated}, within_days=365)
+        self.assertEqual(out["total_pending"], 1)
+        self.assertEqual(out["by_date"][0]["symbols"], ["AAPL"])
+        self.assertGreater(out["by_date"][0]["date"], last_date)
+        # Endpoint surfaces the live row logged by a prediction call.
+        self.client.get("/api/stocks/MSFT/prediction")
+        data = self.client.get("/api/prediction-accuracy/maturing?days=365").get_json()
+        self.assertGreaterEqual(data["total_pending"], 1)
+
     def test_accuracy_page_loads(self):
         self.assertEqual(self.client.get("/accuracy").status_code, 200)
 

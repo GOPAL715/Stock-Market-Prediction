@@ -49,7 +49,8 @@ from tracking import (compare_series, compare_snapshots, correlation_matrix,
                       portfolio_optimize,
                       earnings_reactions,
                       interval_calibration,
-                      log_live_predictions, market_breadth, model_accuracy,
+                      log_live_predictions, market_breadth, maturing_schedule,
+                      model_accuracy,
                       momentum_leaderboard, most_correlated_peers, portfolio_backtest,
                       portfolio_health, portfolio_risk, prediction_history_rows,
                       relative_accuracy,
@@ -3168,6 +3169,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Predictions", "DELETE", "/api/backtests/<int:bid>", "Delete saved backtest"),
         ("Predictions", "GET", "/api/stocks/<symbol>/backtest/optimize", "Split-half SMA parameter search"),
         ("Accuracy", "GET", "/api/prediction-accuracy?market=&source=&horizon=", "Score logged forecasts vs actuals"),
+        ("Accuracy", "GET", "/api/prediction-accuracy/maturing?days=", "Pending live predictions by estimated maturity date"),
         ("Accuracy", "GET", "/api/model-accuracy?market=", "Per-model accuracy at backfill origins"),
         ("Accuracy", "GET", "/api/relative-accuracy?market=", "Sector-relative signal accuracy"),
         ("Accuracy", "GET", "/api/relative-buckets?market=", "What happened after Out/Neutral/Underperform calls"),
@@ -3569,6 +3571,20 @@ def create_app(db_path=None, market=None, start_live=True,
     def api_market_status():
         return jsonify(markets=market_status(),
                        generated_at=datetime.now(ZoneInfo("UTC")).isoformat(timespec="seconds"))
+
+    @app.get("/api/prediction-accuracy/maturing")
+    def api_maturing():
+        try:
+            within = int(request.args.get("days", 30))
+        except ValueError:
+            return jsonify(error="days must be a number"), 400
+        if within < 0:
+            return jsonify(error="days must be >= 0"), 400
+        uid = current_user_id()
+        rows = store.prediction_log(user_id=uid)
+        symbols = sorted({r["symbol"] for r in rows})
+        dated = {s: market.dated_closes(s) for s in symbols}
+        return jsonify(**maturing_schedule(rows, dated, within_days=within))
 
     @app.errorhandler(404)
     def not_found(_err):

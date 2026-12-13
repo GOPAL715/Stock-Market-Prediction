@@ -103,6 +103,15 @@ async function loadEarnReact() {
       : "No earnings-reaction data yet.";
   } catch { /* best-effort */ }
 }
+async function loadMaturing() {
+  try {
+    const d = await (await fetch("/api/prediction-accuracy/maturing?days=30")).json();
+    document.querySelector("#matureRows").textContent = d.total_pending
+      ? `${d.total_pending} pending · next: ` + d.by_date.slice(0, 5)
+          .map((g) => `${g.date}: ${g.count} (${g.symbols.slice(0, 3).join(", ")})`).join(" · ")
+      : "No live predictions maturing in the next 30 days.";
+  } catch { /* best-effort */ }
+}
 document.querySelector("#marketFilter").addEventListener("change", () => { load(); loadModels(); loadRelative(); loadEarnCov(); loadCal(); loadBuckets(); loadEarnReact(); });
 document.querySelector("#sourceFilter").addEventListener("change", load);
 document.querySelector("#backfillBtn").addEventListener("click", async () => {
@@ -119,3 +128,4 @@ loadEarnCov();
 loadCal();
 loadBuckets();
 loadEarnReact();
+loadMaturing();
