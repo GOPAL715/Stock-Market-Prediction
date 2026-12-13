@@ -183,6 +183,11 @@ class TestEarnings(unittest.TestCase):
         last = data["events"][-1]
         self.assertIn("reaction_pct", last)
         self.assertIn("trading_date", last)
+        stats = data["stats"]
+        self.assertEqual(stats["count"], len(data["events"]))
+        self.assertIsNotNone(stats["avg_reaction_pct"])
+        self.assertGreaterEqual(stats["avg_abs_reaction_pct"], 0)
+        self.assertTrue(0 <= stats["positive_rate_pct"] <= 100)
         self.assertEqual(self.client.get(
             "/api/stocks/NOPE/earnings-events").status_code, 404)
 

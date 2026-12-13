@@ -32,6 +32,15 @@ class TestOptions(unittest.TestCase):
         # Prediction payload now carries the implied move.
         p = self.client.get("/api/stocks/AAPL/prediction").get_json()
         self.assertEqual(p["options_implied"]["implied_move_pct"], 3.7)
+        # IV vs realized vol enrichment (derived, not stored in the cache)
+        oi = p["options_implied"]
+        self.assertGreater(oi["realized_vol_30d_pct"], 0)
+        self.assertEqual(oi["realized_vol_30d_pct"],
+                         p["indicators"]["volatility_30d_annualized_pct"])
+        self.assertEqual(oi["iv_rv_ratio"],
+                         round(42.1 / oi["realized_vol_30d_pct"], 2))
+        self.assertEqual(oi["iv_rv_spread_pct"],
+                         round(42.1 - oi["realized_vol_30d_pct"], 1))
         # Provider has nothing for Indian symbols -> graceful 502.
         self.assertEqual(self.client.post(
             "/api/stocks/TCS/options/refresh").status_code, 502)
@@ -66,6 +75,23 @@ class TestOptions(unittest.TestCase):
         client.post("/api/stocks/AAPL/options/chain/refresh")
         self.assertEqual(calls["n"], 2)
         self.assertEqual(client.get("/api/stocks/TCS/options/chain").status_code, 502)
+
+
+    def test_black_scholes_greeks_atm(self):
+        from fundamentals import black_scholes_greeks
+
+        call = black_scholes_greeks(340.0, 340.0, 30, 0.30, True)
+        put = black_scholes_greeks(340.0, 340.0, 30, 0.30, False)
+        # ATM with r=0: call delta just above 0.5, put delta = call - 1.
+        self.assertTrue(0.5 < call["delta"] < 0.55)
+        self.assertAlmostEqual(put["delta"], call["delta"] - 1, places=3)
+        self.assertGreater(call["gamma"], 0)
+        self.assertLess(call["theta"], 0)  # long options decay
+        self.assertGreater(call["vega"], 0)
+        # No IV quoted / expired -> None fields, never zero-fill.
+        none = black_scholes_greeks(340.0, 340.0, 30, 0, True)
+        self.assertIsNone(none["delta"])
+        self.assertIsNone(black_scholes_greeks(340.0, 340.0, 0, 0.3, True)["gamma"])
 
 
 if __name__ == "__main__":

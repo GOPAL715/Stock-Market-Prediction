@@ -47,7 +47,7 @@ from tracking import backfill as backfill_predictions
 from tracking import evaluate as evaluate_log
 from tracking import (compare_series, compare_snapshots, correlation_matrix,
                       dividend_income, diversification_benefit, earnings_coverage,
-                      trending_news, earnings_events,
+                      trending_news, earnings_events, earnings_event_stats,
                       earnings_move,
                       portfolio_optimize,
                       earnings_reactions,
@@ -1114,7 +1114,16 @@ def create_app(db_path=None, market=None, start_live=True,
         hist_dates = earnings_histories_data.get(symbol.upper())
         payload["earnings_move"] = (earnings_move(market, symbol, hist_dates)
                                      if hist_dates else None)
-        payload["options_implied"] = options_data.get(symbol.upper())
+        _oi = options_data.get(symbol.upper())
+        if _oi:
+            _oi = dict(_oi)  # copy: RV fields are derived per-payload, not cached
+            _rv = (payload.get("indicators") or {}).get("volatility_30d_annualized_pct")
+            _iv = _oi.get("atm_iv_pct")
+            if _iv is not None and _rv:
+                _oi["realized_vol_30d_pct"] = _rv
+                _oi["iv_rv_ratio"] = round(_iv / _rv, 2)
+                _oi["iv_rv_spread_pct"] = round(_iv - _rv, 1)
+        payload["options_implied"] = _oi
         if days_to is None and days_since is None:
             payload["earnings"] = None
             return payload
@@ -3870,8 +3879,9 @@ def create_app(db_path=None, market=None, start_live=True,
         if not market.has(sym := symbol.upper()):
             return jsonify(error="Unknown symbol"), 404
         histories = ensure_earnings_histories([sym])
-        return jsonify(symbol=sym,
-                       events=earnings_events(market, sym, histories.get(sym, [])))
+        events = earnings_events(market, sym, histories.get(sym, []))
+        return jsonify(symbol=sym, events=events,
+                       stats=earnings_event_stats(events))
 
     @app.errorhandler(404)
     def not_found(_err):

@@ -174,6 +174,33 @@ def fetch_options_summary(symbol_currency):
     return out
 
 
+def _norm_cdf(x):
+    return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
+
+
+def black_scholes_greeks(spot, strike, days, sigma, is_call):
+    """Delta/gamma/theta(per day)/vega(per 1% vol) at r=0 using the
+    contract's own implied volatility. None fields when inputs unusable
+    (expired, or no IV quoted)."""
+    none = {"delta": None, "gamma": None, "theta": None, "vega": None}
+    try:
+        spot, strike, sigma = float(spot), float(strike), float(sigma)
+        t = max(0.0, float(days)) / 365.0
+    except (TypeError, ValueError):
+        return none
+    if spot <= 0 or strike <= 0 or sigma <= 0 or t <= 0:
+        return none
+    sqrt_t = math.sqrt(t)
+    d1 = (math.log(spot / strike) + 0.5 * sigma * sigma * t) / (sigma * sqrt_t)
+    pdf = math.exp(-d1 * d1 / 2) / math.sqrt(2 * math.pi)
+    delta = _norm_cdf(d1) if is_call else _norm_cdf(d1) - 1.0
+    gamma = pdf / (spot * sigma * sqrt_t)
+    theta = -(spot * pdf * sigma) / (2 * sqrt_t) / 365.0  # r=0: same for call/put
+    vega = spot * pdf * sqrt_t / 100.0
+    return {"delta": round(delta, 3), "gamma": round(gamma, 4),
+            "theta": round(theta, 3), "vega": round(vega, 2)}
+
+
 def fetch_options_chain(symbol_currency, expiry=None):
     """Full (near-ATM) call/put chains for the nearest expiry (or given).
     {symbol: currency} -> {symbol: {expiry, expiries, current_price,
@@ -199,25 +226,34 @@ def fetch_options_chain(symbol_currency, expiry=None):
             if not price:
                 continue
 
-            def _rows(df):
+            try:
+                days = max(0, (date.fromisoformat(str(use_expiry)) - date.today()).days)
+            except Exception:
+                days = 30
+
+            def _rows(df, is_call):
                 rows = []
                 for _, r in df.iterrows():
                     strike = float(r["strike"])
                     if abs(strike / price - 1) > 0.15:
                         continue
+                    iv = float(r.get("impliedVolatility") or 0)
+                    greeks = black_scholes_greeks(price, strike, days, iv, is_call)
                     rows.append({
                         "strike": strike,
                         "bid": float(r.get("bid") or 0), "ask": float(r.get("ask") or 0),
                         "last_price": float(r.get("lastPrice") or 0),
                         "open_interest": int(r.get("openInterest") or 0),
                         "volume": int(r.get("volume") or 0),
+                        "implied_volatility_pct": round(iv * 100, 1) if iv > 0 else None,
+                        **greeks,
                     })
                 return sorted(rows, key=lambda x: x["strike"])
 
             out[symbol.upper()] = {
                 "expiry": use_expiry, "expiries": expiries,
                 "current_price": round(price, 2),
-                "calls": _rows(chain.calls), "puts": _rows(chain.puts),
+                "calls": _rows(chain.calls, True), "puts": _rows(chain.puts, False),
             }
         except Exception:
             continue

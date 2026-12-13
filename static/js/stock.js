@@ -172,7 +172,7 @@ async function loadPrediction() {
     ${p.earnings?.post_earnings_window ? `<p class="down">Post-earnings window: reported ${p.earnings.last_date} (${p.earnings.days_since}d ago${p.earnings.last_surprise_pct != null ? ", surprise " + sign(p.earnings.last_surprise_pct) + "%" : ""}) — intervals widened ${p.earnings.widening_factor}× for earnings risk</p>` : ""}
     ${p.earnings?.next_date ? `<p class="${p.earnings.days_to <= 30 ? "down" : "muted"}">Next earnings ${p.earnings.next_date} (in ${p.earnings.days_to}d${p.earnings.eps_estimate != null ? ", EPS est " + p.earnings.eps_estimate : ""})${p.earnings.avg_abs_surprise_pct != null ? ` · hist. avg surprise ±${p.earnings.avg_abs_surprise_pct}%` : ""}${p.earnings.crosses_horizon["30"] ? " — inside the 30d horizon, intervals widened" : ""}</p>` : ""}
     ${p.earnings_move ? `<p class="muted">Expected earnings-day move ±${fmt(p.earnings_move.expected_move, p.currency)} (hist. avg reaction ${p.earnings_move.avg_abs_reaction_pct}%, ${p.earnings_move.events} events) — range ${fmt(p.earnings_move.range_low, p.currency)}…${fmt(p.earnings_move.range_high, p.currency)}</p>` : ""}
-    ${p.options_implied ? `<p class="muted">Options-implied move ±${p.options_implied.implied_move_pct}% (straddle $${p.options_implied.straddle_mid} @ strike ${p.options_implied.atm_strike}, expiry ${p.options_implied.expiry}${p.options_implied.atm_iv_pct != null ? ", ATM IV " + p.options_implied.atm_iv_pct + "%" : ""}${p.options_implied.put_call_oi_ratio != null ? ", P/C OI " + p.options_implied.put_call_oi_ratio : ""})</p>` : ""}
+    ${p.options_implied ? `<p class="muted">Options-implied move ±${p.options_implied.implied_move_pct}% (straddle $${p.options_implied.straddle_mid} @ strike ${p.options_implied.atm_strike}, expiry ${p.options_implied.expiry}${p.options_implied.atm_iv_pct != null ? ", ATM IV " + p.options_implied.atm_iv_pct + "%" : ""}${p.options_implied.iv_rv_ratio != null ? ", vs RV " + p.options_implied.realized_vol_30d_pct + "% (" + p.options_implied.iv_rv_ratio + "×)" : ""}${p.options_implied.put_call_oi_ratio != null ? ", P/C OI " + p.options_implied.put_call_oi_ratio : ""})</p>` : ""}
     <p class="muted">${p.method} ${p.disclaimer}</p>`;
 }
 async function loadQuote() {
@@ -451,14 +451,14 @@ async function loadOptionsChain(expiry) {
     const atmIdx = strikes.findIndex((s) => s >= chain.current_price);
     const shown = strikes.slice(Math.max(0, atmIdx - 8), atmIdx + 8);
     panel.innerHTML = `<table class="stocks"><thead><tr>
-      <th>Put OI</th><th>Put Bid/Ask</th><th>Strike</th><th>Call Bid/Ask</th><th>Call OI</th></tr></thead>
+      <th>Put OI</th><th>Put Bid/Ask</th><th>Put Δ</th><th>Strike</th><th>Call Bid/Ask</th><th>Call OI</th><th>Call Δ</th></tr></thead>
       <tbody>${shown.map((s) => {
         const p = puts.get(s), c = calls.get(s);
         return `<tr><td>${p ? p.open_interest : "—"}</td>
-          <td>${p ? `${p.bid}/${p.ask}` : "—"}</td><td><strong>${s}</strong></td>
-          <td>${c ? `${c.bid}/${c.ask}` : "—"}</td><td>${c ? c.open_interest : "—"}</td></tr>`;
+          <td>${p ? `${p.bid}/${p.ask}` : "—"}</td><td>${p?.delta ?? "—"}</td><td><strong>${s}</strong></td>
+          <td>${c ? `${c.bid}/${c.ask}` : "—"}</td><td>${c ? c.open_interest : "—"}</td><td>${c?.delta ?? "—"}</td></tr>`;
       }).join("")}</tbody></table>
-      <p class="muted">Spot ${chain.current_price} · expiry ${chain.expiry}</p>`;
+      <p class="muted">Spot ${chain.current_price} · expiry ${chain.expiry} · Δ at r=0 from each contract's IV (γ/θ/vega in API)</p>`;
   } catch { panel.innerHTML = `<p class="muted">Options chain unavailable.</p>`; }
 }
 document.querySelector("#optExpiry").addEventListener("change", (e) => loadOptionsChain(e.target.value));
@@ -473,8 +473,10 @@ async function loadEarnEvents() {
   try {
     const d = await (await fetch(`/api/stocks/${symbol}/earnings-events`)).json();
     const rows = (d.events || []).slice(-8).reverse();
+    const st = d.stats;
     document.querySelector("#earnEvents").innerHTML = rows.length ? `
       <h3>Earnings reactions (last ${rows.length})</h3>
+      ${st?.count ? `<p class="muted">Avg reaction ${sign(st.avg_reaction_pct)}% · avg |reaction| ${st.avg_abs_reaction_pct}% · avg 5d drift ${st.avg_drift5_pct == null ? "—" : sign(st.avg_drift5_pct) + "%"} · positive ${st.positive_rate_pct}% of ${st.count}</p>` : ""}
       <table class="stocks"><thead><tr><th>Earnings date</th><th>Reaction %</th><th>5d drift %</th></tr></thead>
       <tbody>${rows.map((e) => `<tr><td>${e.date}</td>
         <td class="${e.reaction_pct >= 0 ? "up" : "down"}">${sign(e.reaction_pct)}%</td>

@@ -1242,6 +1242,26 @@ def earnings_events(engine, symbol, earn_dates):
     return out
 
 
+def earnings_event_stats(events):
+    """Aggregates over earnings_events(): average signed/absolute reaction,
+    average 5d drift, and share of positive reactions."""
+    events = events or []
+    reactions = [e["reaction_pct"] for e in events if e.get("reaction_pct") is not None]
+    drifts = [e["drift5_pct"] for e in events if e.get("drift5_pct") is not None]
+
+    def _avg(vals):
+        return round(sum(vals) / len(vals), 2) if vals else None
+
+    return {
+        "count": len(events),
+        "avg_reaction_pct": _avg(reactions),
+        "avg_abs_reaction_pct": _avg([abs(v) for v in reactions]),
+        "avg_drift5_pct": _avg(drifts),
+        "positive_rate_pct": (round(sum(1 for v in reactions if v > 0) / len(reactions) * 100, 1)
+                              if reactions else None),
+    }
+
+
 def _aggregate(items):
     """items: list of dicts with correct(bool), ape, err — summarise."""
     matured = len(items)
