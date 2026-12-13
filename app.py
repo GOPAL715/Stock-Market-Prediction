@@ -1246,6 +1246,9 @@ def create_app(db_path=None, market=None, start_live=True,
             except Exception:
                 pass
         payload["options_implied"] = _oi
+        # Next ex-dividend from cache (no fetching here).
+        payload["dividend"] = (dividend_payload(symbol.upper())
+                               if symbol.upper() in dividends_data else None)
         if days_to is None and days_since is None:
             payload["earnings"] = None
             return payload

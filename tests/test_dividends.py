@@ -34,6 +34,10 @@ class TestDividends(unittest.TestCase):
         res = self.client.post("/api/stocks/AAPL/dividend/refresh")
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.get_json()["days_to_ex"], 10)
+        # Prediction payload carries the cached ex-dividend countdown.
+        pred = self.client.get("/api/stocks/AAPL/prediction").get_json()
+        self.assertEqual(pred["dividend"]["days_to_ex"], 10)
+        self.assertEqual(pred["dividend"]["symbol"], "AAPL")
         self.client.post("/api/dividends/refresh?market=ALL")
         data = self.client.get("/api/dividends/upcoming?days=90").get_json()
         syms = [r["symbol"] for r in data["upcoming"]]
