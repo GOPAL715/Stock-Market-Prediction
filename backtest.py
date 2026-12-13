@@ -35,6 +35,7 @@ def _simulate(dated_closes, signal_at, start, fee_pct=0.1, initial=100.0,
     cash, shares, position = initial, 0.0, False
     pending = None
     trades, equity = [], []
+    exposed_bars = 0
     entry_cost, closed_pnls = 0.0, []
     bh_base = closes[start]
     for i in range(start, len(closes)):
@@ -63,6 +64,8 @@ def _simulate(dated_closes, signal_at, start, fee_pct=0.1, initial=100.0,
             pending = "buy"
         elif want == "sell" and position:
             pending = "sell"
+        if position:
+            exposed_bars += 1
         equity.append({
             "date": dates[i],
             "value": round(cash + shares * price, 2),
@@ -96,6 +99,7 @@ def _simulate(dated_closes, signal_at, start, fee_pct=0.1, initial=100.0,
         "buyhold_return_pct": round((closes[-1] / bh_base - 1) * 100, 2),
         "max_drawdown_pct": round(max_dd, 2),
         "max_dd_duration_bars": max_dd_bars,
+        "exposure_pct": round(exposed_bars / max(1, len(dates) - start) * 100, 1),
         "n_trades": len(trades),
         "trades": trades,
         "equity": equity,

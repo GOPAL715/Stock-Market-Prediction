@@ -155,6 +155,14 @@ class TestDrawdownDuration(unittest.TestCase):
         self.assertEqual(out["max_dd_duration_bars"], 10)
         self.assertAlmostEqual(out["max_drawdown_pct"], (60 / 110 - 1) * 100, places=1)
 
+    def test_exposure_pct(self):
+        # Monotonic rise: SMA buys early and holds -> mostly exposed.
+        out = sma_crossover(series(range(100, 400)), fast=5, slow=20, fee_pct=0.0)
+        self.assertGreater(out["exposure_pct"], 90)
+        # Monotonic fall: never buys -> zero exposure.
+        out = sma_crossover(series(range(400, 100, -1)), fast=5, slow=20, fee_pct=0.0)
+        self.assertEqual(out["exposure_pct"], 0.0)
+
     def test_no_drawdown_zero_duration(self):
         out = sma_crossover(series(range(100, 400)), fast=5, slow=20, fee_pct=0.0)
         self.assertEqual(out["max_dd_duration_bars"], 0)

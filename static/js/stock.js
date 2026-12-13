@@ -238,7 +238,7 @@ async function loadBacktest() {
     card("Strategy return", `<span class="${bt.total_return_pct >= 0 ? "up" : "down"}">${sign(bt.total_return_pct)}%</span>`),
     card("Buy & hold", `<span class="${bt.buyhold_return_pct >= 0 ? "up" : "down"}">${sign(bt.buyhold_return_pct)}%</span>`),
     card("Max drawdown", `${bt.max_drawdown_pct}% <small>(${bt.max_dd_duration_bars} bars peak→trough)</small>`),
-    card("Trades", bt.n_trades),
+    card("Trades", `${bt.n_trades} <small>(${bt.exposure_pct}% time in market)</small>`),
     ...(bt.closed_trades ? [card("Win rate",
       `${bt.win_rate_pct}% <small>(${bt.closed_trades} closed · avg win ${bt.avg_win_pct ?? "—"}% / avg loss ${bt.avg_loss_pct ?? "—"}%)</small>`)] : []),
   ].join("");
