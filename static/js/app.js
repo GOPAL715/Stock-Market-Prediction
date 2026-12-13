@@ -85,6 +85,17 @@ async function loadDigest() {
     const gid = $("#digestGroupSelect")?.value;
     const rows = await (await fetch(`/api/watchlist/digest${gid ? `?group_id=${gid}` : ""}`)).json();
     if (!Array.isArray(rows)) return;
+    if (rows.length) {
+      const adv = rows.filter((r) => r.day_change_pct > 0).length;
+      const avg = rows.reduce((s, r) => s + (r.day_change_pct || 0), 0) / rows.length;
+      const best = rows.reduce((m, r) => (r.day_change_pct > m.day_change_pct ? r : m));
+      const worst = rows.reduce((m, r) => (r.day_change_pct < m.day_change_pct ? r : m));
+      $("#digestSummary").textContent =
+        `${rows.length} watched · ${adv} advancing · avg ${sign(avg)}% today · ` +
+        `best ${best.symbol} ${sign(best.day_change_pct)}% · worst ${worst.symbol} ${sign(worst.day_change_pct)}%`;
+    } else {
+      $("#digestSummary").textContent = "";
+    }
     $("#digest").innerHTML = rows.length ? rows.map((r) => `
       <div class="card">
         <h3><a href="/stock/${r.symbol}">${r.symbol}</a> · ${r.country === "IN" ? "India" : "US"}</h3>

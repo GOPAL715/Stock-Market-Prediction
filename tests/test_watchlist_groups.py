@@ -42,6 +42,13 @@ class TestWatchlistGroups(unittest.TestCase):
         self.assertEqual(store.groups(2), [])
 
 
+    def test_digest_summary_widget_present(self):
+        js = self.client.get("/static/js/app.js").get_data(as_text=True)
+        self.assertIn("digestSummary", js)
+        self.assertIn("advancing", js)
+        page = self.client.get("/").get_data(as_text=True)
+        self.assertIn('id="digestSummary"', page)
+
     def test_csv_import(self):
         out = self.client.post("/api/watchlist/import", json={
             "csv": "Symbol,Name\nAAPL,Apple\nmsft\nNOPE\nAAPL\n"}).get_json()
