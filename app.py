@@ -1524,6 +1524,7 @@ def create_app(db_path=None, market=None, start_live=True,
                 "signal": None, "confidence": None,
                 "mtf_alignment": None, "mtf_score": None,
                 "news_sentiment": None, "news_headlines": 0,
+                "atm_iv_pct": None, "iv_percentile_pct": None,
                 "nearest_alert": alerts_by_symbol.get(sym),
             }
             try:
@@ -1544,6 +1545,15 @@ def create_app(db_path=None, market=None, start_live=True,
                 row.update(
                     news_sentiment=round(sum(_sents) / len(_sents), 2) if _sents else None,
                     news_headlines=len(_items))
+            except Exception:
+                pass
+            try:
+                _oi = options_data.get(sym) or {}
+                if _oi.get("atm_iv_pct") is not None:
+                    row["atm_iv_pct"] = _oi["atm_iv_pct"]
+                    _st = iv_stats(fundamentals_cache.iv_history(sym))
+                    if _st["count"] >= 5:
+                        row["iv_percentile_pct"] = _st["iv_percentile_pct"]
             except Exception:
                 pass
             rows.append(row)

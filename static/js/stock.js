@@ -493,6 +493,45 @@ async function loadIvHistory() {
   } catch { /* best-effort */ }
 }
 
+function drawIvSkew(chain) {
+  const canvas = document.querySelector("#ivSkew");
+  if (!canvas) return;
+  const pts = (rows) => (rows || []).filter((r) => r.implied_volatility_pct != null)
+    .map((r) => [r.strike, r.implied_volatility_pct]);
+  const callPts = pts(chain.calls), putPts = pts(chain.puts);
+  if (callPts.length < 2 && putPts.length < 2) return;  // canvas stays hidden
+  canvas.hidden = false;
+  const ctx = canvas.getContext("2d"), W = canvas.width, H = canvas.height;
+  const all = [...callPts, ...putPts];
+  const xs = all.map((p) => p[0]), ys = all.map((p) => p[1]);
+  const minX = Math.min(...xs), maxX = Math.max(...xs);
+  const minY = Math.min(...ys), maxY = Math.max(...ys), spanY = maxY - minY || 1;
+  const X = (v) => 8 + ((v - minX) / (maxX - minX || 1)) * (W - 72);
+  const Y = (v) => 10 + (1 - (v - minY) / spanY) * (H - 30);
+  ctx.clearRect(0, 0, W, H);
+  ctx.strokeStyle = "#2a343f"; ctx.fillStyle = "#8b98a5"; ctx.font = "12px system-ui";
+  [minY, maxY].forEach((v) => {
+    ctx.beginPath(); ctx.moveTo(8, Y(v)); ctx.lineTo(W - 64, Y(v)); ctx.stroke();
+    ctx.fillText(v.toFixed(0) + "%", W - 56, Y(v) + 4);
+  });
+  // Spot marker.
+  if (chain.current_price >= minX && chain.current_price <= maxX) {
+    ctx.strokeStyle = "#d29922"; ctx.beginPath();
+    ctx.moveTo(X(chain.current_price), 6); ctx.lineTo(X(chain.current_price), H - 16); ctx.stroke();
+    ctx.fillStyle = "#d29922"; ctx.fillText("spot", X(chain.current_price) + 4, 16);
+  }
+  const line = (points, color) => {
+    ctx.beginPath();
+    points.forEach((p, i) => (i ? ctx.lineTo(X(p[0]), Y(p[1])) : ctx.moveTo(X(p[0]), Y(p[1]))));
+    ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.stroke();
+  };
+  line(putPts, "#f85149");
+  line(callPts, "#2ea043");
+  ctx.font = "12px system-ui";
+  ctx.fillStyle = "#2ea043"; ctx.fillText("call IV", 12, 20);
+  ctx.fillStyle = "#f85149"; ctx.fillText("put IV", 70, 20);
+}
+
 async function loadOptionsChain(expiry) {
   const panel = document.querySelector("#optionsPanel");
   try {
@@ -522,7 +561,9 @@ async function loadOptionsChain(expiry) {
           <td>${p ? `${p.bid}/${p.ask}` : "—"}</td><td title="${gt(p)}">${p?.delta ?? "—"}</td><td><strong>${s}</strong></td>
           <td>${c ? `${c.bid}/${c.ask}` : "—"}</td><td>${c ? c.open_interest : "—"}</td><td title="${gt(c)}">${c?.delta ?? "—"}</td></tr>`;
       }).join("")}</tbody></table>
-      <p class="muted">Spot ${chain.current_price} · expiry ${chain.expiry} · Δ at r=0 from each contract's IV — hover a Δ for γ/θ/vega/IV</p>`;
+      <p class="muted">Spot ${chain.current_price} · expiry ${chain.expiry} · Δ at r=0 from each contract's IV — hover a Δ for γ/θ/vega/IV</p>
+      <canvas id="ivSkew" width="1000" height="160" role="img" aria-label="IV skew chart" hidden></canvas>`;
+    drawIvSkew(chain);
   } catch { panel.innerHTML = `<p class="muted">Options chain unavailable.</p>`; }
 }
 document.querySelector("#optExpiry").addEventListener("change", (e) => loadOptionsChain(e.target.value));

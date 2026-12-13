@@ -110,6 +110,10 @@ class TestApp(unittest.TestCase):
             self.assertIn("mtf_score", r)
             self.assertIn("news_sentiment", r)
             self.assertIn("news_headlines", r)
+            self.assertIn("atm_iv_pct", r)
+            self.assertIn("iv_percentile_pct", r)
+            if r["atm_iv_pct"] is not None:
+                self.assertGreater(r["atm_iv_pct"], 0)
             if r["mtf_alignment"] is not None:
                 self.assertIn(r["mtf_alignment"],
                               {"Aligned bullish", "Aligned bearish", "Divergent", "Mixed"})
