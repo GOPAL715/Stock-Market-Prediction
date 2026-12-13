@@ -173,7 +173,7 @@ async function loadPortBacktest() {
   const card = (k, v) => `<div class="card"><h3>${k}</h3><div class="value">${v}</div></div>`;
   stats.innerHTML = groups.length
     ? groups.map(([cur, g]) => card(`${cur} strategy`,
-        `${sign(g.total_return_pct)}% (B&H ${sign(g.buyhold_return_pct)}%, ${g.n_trades} trades${g.win_rate_pct != null ? `, win ${g.win_rate_pct}%` : ""})`)).join("")
+        `${sign(g.total_return_pct)}% (B&H ${sign(g.buyhold_return_pct)}%, ${g.n_trades} trades${g.win_rate_pct != null ? `, win ${g.win_rate_pct}%` : ""}, DD ${g.max_drawdown_pct}%/${g.max_dd_duration_bars}b)`)).join("")
     : `<p class="muted">No holdings long enough to backtest.</p>`;
   if (groups.length) drawRiskCurve(document.querySelector("#portBacktestChart"), groups[0][1].equity);
 }
