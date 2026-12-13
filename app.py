@@ -463,6 +463,8 @@ def create_app(db_path=None, market=None, start_live=True,
         fund = fund_data.get(symbol) or {}
         if metric == "pe":
             return fund.get("pe_ratio")
+        if metric == "recommendation":
+            return fund.get("recommendation_mean")
         if metric == "target_upside":
             quote = market.get(symbol)
             if fund.get("target_mean") and quote and quote["price"]:
@@ -3623,7 +3625,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Alerts", "GET/POST", "/api/alert-templates", "Reusable alert configurations"),
         ("Alerts", "DELETE", "/api/alert-templates/<int:tpl_id>", "Delete template"),
         ("Alerts", "POST", "/api/alert-templates/<int:tpl_id>/apply", "Create alert from template"),
-        ("Alerts", "GET/POST", "/api/fundamental-alerts", "Metric crossing alerts: P/E, analyst upside, RSI, MTF score, news sentiment, IV percentile"),
+        ("Alerts", "GET/POST", "/api/fundamental-alerts", "Metric crossing alerts: P/E, analyst upside/recommendation, RSI, MTF score, news sentiment, IV percentile"),
         ("Alerts", "DELETE", "/api/fundamental-alerts/<int:fid>", "Delete fundamental alert"),
         ("Notifications", "GET", "/api/notifications?unread=&limit=&offset=", "Notification center feed"),
         ("Notifications", "POST", "/api/notifications/<int:nid>/read", "Mark one read"),
@@ -3991,7 +3993,8 @@ def create_app(db_path=None, market=None, start_live=True,
         direction = str(data.get("direction", "")).lower()
         if not market.has(symbol):
             return jsonify(error="Unknown symbol"), 400
-        _ranges = {"pe": None, "target_upside": None, "rsi": (0, 100),
+        _ranges = {"pe": None, "target_upside": None, "recommendation": (1, 5),
+                   "rsi": (0, 100),
                    "mtf_score": (-3, 3), "news_sentiment": (-1, 1),
                    "iv_percentile": (0, 100)}
         if metric not in _ranges:

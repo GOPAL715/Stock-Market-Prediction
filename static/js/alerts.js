@@ -107,7 +107,8 @@ document.querySelector("#tplDelete").addEventListener("click", async () => {
 async function loadFundAlerts() {
   try {
     const rows = await (await fetch("/api/fundamental-alerts")).json();
-    const labels = { pe: "P/E", target_upside: "Analyst upside %", rsi: "RSI(14)",
+    const labels = { pe: "P/E", target_upside: "Analyst upside %",
+                     recommendation: "Analyst recommendation", rsi: "RSI(14)",
                      mtf_score: "MTF score", news_sentiment: "News sentiment",
                      iv_percentile: "IV percentile" };
     document.querySelector("#fundAlertRows").innerHTML = Array.isArray(rows) && rows.length

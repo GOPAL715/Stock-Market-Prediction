@@ -12,10 +12,13 @@ class TestFundamentalAlerts(unittest.TestCase):
         f.close()
         self.db_path = f.name
         self.pe = {"value": 20.0}
+        self.rec = {"value": 3.0}
 
         def fake_fund(sc):
             return {s: {"market_cap": 1e11, "pe_ratio": self.pe["value"],
-                        "dividend_yield": 0.5, "target_mean": 9999.0}
+                        "dividend_yield": 0.5, "target_mean": 9999.0,
+                        "recommendation_mean": self.rec["value"],
+                        "analyst_count": 25}
                     for s in sc}
 
         self.app = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
@@ -36,6 +39,22 @@ class TestFundamentalAlerts(unittest.TestCase):
         self.assertEqual([n["kind"] for n in notes], ["fundamental_alert"])
         fn(force=True)  # inactive now -> no duplicate
         self.assertEqual(len(Store(self.db_path).notifications(0)), 1)
+
+    def test_recommendation_crossing_fires(self):
+        self.client.post("/api/fundamentals/refresh?market=ALL")  # rec=3.0 cached
+        res = self.client.post("/api/fundamental-alerts", json={
+            "symbol": "AAPL", "metric": "recommendation", "threshold": 2.5,
+            "direction": "below"})
+        self.assertEqual(res.status_code, 201, res.get_json())
+        self.assertEqual(res.get_json()["last_value"], 3.0)
+        self.assertEqual(self.client.post("/api/fundamental-alerts", json={
+            "symbol": "AAPL", "metric": "recommendation", "threshold": 9,
+            "direction": "below"}).status_code, 400)
+        self.rec["value"] = 1.8  # upgrade crosses below 2.5
+        self.client.post("/api/fundamentals/refresh?market=ALL")
+        self.assertTrue(self.app.config["CHECK_FUNDAMENTAL_ALERTS"](force=True))
+        notes = Store(self.db_path).notifications(0)
+        self.assertEqual([n["kind"] for n in notes], ["fundamental_alert"])
 
     def test_validation_and_delete(self):
         self.assertEqual(self.client.post("/api/fundamental-alerts", json={

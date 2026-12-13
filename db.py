@@ -126,7 +126,7 @@ CREATE TABLE IF NOT EXISTS fundamental_alerts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL DEFAULT 0,
     symbol TEXT NOT NULL,
-    metric TEXT NOT NULL CHECK (metric IN ('pe', 'target_upside', 'rsi', 'mtf_score', 'news_sentiment', 'iv_percentile')),
+    metric TEXT NOT NULL CHECK (metric IN ('pe', 'target_upside', 'recommendation', 'rsi', 'mtf_score', 'news_sentiment', 'iv_percentile')),
     threshold REAL NOT NULL,
     direction TEXT NOT NULL CHECK (direction IN ('above', 'below')),
     active INTEGER NOT NULL DEFAULT 1,
@@ -289,7 +289,7 @@ class Store:
         _fund_sql = conn.execute(
             "SELECT sql FROM sqlite_master WHERE type='table' AND name='fundamental_alerts'"
         ).fetchone()
-        if _fund_sql and "'rsi'" not in (_fund_sql[0] or ""):
+        if _fund_sql and "'recommendation'" not in (_fund_sql[0] or ""):
             # Recreate with the wider metric CHECK constraint, preserving rows.
             _old_fcols = [c for c in (
                 "id", "user_id", "symbol", "metric", "threshold", "direction",
@@ -300,7 +300,7 @@ class Store:
                 "CREATE TABLE fundamental_alerts ("
                 "id INTEGER PRIMARY KEY AUTOINCREMENT, "
                 "user_id INTEGER NOT NULL DEFAULT 0, symbol TEXT NOT NULL, "
-                "metric TEXT NOT NULL CHECK (metric IN ('pe', 'target_upside', 'rsi', 'mtf_score', 'news_sentiment', 'iv_percentile')), "
+                "metric TEXT NOT NULL CHECK (metric IN ('pe', 'target_upside', 'recommendation', 'rsi', 'mtf_score', 'news_sentiment', 'iv_percentile')), "
                 "threshold REAL NOT NULL, "
                 "direction TEXT NOT NULL CHECK (direction IN ('above', 'below')), "
                 "active INTEGER NOT NULL DEFAULT 1, last_value REAL, "
