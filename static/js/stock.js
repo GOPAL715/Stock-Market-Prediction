@@ -292,7 +292,7 @@ document.querySelector("#optimizeBtn").addEventListener("click", async () => {
     : r.period != null && r.mult != null ? `BB${r.period} ${r.mult}σ`
     : r.signal != null ? `${r.fast}/${r.slow}/${r.signal}`
     : `${r.fast}/${r.slow}`;
-  out.innerHTML = `<p class="muted">Top ${strategy.toUpperCase()} parameters by first-half (train) ${d.sort === "sharpe" ? "Sharpe" : d.sort === "sortino" ? "Sortino" : "return"} — trust only those that also held up on the second half (test). ${d.warning}</p>
+  out.innerHTML = `<p class="muted">Top ${strategy.toUpperCase()} parameters by first-half (train) ${d.sort === "sharpe" ? "Sharpe" : d.sort === "sortino" ? "Sortino" : d.sort === "calmar" ? "Calmar" : "return"} — trust only those that also held up on the second half (test). ${d.warning}</p>
     <table class="stocks"><thead><tr><th>Params</th><th>Train Sharpe</th><th>Train %</th><th>Test %</th><th>Full %</th><th>Max DD %</th></tr></thead>
     <tbody>${d.top.map((r) => `<tr><td>${label(r)}</td><td>${r.train_sharpe ?? "—"}</td>
       <td class="${r.train_return_pct >= 0 ? "up" : "down"}">${sign(r.train_return_pct)}%</td>

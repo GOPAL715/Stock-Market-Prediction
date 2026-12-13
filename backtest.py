@@ -305,7 +305,11 @@ def _split_half(dated_closes, param_sets, runner, fee_pct=0.1, slippage_pct=0.0,
             "test_sortino": te.get("sortino_ratio"),
             "full_sortino": full.get("sortino_ratio"),
         })
-    if sort_by in ("sharpe", "sortino"):
+        for _prefix, _res in (("train", tr), ("test", te), ("full", full)):
+            _cagr, _dd = _res.get("cagr_pct"), _res.get("max_drawdown_pct")
+            results[-1][_prefix + "_calmar"] = (
+                round(_cagr / abs(_dd), 3) if _cagr is not None and _dd and _dd < 0 else None)
+    if sort_by in ("sharpe", "sortino", "calmar"):
         _key = "train_" + sort_by
         results.sort(key=lambda r: r[_key] if r[_key] is not None else -1e9,
                      reverse=True)

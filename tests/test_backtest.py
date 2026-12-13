@@ -247,6 +247,10 @@ class TestOptimizerSharpeSort(unittest.TestCase):
         sorts = [r["train_sortino"] for r in by_sortino["top"]
                  if r["train_sortino"] is not None]
         self.assertEqual(sorts, sorted(sorts, reverse=True))
+        # Calmar keys exist per split (values may be None on short halves).
+        by_calmar = optimize_sma(series(range(100, 1000)), sort_by="calmar")
+        self.assertIn("train_calmar", by_calmar["top"][0])
+        self.assertIn("full_calmar", by_calmar["top"][0])
 
 
 class TestBacktestApi(unittest.TestCase):
@@ -304,6 +308,10 @@ class TestBacktestApi(unittest.TestCase):
         self.assertIn("train_sharpe", by_sharpe["top"][0])
         self.assertEqual(self.client.get(
             "/api/stocks/AAPL/backtest/optimize?sort=alpha").status_code, 400)
+        by_calmar = self.client.get(
+            "/api/stocks/AAPL/backtest/optimize?sort=calmar").get_json()
+        self.assertEqual(by_calmar["sort"], "calmar")
+        self.assertIn("train_calmar", by_calmar["top"][0])
         self.assertEqual(self.client.get(
             "/api/stocks/NOPE/backtest/optimize").status_code, 404)
 
