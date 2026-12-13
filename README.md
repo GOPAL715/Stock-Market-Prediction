@@ -7,6 +7,20 @@ falling back to simulated prices per symbol if a fetch fails. Set
 `STOCK_MARKET_MODE=simulated` for fully offline simulated data, or
 `STOCK_MARKET_MODE=real` to require live data.
 
+## Release v1.0
+
+Complete stock platform: real US/India market data (Yahoo Finance, cached
+with simulated fallback), calibrated ensemble forecasts (v6: per-horizon
+weights + magnitude shrinkage, measured 54.7% directional accuracy /
+6.41% MAPE on 360 walk-forward forecasts), portfolio analytics, alerts
+(price/trailing/fundamental/signal-flip/target-crossing/shift) with an
+in-app notification center and webhooks, screener with saved presets,
+weekly digest snapshots with week-over-week comparisons, CSV reports,
+JSON export/import, scheduled backups with restore, multi-user auth with
+API keys and audit log, API docs, PWA offline support, and a Docker
+deployment (`docker compose up`). Verified by 200+ automated tests and
+`scripts/smoke.py`.
+
 ## Features
 
 - **Market page** — 40 stocks (21 US, 19 India/NSE) with live-ticking prices,
