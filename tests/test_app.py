@@ -254,6 +254,16 @@ class TestApp(unittest.TestCase):
         data = self.client.get("/api/portfolio/diversification").get_json()
         self.assertIn("USD", data["by_currency"])
 
+    def test_rebalance_csv(self):
+        self.client.post("/api/portfolio", json={"symbol": "AAPL", "qty": 10, "buy_price": 100})
+        self.client.post("/api/portfolio", json={"symbol": "MSFT", "qty": 1, "buy_price": 100})
+        body = self.client.get("/api/portfolio/rebalance.csv").get_data(as_text=True)
+        lines = body.strip().splitlines()
+        self.assertIn("action", lines[0])
+        self.assertEqual(len(lines), 3)
+        actions = {ln.split(",")[4] for ln in lines[1:]}
+        self.assertEqual(actions, {"BUY", "SELL"})
+
     def test_portfolio_validation(self):
         self.assertEqual(self.client.post("/api/portfolio",
                          json={"symbol": "NOPE", "qty": 1}).status_code, 400)

@@ -1502,8 +1502,7 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error=f"horizon must be one of {list(HORIZONS)}"), 400
         return jsonify(portfolio_forecast_result(horizon))
 
-    @app.get("/api/portfolio/drift")
-    def api_portfolio_drift():
+    def drift_result():
         """Equal-weight drift report per currency: target = group value / n."""
         summary = portfolio_summary()
         groups = {}
@@ -1525,8 +1524,31 @@ def create_app(db_path=None, market=None, start_live=True,
                 })
             by_currency[cur] = {"group_value": round(total, 2),
                                 "holdings_count": len(rows), "holdings": enriched}
-        return jsonify(by_currency=by_currency,
-                       generated_at=datetime.now().isoformat(timespec="seconds"))
+        return {"by_currency": by_currency,
+                "generated_at": datetime.now().isoformat(timespec="seconds")}
+
+    @app.get("/api/portfolio/drift")
+    def api_portfolio_drift():
+        return jsonify(drift_result())
+
+    @app.get("/api/portfolio/rebalance.csv")
+    def report_rebalance():
+        drift = drift_result()
+        rows = []
+        for cur, group in drift["by_currency"].items():
+            for h in group["holdings"]:
+                amt = abs(h["suggested_trade"])
+                rows.append({
+                    **h, "country": market.get(h["symbol"])["country"],
+                    "action": "BUY" if h["suggested_trade"] > 0.005 else
+                              "SELL" if h["suggested_trade"] < -0.005 else "HOLD",
+                    "qty_estimate": round(amt / h["price"], 4) if h["price"] else 0,
+                    "amount": round(amt, 2),
+                })
+        return csv_response("rebalance-orders.csv",
+                            ["symbol", "name", "country", "currency", "action",
+                             "qty_estimate", "price", "amount", "value",
+                             "target_value", "drift_pct", "weight_pct"], rows)
 
     @app.get("/api/portfolio/sector-allocation")
     def api_sector_allocation():
@@ -2989,6 +3011,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Portfolio", "DELETE", "/api/portfolio/<symbol>", "Remove holding"),
         ("Portfolio", "GET", "/api/portfolio/forecast?horizon=", "Forecast value per holding + per-currency totals"),
         ("Portfolio", "GET", "/api/portfolio/drift", "Equal-weight drift + suggested trades"),
+        ("Reports", "GET", "/api/portfolio/rebalance.csv", "Rebalance order ticket CSV"),
         ("Portfolio", "GET", "/api/portfolio/sector-allocation", "Sector weights per currency (+combined USD)"),
         ("Portfolio", "GET", "/api/portfolio/risk", "Volatility/drawdown/beta + equity curve"),
         ("Portfolio", "GET", "/api/portfolio/backtest?fast=&slow=&fee=", "SMA backtest on the whole portfolio"),
