@@ -167,6 +167,56 @@ def fetch_options_summary(symbol_currency):
     return out
 
 
+def fetch_options_chain(symbol_currency, expiry=None):
+    """Full (near-ATM) call/put chains for the nearest expiry (or given).
+    {symbol: currency} -> {symbol: {expiry, expiries, current_price,
+    calls: [...], puts: [...]}} with strikes within ±15% of spot."""
+    import yfinance as yf  # lazy
+
+    from realdata import yahoo_symbol
+
+    out = {}
+    for symbol, currency in symbol_currency.items():
+        try:
+            ticker = yf.Ticker(yahoo_symbol(symbol, currency))
+            expiries = list(ticker.options or [])
+            if not expiries:
+                continue
+            use_expiry = expiry if expiry in expiries else expiries[0]
+            chain = ticker.option_chain(use_expiry)
+            try:
+                price = float(ticker.fast_info.last_price)
+            except Exception:
+                hist = ticker.history(period="5d", interval="1d")
+                price = float(hist["Close"].iloc[-1]) if len(hist) else None
+            if not price:
+                continue
+
+            def _rows(df):
+                rows = []
+                for _, r in df.iterrows():
+                    strike = float(r["strike"])
+                    if abs(strike / price - 1) > 0.15:
+                        continue
+                    rows.append({
+                        "strike": strike,
+                        "bid": float(r.get("bid") or 0), "ask": float(r.get("ask") or 0),
+                        "last_price": float(r.get("lastPrice") or 0),
+                        "open_interest": int(r.get("openInterest") or 0),
+                        "volume": int(r.get("volume") or 0),
+                    })
+                return sorted(rows, key=lambda x: x["strike"])
+
+            out[symbol.upper()] = {
+                "expiry": use_expiry, "expiries": expiries,
+                "current_price": round(price, 2),
+                "calls": _rows(chain.calls), "puts": _rows(chain.puts),
+            }
+        except Exception:
+            continue
+    return out
+
+
 def fetch_earnings(symbol_currency):
     """{symbol: currency} -> {symbol: {next_earnings_date, eps_estimate}}."""
     import yfinance as yf  # lazy: only needed when refreshing
@@ -303,6 +353,8 @@ class FundamentalsCache:
                 "CREATE TABLE IF NOT EXISTS news_cache ("
                 "symbol TEXT PRIMARY KEY, items_json TEXT, fetched_at TEXT NOT NULL);"
                 "CREATE TABLE IF NOT EXISTS options_cache ("
+                "symbol TEXT PRIMARY KEY, payload_json TEXT, fetched_at TEXT NOT NULL);"
+                "CREATE TABLE IF NOT EXISTS options_chain_cache ("
                 "symbol TEXT PRIMARY KEY, payload_json TEXT, fetched_at TEXT NOT NULL);"
                 "CREATE TABLE IF NOT EXISTS fundamentals_history ("
                 "id INTEGER PRIMARY KEY AUTOINCREMENT, symbol TEXT NOT NULL, "
@@ -469,6 +521,32 @@ class FundamentalsCache:
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT symbol, payload_json, fetched_at FROM options_cache").fetchall()
+        return {r["symbol"]: {**json.loads(r["payload_json"]),
+                              "fetched_at": r["fetched_at"]} for r in rows}
+
+    def save_options_chain(self, symbol, payload):
+        now = datetime.now().isoformat(timespec="seconds")
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO options_chain_cache "
+                "(symbol, payload_json, fetched_at) VALUES (?, ?, ?)",
+                (symbol.upper(), json.dumps(payload), now))
+        return self.options_chain(symbol)
+
+    def options_chain(self, symbol):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT payload_json, fetched_at FROM options_chain_cache "
+                "WHERE symbol = ?", (symbol.upper(),)).fetchone()
+        if row is None:
+            return None
+        return {**json.loads(row[0]), "fetched_at": row[1]}
+
+    def load_all_options_chains(self):
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT symbol, payload_json, fetched_at FROM options_chain_cache"
+            ).fetchall()
         return {r["symbol"]: {**json.loads(r["payload_json"]),
                               "fetched_at": r["fetched_at"]} for r in rows}
 

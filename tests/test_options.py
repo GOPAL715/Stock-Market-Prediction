@@ -36,5 +36,35 @@ class TestOptions(unittest.TestCase):
         self.assertEqual(self.client.get("/api/stocks/NOPE/options").status_code, 404)
 
 
+    def test_chain_fetch_cache_and_refresh(self):
+        calls = {"n": 0}
+
+        def fake_chain(sc, expiry=None):
+            calls["n"] += 1
+            if "AAPL" not in sc:
+                return {}
+            return {"AAPL": {
+                "expiry": expiry or "2026-12-18", "expiries": ["2026-12-18"],
+                "current_price": 340.0,
+                "calls": [{"strike": 340.0, "bid": 5.0, "ask": 5.4,
+                           "last_price": 5.2, "open_interest": 100, "volume": 10}],
+                "puts": [{"strike": 340.0, "bid": 4.8, "ask": 5.2,
+                          "last_price": 5.0, "open_interest": 120, "volume": 12}],
+            }}
+
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        client = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                            auth_required=False,
+                            options_chain_fetcher=fake_chain).test_client()
+        d = client.get("/api/stocks/AAPL/options/chain").get_json()
+        self.assertEqual(d["chain"]["calls"][0]["strike"], 340.0)
+        client.get("/api/stocks/AAPL/options/chain")  # cache hit: no new fetch
+        self.assertEqual(calls["n"], 1)
+        client.post("/api/stocks/AAPL/options/chain/refresh")
+        self.assertEqual(calls["n"], 2)
+        self.assertEqual(client.get("/api/stocks/TCS/options/chain").status_code, 502)
+
+
 if __name__ == "__main__":
     unittest.main()

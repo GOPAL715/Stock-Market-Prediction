@@ -37,6 +37,7 @@ from fundamentals import (FundamentalsCache, fetch_dividends as _fetch_dividends
                           fetch_earnings_history as _fetch_earnings_history_yahoo,
                           fetch_fundamentals as _fetch_fundamentals_yahoo,
                           fetch_news as _fetch_news_yahoo,
+                          fetch_options_chain as _fetch_options_chain_yahoo,
                           fetch_options_summary as _fetch_options_yahoo)
 from market import MarketEngine
 import prediction as _prediction_mod
@@ -159,7 +160,7 @@ def create_app(db_path=None, market=None, start_live=True,
                fundamentals_fetcher=None, earnings_fetcher=None,
                earnings_history_fetcher=None, dividends_fetcher=None,
                indices_fetcher=None, intraday_fetcher=None, news_fetcher=None,
-               options_fetcher=None):
+               options_fetcher=None, options_chain_fetcher=None):
     db_path = db_path or os.environ.get("STOCK_DB_PATH", "stock.db")
     app = Flask(__name__)
     # Sessions sign cookies with this — set STOCK_SECRET_KEY in production.
@@ -194,6 +195,8 @@ def create_app(db_path=None, market=None, start_live=True,
     app.config["NEWS"] = news_data
     options_data = fundamentals_cache.load_all_options()
     app.config["OPTIONS"] = options_data
+    options_chain_data = fundamentals_cache.load_all_options_chains()
+    app.config["OPTIONS_CHAIN"] = options_chain_data
 
     def refresh_fundamentals(symbol):
         fetcher = fundamentals_fetcher or _fetch_fundamentals_yahoo
@@ -3256,6 +3259,8 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Earnings", "GET", "/api/earnings/upcoming?days=", "Next 30d earnings countdown (cached)"),
         ("Earnings", "GET", "/api/stocks/<symbol>/options", "Options-implied move (cached, US chains)"),
         ("Earnings", "POST", "/api/stocks/<symbol>/options/refresh", "Refresh options summary"),
+        ("Earnings", "GET", "/api/stocks/<symbol>/options/chain?expiry=", "Full options chain (near-ATM)"),
+        ("Earnings", "POST", "/api/stocks/<symbol>/options/chain/refresh", "Refresh options chain"),
         ("Dividends", "GET", "/api/stocks/<symbol>/dividend", "Next ex-dividend date (cached)"),
         ("Dividends", "POST", "/api/stocks/<symbol>/dividend/refresh", "Refresh dividend for one symbol"),
         ("Dividends", "POST", "/api/dividends/refresh?market=", "Bulk dividend refresh"),
@@ -3670,6 +3675,42 @@ def create_app(db_path=None, market=None, start_live=True,
             "Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
     app.config["PUBLISH_EVENT"] = _publish_event
+
+    def _fetch_chain(symbol, expiry=None):
+        fetcher = options_chain_fetcher or _fetch_options_chain_yahoo
+        try:
+            data = fetcher({symbol: market.get(symbol)["currency"]},
+                           expiry=expiry) or {}
+        except TypeError:
+            data = fetcher({symbol: market.get(symbol)["currency"]}) or {}
+        row = data.get(symbol.upper())
+        if not row:
+            return None
+        saved = fundamentals_cache.save_options_chain(symbol, row)
+        options_chain_data[symbol.upper()] = saved
+        return saved
+
+    @app.get("/api/stocks/<symbol>/options/chain")
+    def api_options_chain(symbol):
+        if not market.has(sym := symbol.upper()):
+            return jsonify(error="Unknown symbol"), 404
+        expiry = request.args.get("expiry")
+        cached = options_chain_data.get(sym)
+        if cached and (not expiry or cached.get("expiry") == expiry):
+            return jsonify(symbol=sym, chain=cached, cached=True)
+        row = _fetch_chain(sym, expiry)
+        if row is None:
+            return jsonify(error="Options chain unavailable from provider"), 502
+        return jsonify(symbol=sym, chain=row, cached=True)
+
+    @app.post("/api/stocks/<symbol>/options/chain/refresh")
+    def api_options_chain_refresh(symbol):
+        if not market.has(sym := symbol.upper()):
+            return jsonify(error="Unknown symbol"), 404
+        row = _fetch_chain(sym, request.args.get("expiry"))
+        if row is None:
+            return jsonify(error="Options chain unavailable from provider"), 502
+        return jsonify(symbol=sym, chain=row, cached=True)
 
     @app.errorhandler(404)
     def not_found(_err):

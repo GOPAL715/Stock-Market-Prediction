@@ -430,5 +430,44 @@ async function loadPredHistory() {
   } catch { /* history chart is best-effort */ }
 }
 
-Promise.all([loadQuote(), loadPrediction()]).then(() => Promise.all([loadChart(), loadFundamentals(), loadBacktest(), loadNews(), loadPeers(), loadPredHistory(), loadSavedBacktests()]));
+async function loadOptionsChain(expiry) {
+  const panel = document.querySelector("#optionsPanel");
+  try {
+    const q = expiry ? `?expiry=${encodeURIComponent(expiry)}` : "";
+    const d = await (await fetch(`/api/stocks/${symbol}/options/chain${q}`)).json();
+    if (d.error || !d.chain) {
+      panel.innerHTML = `<p class="muted">${d.error || "No chain available."}</p>`;
+      return;
+    }
+    const chain = d.chain;
+    const sel = document.querySelector("#optExpiry");
+    const cur = sel.value;
+    sel.innerHTML = (chain.expiries || []).map((e) =>
+      `<option ${e === chain.expiry ? "selected" : ""}>${e}</option>`).join("");
+    if (cur && chain.expiries.includes(cur)) sel.value = cur;
+    const puts = new Map((chain.puts || []).map((p) => [p.strike, p]));
+    const calls = new Map((chain.calls || []).map((c) => [c.strike, c]));
+    const strikes = [...new Set([...calls.keys(), ...puts.keys()])].sort((a, b) => a - b);
+    const atmIdx = strikes.findIndex((s) => s >= chain.current_price);
+    const shown = strikes.slice(Math.max(0, atmIdx - 8), atmIdx + 8);
+    panel.innerHTML = `<table class="stocks"><thead><tr>
+      <th>Put OI</th><th>Put Bid/Ask</th><th>Strike</th><th>Call Bid/Ask</th><th>Call OI</th></tr></thead>
+      <tbody>${shown.map((s) => {
+        const p = puts.get(s), c = calls.get(s);
+        return `<tr><td>${p ? p.open_interest : "—"}</td>
+          <td>${p ? `${p.bid}/${p.ask}` : "—"}</td><td><strong>${s}</strong></td>
+          <td>${c ? `${c.bid}/${c.ask}` : "—"}</td><td>${c ? c.open_interest : "—"}</td></tr>`;
+      }).join("")}</tbody></table>
+      <p class="muted">Spot ${chain.current_price} · expiry ${chain.expiry}</p>`;
+  } catch { panel.innerHTML = `<p class="muted">Options chain unavailable.</p>`; }
+}
+document.querySelector("#optExpiry").addEventListener("change", (e) => loadOptionsChain(e.target.value));
+document.querySelector("#optRefreshBtn").addEventListener("click", async () => {
+  const expiry = document.querySelector("#optExpiry").value;
+  await fetch(`/api/stocks/${symbol}/options/chain/refresh${expiry ? `?expiry=${encodeURIComponent(expiry)}` : ""}`,
+    { method: "POST" });
+  loadOptionsChain(expiry || undefined);
+});
+
+Promise.all([loadQuote(), loadPrediction()]).then(() => Promise.all([loadChart(), loadFundamentals(), loadBacktest(), loadNews(), loadPeers(), loadPredHistory(), loadSavedBacktests(), loadOptionsChain()]));
 setInterval(loadQuote, 5000);
