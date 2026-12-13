@@ -622,13 +622,19 @@ document.querySelector("#optRefreshBtn").addEventListener("click", async () => {
 async function loadEarnEvents() {
   try {
     const d = await (await fetch(`/api/stocks/${symbol}/earnings-events`)).json();
+    const surMap = {};
+    try {
+      const sd = await (await fetch(`/api/stocks/${symbol}/earnings-surprises`)).json();
+      for (const s of sd.surprises || []) surMap[s.date] = s.surprise_pct;
+    } catch { /* surprises are best-effort */ }
     const rows = (d.events || []).slice(-8).reverse();
     const st = d.stats;
     document.querySelector("#earnEvents").innerHTML = rows.length ? `
       <h3>Earnings reactions (last ${rows.length})</h3>
       ${st?.count ? `<p class="muted">Avg reaction ${sign(st.avg_reaction_pct)}% · avg |reaction| ${st.avg_abs_reaction_pct}% · avg 5d drift ${st.avg_drift5_pct == null ? "—" : sign(st.avg_drift5_pct) + "%"} · positive ${st.positive_rate_pct}% of ${st.count}</p>` : ""}
-      <table class="stocks"><thead><tr><th>Earnings date</th><th>Reaction %</th><th>5d drift %</th></tr></thead>
+      <table class="stocks"><thead><tr><th>Earnings date</th><th>EPS surprise %</th><th>Reaction %</th><th>5d drift %</th></tr></thead>
       <tbody>${rows.map((e) => `<tr><td>${e.date}</td>
+        <td>${surMap[e.date] == null ? "—" : `<span class="${surMap[e.date] >= 0 ? "up" : "down"}">${sign(surMap[e.date])}%</span>`}</td>
         <td class="${e.reaction_pct >= 0 ? "up" : "down"}">${sign(e.reaction_pct)}%</td>
         <td>${e.drift5_pct == null ? "—" : sign(e.drift5_pct) + "%"}</td></tr>`).join("")}</tbody></table>` : "";
   } catch { /* best-effort */ }

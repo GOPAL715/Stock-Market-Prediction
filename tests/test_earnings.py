@@ -192,5 +192,31 @@ class TestEarnings(unittest.TestCase):
             "/api/stocks/NOPE/earnings-events").status_code, 404)
 
 
+    def test_earnings_surprises_cached(self):
+        calls = {"n": 0}
+
+        def fake_surprises(symbol_currency):
+            calls["n"] += 1
+            return {"AAPL": [
+                {"date": "2026-10-29", "surprise_pct": 8.25,
+                 "eps_actual": 1.62, "eps_estimate": 1.5},
+                {"date": "2026-07-30", "surprise_pct": -3.1,
+                 "eps_actual": 1.4, "eps_estimate": 1.44}]}
+
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        client = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                            auth_required=False,
+                            earnings_surprise_fetcher=fake_surprises).test_client()
+        data = client.get("/api/stocks/AAPL/earnings-surprises").get_json()
+        self.assertEqual(len(data["surprises"]), 2)
+        self.assertEqual(data["surprises"][0]["date"], "2026-07-30")  # ascending
+        self.assertEqual(data["surprises"][1]["surprise_pct"], 8.25)
+        client.get("/api/stocks/AAPL/earnings-surprises")  # cached: no refetch
+        self.assertEqual(calls["n"], 1)
+        self.assertEqual(client.get(
+            "/api/stocks/NOPE/earnings-surprises").status_code, 404)
+
+
 if __name__ == "__main__":
     unittest.main()

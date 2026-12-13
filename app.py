@@ -37,6 +37,7 @@ from db import Store
 from fundamentals import (FundamentalsCache, fetch_dividends as _fetch_dividends_yahoo,
                           fetch_earnings as _fetch_earnings_yahoo,
                           fetch_earnings_history as _fetch_earnings_history_yahoo,
+                          fetch_earnings_surprises as _fetch_earnings_surprises_yahoo,
                           fetch_fundamentals as _fetch_fundamentals_yahoo,
                           fetch_news as _fetch_news_yahoo,
                           fetch_options_chain as _fetch_options_chain_yahoo,
@@ -163,7 +164,8 @@ def market_status(now_utc=None):
 def create_app(db_path=None, market=None, start_live=True,
                market_mode="simulated", fetcher=None, auth_required=True,
                fundamentals_fetcher=None, earnings_fetcher=None,
-               earnings_history_fetcher=None, dividends_fetcher=None,
+               earnings_history_fetcher=None, earnings_surprise_fetcher=None,
+               dividends_fetcher=None,
                indices_fetcher=None, intraday_fetcher=None, news_fetcher=None,
                options_fetcher=None, options_chain_fetcher=None,
                webpush_sender=None):
@@ -2689,6 +2691,20 @@ def create_app(db_path=None, market=None, start_live=True,
             histories.update(fetched)
         return histories
 
+    def ensure_earnings_surprises(sym):
+        cached = fundamentals_cache.earnings_surprises(sym)
+        if cached:
+            return cached
+        fetcher = earnings_surprise_fetcher or _fetch_earnings_surprises_yahoo
+        try:
+            fetched = fetcher({sym: market.get(sym)["currency"]}) or {}
+        except Exception:
+            fetched = {}
+        rows = fetched.get(sym.upper()) or []
+        if rows:
+            fundamentals_cache.save_earnings_surprises(sym, rows)
+        return fundamentals_cache.earnings_surprises(sym)
+
     def cached_earnings_coverage(market_filter):
         hit = _earn_cov_cache.get(market_filter)
         if hit and hit[0] > time.time():
@@ -3608,6 +3624,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Earnings", "GET", "/api/earnings-reactions?market=", "Avg earnings-day moves + 5d drift"),
         ("Earnings", "GET", "/api/earnings/upcoming?days=", "Next 30d earnings countdown (cached)"),
         ("Earnings", "GET", "/api/stocks/<symbol>/earnings-events", "Historical earnings-day reactions + 5d drift"),
+        ("Earnings", "GET", "/api/stocks/<symbol>/earnings-surprises", "Historical EPS surprises per earnings date (cached)"),
         ("Earnings", "GET", "/api/stocks/<symbol>/options", "Options-implied move (cached, US chains)"),
         ("Earnings", "POST", "/api/stocks/<symbol>/options/refresh", "Refresh options summary"),
         ("Earnings", "POST", "/api/options/refresh-all?market=", "Refresh options summaries (+IV snapshots) for all symbols"),
@@ -4202,6 +4219,12 @@ def create_app(db_path=None, market=None, start_live=True,
         events = earnings_events(market, sym, histories.get(sym, []))
         return jsonify(symbol=sym, events=events,
                        stats=earnings_event_stats(events))
+
+    @app.get("/api/stocks/<symbol>/earnings-surprises")
+    def api_earnings_surprises(symbol):
+        if not market.has(sym := symbol.upper()):
+            return jsonify(error="Unknown symbol"), 404
+        return jsonify(symbol=sym, surprises=ensure_earnings_surprises(sym))
 
     @app.errorhandler(404)
     def not_found(_err):

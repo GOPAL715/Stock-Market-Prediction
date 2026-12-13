@@ -411,6 +411,45 @@ def fetch_earnings_history(symbol_currency):
     return out
 
 
+def fetch_earnings_surprises(symbol_currency):
+    """{symbol: currency} -> {symbol: [{date, surprise_pct, eps_actual,
+    eps_estimate}]} from Yahoo's earnings_dates frame (past events only
+    carry surprises; future rows have NaN actuals and are skipped)."""
+    import yfinance as yf  # lazy
+
+    from realdata import yahoo_symbol
+
+    def _num(v):
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            return None
+        return round(f, 4) if math.isfinite(f) else None
+
+    out = {}
+    for symbol, currency in symbol_currency.items():
+        try:
+            frame = yf.Ticker(yahoo_symbol(symbol, currency)).earnings_dates
+        except Exception:
+            continue
+        if frame is None or len(frame) == 0:
+            continue
+        rows = []
+        for idx, row in frame.iterrows():
+            if not hasattr(idx, "date"):
+                continue
+            sur = _num(row.get("Surprise(%)"))
+            actual = _num(row.get("Reported EPS"))
+            if sur is None and actual is None:
+                continue
+            rows.append({"date": idx.date().isoformat(), "surprise_pct": sur,
+                         "eps_actual": actual,
+                         "eps_estimate": _num(row.get("EPS Estimate"))})
+        if rows:
+            out[symbol.upper()] = sorted(rows, key=lambda r: r["date"])
+    return out
+
+
 class FundamentalsCache:
     """SQLite-backed fundamentals cache (shares the app DB file)."""
 
@@ -452,7 +491,11 @@ class FundamentalsCache:
                 "field TEXT NOT NULL, value REAL NOT NULL, fetched_at TEXT NOT NULL);"
                 "CREATE TABLE IF NOT EXISTS iv_snapshots ("
                 "id INTEGER PRIMARY KEY AUTOINCREMENT, symbol TEXT NOT NULL, "
-                "iv_pct REAL NOT NULL, rv_pct REAL, fetched_at TEXT NOT NULL);")
+                "iv_pct REAL NOT NULL, rv_pct REAL, fetched_at TEXT NOT NULL);"
+                "CREATE TABLE IF NOT EXISTS earnings_surprises_cache ("
+                "symbol TEXT NOT NULL, date TEXT NOT NULL, "
+                "surprise_pct REAL, eps_actual REAL, eps_estimate REAL, "
+                "PRIMARY KEY (symbol, date));")
             cols = [r[1] for r in conn.execute("PRAGMA table_info(earnings_cache)")]
             if "last_earnings_date" not in cols:
                 conn.execute(
@@ -540,6 +583,23 @@ class FundamentalsCache:
             except (TypeError, ValueError):
                 pass
         return out
+
+    def save_earnings_surprises(self, symbol, rows):
+        with self._connect() as conn:
+            conn.executemany(
+                "INSERT OR REPLACE INTO earnings_surprises_cache "
+                "(symbol, date, surprise_pct, eps_actual, eps_estimate) "
+                "VALUES (?, ?, ?, ?, ?)",
+                [(symbol.upper(), r["date"], r.get("surprise_pct"),
+                  r.get("eps_actual"), r.get("eps_estimate")) for r in rows or []])
+        return self.earnings_surprises(symbol)
+
+    def earnings_surprises(self, symbol):
+        with self._connect() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT date, surprise_pct, eps_actual, eps_estimate "
+                "FROM earnings_surprises_cache WHERE symbol = ? ORDER BY date",
+                (symbol.upper(),))]
 
     # -- dividends -----------------------------------------------------------
     def save_dividend(self, symbol, row):
