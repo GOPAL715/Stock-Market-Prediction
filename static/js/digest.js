@@ -22,7 +22,7 @@ async function load() {
         ${r.atm_iv_pct != null ? `<div class="muted">ATM IV ${r.atm_iv_pct}%${r.iv_percentile_pct != null ? ` (${r.iv_percentile_pct}th percentile)` : ""}</div>` : ""}
         ${r.earnings_avg_abs_reaction_pct != null ? `<div class="muted">Earnings |move| avg ${r.earnings_avg_abs_reaction_pct}%${r.earnings_avg_drift5_pct != null ? ` · 5d drift ${sign(r.earnings_avg_drift5_pct)}%` : ""}</div>` : ""}
         ${r.last_eps_surprise_pct != null ? `<div class="${r.last_eps_surprise_pct >= 0 ? "up" : "down"}">Last EPS surprise ${sign(r.last_eps_surprise_pct)}%</div>` : ""}
-        ${r.analyst_recommendation != null ? `<div class="muted">Analyst rec ${r.analyst_recommendation}${r.analyst_count != null ? ` (${r.analyst_count} analysts)` : ""}</div>` : ""}
+        ${r.analyst_recommendation != null ? `<div class="muted">Analyst rec ${r.analyst_recommendation}${r.analyst_count != null ? ` (${r.analyst_count} analysts)` : ""}${r.target_upside_pct != null ? ` · upside ${sign(r.target_upside_pct)}%` : ""}</div>` : ""}
         ${r.nearest_alert ? `<div class="muted">Alert ${r.nearest_alert.condition} ${fmt(r.nearest_alert.target_price, r.currency)} (${sign(r.nearest_alert.distance_pct)}%)</div>` : ""}
       </div>`).join("")
     : `<p class="muted">No watchlist stocks yet.</p>`;

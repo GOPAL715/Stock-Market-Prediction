@@ -631,6 +631,13 @@ def create_app(db_path=None, market=None, start_live=True,
                     f"{jump['prev_percentile']} → {jump['curr_percentile']} "
                     f"(Δ {jump['delta']:+}pts)",
                     link=f"/stock/{jump['symbol']}")
+            for chg in comp["rec_changes"]:
+                store.add_notification(
+                    user_id, "rec_change",
+                    f"Analyst recommendation changed: {chg['symbol']}",
+                    f"{chg['prev_recommendation']} → {chg['curr_recommendation']} "
+                    f"(Δ {chg['delta']:+})",
+                    link=f"/stock/{chg['symbol']}")
             for swing in comp["sentiment_changes"]:
                 store.add_notification(
                     user_id, "sentiment_swing",
@@ -1596,6 +1603,7 @@ def create_app(db_path=None, market=None, start_live=True,
                 "last_eps_surprise_pct": (earnings_data.get(sym) or {}).get("last_surprise_pct"),
                 "analyst_recommendation": (fund_data.get(sym) or {}).get("recommendation_mean"),
                 "analyst_count": (fund_data.get(sym) or {}).get("analyst_count"),
+                "target_upside_pct": None,
                 "nearest_alert": alerts_by_symbol.get(sym),
             }
             try:
@@ -1625,6 +1633,13 @@ def create_app(db_path=None, market=None, start_live=True,
                     _st = iv_stats(fundamentals_cache.iv_history(sym))
                     if _st["count"] >= 5:
                         row["iv_percentile_pct"] = _st["iv_percentile_pct"]
+            except Exception:
+                pass
+            try:
+                _fund = fund_data.get(sym) or {}
+                if _fund.get("target_mean") and quote["price"]:
+                    row["target_upside_pct"] = round(
+                        (_fund["target_mean"] / quote["price"] - 1) * 100, 2)
             except Exception:
                 pass
             try:

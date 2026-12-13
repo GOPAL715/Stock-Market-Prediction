@@ -199,6 +199,35 @@ class TestDigestSnapshots(unittest.TestCase):
         self.assertIn("AAPL", notes[0]["title"])
         self.assertIn("100.0", notes[0]["body"])
 
+    def test_rec_change_creates_notification(self):
+        def fake_fund(sc):
+            return {s: {"market_cap": 1e11, "pe_ratio": 20.0,
+                        "dividend_yield": 0.5, "recommendation_mean": 1.9,
+                        "analyst_count": 25} for s in sc}
+
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        app = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                         auth_required=False, fundamentals_fetcher=fake_fund)
+        client = app.test_client()
+        client.post("/api/fundamentals/refresh?market=US")  # rec 1.9 cached
+        client.post("/api/watchlist", json={"symbol": "AAPL"})
+        store = Store(f.name)
+        fake_prev = {
+            "generated_at": "2026-01-01T00:00:00", "horizon_days": 30,
+            "watchlist": [{"symbol": "AAPL", "change_pct_30d": 1.0,
+                           "signal": "Neutral", "analyst_recommendation": 3.2}],
+            "portfolio_forecast": {"by_currency": {}}, "sector_leaders": [],
+            "accuracy": {"total": 0, "matured": 0, "pending": 0,
+                         "directional_accuracy_pct": None, "mape_pct": None},
+        }
+        store.save_digest_snapshot(0, 30, fake_prev)
+        client.post("/api/digests/snapshot")
+        notes = [n for n in store.notifications(0) if n["kind"] == "rec_change"]
+        self.assertEqual(len(notes), 1)
+        self.assertIn("AAPL", notes[0]["title"])
+        self.assertIn("1.9", notes[0]["body"])
+
     def test_scheduler_due_and_throttle(self):
         self.client.post("/api/digests/snapshot")
         conn = sqlite3.connect(self.db_path)

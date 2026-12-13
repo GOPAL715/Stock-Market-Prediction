@@ -117,6 +117,7 @@ class TestApp(unittest.TestCase):
             self.assertIn("last_eps_surprise_pct", r)
             self.assertIn("analyst_recommendation", r)
             self.assertIn("analyst_count", r)
+            self.assertIn("target_upside_pct", r)
             if r["atm_iv_pct"] is not None:
                 self.assertGreater(r["atm_iv_pct"], 0)
             if r["mtf_alignment"] is not None:
