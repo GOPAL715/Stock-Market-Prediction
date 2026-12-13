@@ -375,5 +375,36 @@ async function loadPeers() {
   } catch { panel.innerHTML = `<p class="muted">Peer data unavailable.</p>`; }
 }
 
-Promise.all([loadQuote(), loadPrediction()]).then(() => Promise.all([loadChart(), loadFundamentals(), loadBacktest(), loadNews(), loadPeers()]));
+function drawPredHistory(canvas, points) {
+  const ctx = canvas.getContext("2d"), W = canvas.width, H = canvas.height;
+  const vals = points.map((p) => p.change_pct);
+  const min = Math.min(0, ...vals), max = Math.max(0, ...vals), span = max - min || 1;
+  const X = (i) => 8 + (i / Math.max(1, points.length - 1)) * (W - 72);
+  const Y = (v) => 10 + (1 - (v - min) / span) * (H - 30);
+  ctx.clearRect(0, 0, W, H);
+  ctx.strokeStyle = "#2a343f"; ctx.fillStyle = "#8b98a5"; ctx.font = "12px system-ui";
+  [min, 0, max].forEach((v) => {
+    ctx.beginPath(); ctx.moveTo(8, Y(v)); ctx.lineTo(W - 64, Y(v)); ctx.stroke();
+    ctx.fillText(v.toFixed(1) + "%", W - 56, Y(v) + 4);
+  });
+  ctx.beginPath();
+  points.forEach((p, i) => (i ? ctx.lineTo(X(i), Y(p.change_pct)) : ctx.moveTo(X(i), Y(p.change_pct))));
+  ctx.strokeStyle = "#388bfd"; ctx.lineWidth = 2; ctx.stroke();
+  points.forEach((p, i) => {
+    ctx.beginPath(); ctx.arc(X(i), Y(p.change_pct), 3, 0, Math.PI * 2);
+    ctx.fillStyle = p.source === "live" ? "#2ea043" : "#8b98a5";
+    ctx.fill();
+  });
+}
+
+async function loadPredHistory() {
+  try {
+    const d = await (await fetch(`/api/stocks/${symbol}/prediction-history?horizon=30`)).json();
+    if (d.history && d.history.length > 1) {
+      drawPredHistory(document.querySelector("#predHistChart"), d.history);
+    }
+  } catch { /* history chart is best-effort */ }
+}
+
+Promise.all([loadQuote(), loadPrediction()]).then(() => Promise.all([loadChart(), loadFundamentals(), loadBacktest(), loadNews(), loadPeers(), loadPredHistory()]));
 setInterval(loadQuote, 5000);

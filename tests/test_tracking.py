@@ -179,6 +179,18 @@ class TestAccuracyApi(unittest.TestCase):
         self.assertEqual(self.client.get(
             "/api/relative-buckets?market=XX").status_code, 400)
 
+    def test_prediction_history_endpoint(self):
+        self.client.get("/api/stocks/AAPL/prediction")  # logs a live forecast
+        data = self.client.get(
+            "/api/stocks/AAPL/prediction-history?horizon=30").get_json()
+        self.assertTrue(data["history"])
+        entry = data["history"][-1]
+        self.assertIn("change_pct", entry)
+        self.assertEqual(self.client.get(
+            "/api/stocks/AAPL/prediction-history?horizon=3").status_code, 400)
+        self.assertEqual(self.client.get(
+            "/api/stocks/NOPE/prediction-history").status_code, 404)
+
     def test_accuracy_page_loads(self):
         self.assertEqual(self.client.get("/accuracy").status_code, 200)
 

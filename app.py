@@ -49,7 +49,8 @@ from tracking import (compare_series, compare_snapshots, correlation_matrix,
                       interval_calibration,
                       log_live_predictions, market_breadth, model_accuracy,
                       momentum_leaderboard, most_correlated_peers, portfolio_backtest,
-                      portfolio_health, portfolio_risk, relative_accuracy,
+                      portfolio_health, portfolio_risk, prediction_history_rows,
+                      relative_accuracy,
                       relative_bucket_accuracy, rows_from_payload)
 
 
@@ -2901,6 +2902,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Market", "GET", "/api/leaderboards?market=", "Top/laggard movers 1/7/30/90d"),
         ("Predictions", "GET", "/api/stocks/<symbol>/prediction?horizon=", "Full forecast: horizons, sector-relative, earnings, MC fan"),
         ("Predictions", "GET", "/api/predictions?market=&horizon=", "Forecasts for all stocks"),
+        ("Predictions", "GET", "/api/stocks/<symbol>/prediction-history?horizon=", "Logged forecast history for a symbol"),
         ("Predictions", "GET", "/api/screener?...", "Filter by signal/RSI/sector/fundamentals/earnings"),
         ("Predictions", "GET", "/api/stocks/<symbol>/backtest?fast=&slow=&fee=", "SMA-crossover backtest"),
         ("Predictions", "GET", "/api/stocks/<symbol>/backtest/optimize", "Split-half SMA parameter search"),
@@ -3229,6 +3231,21 @@ def create_app(db_path=None, market=None, start_live=True,
         _prediction_mod._MC_CACHE.clear()
         audit("backup_restored", name)
         return jsonify(restored=name, safety_backup=safety.name)
+
+    @app.get("/api/stocks/<symbol>/prediction-history")
+    def api_prediction_history(symbol):
+        if not market.has(symbol.upper()):
+            return jsonify(error="Unknown symbol"), 404
+        try:
+            horizon = int(request.args.get("horizon", 30))
+        except ValueError:
+            horizon = None
+        if horizon not in HORIZONS:
+            return jsonify(error=f"horizon must be one of {list(HORIZONS)}"), 400
+        rows = [r for r in store.prediction_log(user_id=current_user_id())
+                if r["symbol"] == symbol.upper()]
+        return jsonify(symbol=symbol.upper(), horizon_days=horizon,
+                       history=prediction_history_rows(rows, horizon))
 
     @app.errorhandler(404)
     def not_found(_err):

@@ -933,6 +933,22 @@ def earnings_move(engine, symbol, earn_dates):
     }
 
 
+def prediction_history_rows(rows, horizon=30):
+    """[{date, change_pct, predicted_price, signal, source}] from log rows."""
+    out = []
+    for r in sorted(rows, key=lambda x: x["as_of_date"]):
+        if r["horizon_days"] != horizon or not r.get("base_price"):
+            continue
+        out.append({
+            "date": r["as_of_date"],
+            "change_pct": round((r["predicted_price"] / r["base_price"] - 1) * 100, 2),
+            "predicted_price": r["predicted_price"],
+            "signal": r.get("signal"),
+            "source": r.get("source"),
+        })
+    return out
+
+
 def _aggregate(items):
     """items: list of dicts with correct(bool), ape, err — summarise."""
     matured = len(items)
