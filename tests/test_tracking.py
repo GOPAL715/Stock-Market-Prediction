@@ -123,6 +123,14 @@ class TestAccuracyApi(unittest.TestCase):
         csv_body = self.client.get(
             "/api/reports/model-accuracy.csv?market=IN").get_data(as_text=True)
         self.assertIn("momentum", csv_body)
+        # Per-symbol variant: same shape, single-symbol origins.
+        one = self.client.get("/api/stocks/RELIANCE/model-accuracy").get_json()
+        self.assertEqual(one["symbol"], "RELIANCE")
+        self.assertEqual(set(one["models"]),
+                         {"drift", "linear", "ar1", "momentum", "fastmom"})
+        self.assertGreater(one["models"]["drift"]["overall"]["matured"], 0)
+        self.assertEqual(self.client.get(
+            "/api/stocks/NOPE/model-accuracy").status_code, 404)
 
     def test_relative_accuracy_direct(self):
         out = relative_accuracy(self.market, ["AAPL"])

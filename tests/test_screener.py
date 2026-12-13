@@ -194,6 +194,14 @@ class TestScreenerApi(unittest.TestCase):
         known = [r["earnings_avg_abs_reaction_pct"] for r in data["results"]
                  if r["earnings_avg_abs_reaction_pct"] is not None]
         self.assertEqual(known, sorted(known, reverse=True))  # unknowns last
+        # Min-reaction filter drops unknowns and small movers.
+        filt = client.get("/api/screener?min_earnings_reaction_pct=0").get_json()
+        self.assertTrue(filt["results"])
+        self.assertTrue(all(r["earnings_avg_abs_reaction_pct"] is not None
+                            and r["earnings_avg_abs_reaction_pct"] >= 0
+                            for r in filt["results"]))
+        self.assertEqual(client.get(
+            "/api/screener?min_earnings_reaction_pct=-1").status_code, 400)
 
     def test_screener_page_loads(self):
         self.assertEqual(self.client.get("/screener").status_code, 200)

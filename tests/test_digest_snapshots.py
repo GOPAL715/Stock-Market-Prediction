@@ -100,6 +100,29 @@ class TestDigestSnapshots(unittest.TestCase):
         self.assertEqual(len(leader_notes), 1)
         self.assertIn("ZZZ", leader_notes[0]["body"])
 
+    def test_mtf_change_creates_notification(self):
+        store = Store(self.db_path)
+        uid = store.get_user_by_name("alice")["id"]
+        curr = self.client.get("/api/stocks/AAPL/prediction").get_json()[
+            "multi_timeframe"]["alignment"]
+        other = next(a for a in ("Aligned bullish", "Aligned bearish",
+                                 "Divergent", "Mixed") if a != curr)
+        fake_prev = {
+            "generated_at": "2026-01-01T00:00:00", "horizon_days": 30,
+            "watchlist": [{"symbol": "AAPL", "change_pct_30d": 1.0,
+                           "signal": "Neutral", "mtf_alignment": other,
+                           "mtf_score": 0}],
+            "portfolio_forecast": {"by_currency": {}}, "sector_leaders": [],
+            "accuracy": {"total": 0, "matured": 0, "pending": 0,
+                         "directional_accuracy_pct": None, "mape_pct": None},
+        }
+        store.save_digest_snapshot(uid, 30, fake_prev)
+        self.client.post("/api/digests/snapshot")
+        notes = [n for n in store.notifications(uid) if n["kind"] == "mtf_change"]
+        self.assertEqual(len(notes), 1)
+        self.assertIn(other, notes[0]["body"])
+        self.assertIn(curr, notes[0]["body"])
+
     def test_scheduler_due_and_throttle(self):
         self.client.post("/api/digests/snapshot")
         conn = sqlite3.connect(self.db_path)

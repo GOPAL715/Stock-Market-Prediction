@@ -441,6 +441,19 @@ async function loadPredHistory() {
   } catch { /* history chart is best-effort */ }
 }
 
+async function loadModelAcc() {
+  try {
+    const d = await (await fetch(`/api/stocks/${symbol}/model-accuracy`)).json();
+    const rows = Object.entries(d.models || {})
+      .map(([name, m]) => ({ name, overall: m.overall?.directional_accuracy_pct,
+        h30: m.by_horizon?.["30"]?.directional_accuracy_pct }))
+      .filter((r) => r.overall != null).sort((a, b) => b.overall - a.overall);
+    document.querySelector("#modelAcc").textContent = rows.length
+      ? `Per-model walk-forward accuracy on ${symbol}: best ${rows[0].name} ${rows[0].overall}% directional (30d ${rows[0].h30 ?? "—"}%) · weakest ${rows[rows.length - 1].name} ${rows[rows.length - 1].overall}%`
+      : "";
+  } catch { /* best-effort */ }
+}
+
 async function loadOptionsChain(expiry) {
   const panel = document.querySelector("#optionsPanel");
   try {
@@ -496,5 +509,5 @@ async function loadEarnEvents() {
   } catch { /* best-effort */ }
 }
 
-Promise.all([loadQuote(), loadPrediction()]).then(() => Promise.all([loadChart(), loadFundamentals(), loadBacktest(), loadNews(), loadPeers(), loadPredHistory(), loadSavedBacktests(), loadOptionsChain(), loadEarnEvents()]));
+Promise.all([loadQuote(), loadPrediction()]).then(() => Promise.all([loadChart(), loadFundamentals(), loadBacktest(), loadNews(), loadPeers(), loadPredHistory(), loadSavedBacktests(), loadOptionsChain(), loadEarnEvents(), loadModelAcc()]));
 setInterval(loadQuote, 5000);

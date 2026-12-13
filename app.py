@@ -620,6 +620,13 @@ def create_app(db_path=None, market=None, start_live=True,
                         f"{lead['prev_symbol']} → {lead['curr_symbol']} "
                         f"(vs peers {lead['curr_relative_change_pct']}%)",
                         link=f"/stock/{lead['curr_symbol']}")
+            for chg in comp["mtf_changes"]:
+                store.add_notification(
+                    user_id, "mtf_change",
+                    f"MTF alignment changed: {chg['symbol']}",
+                    f"{chg['prev_alignment']} ({chg['prev_score']}) → "
+                    f"{chg['curr_alignment']} ({chg['curr_score']})",
+                    link=f"/stock/{chg['symbol']}")
         return snap
 
     _last_snapshot_check = {"at": 0.0}
@@ -2230,6 +2237,7 @@ def create_app(db_path=None, market=None, start_live=True,
             ex_within = num("ex_dividend_within_days")
             min_upside = num("min_target_upside_pct")
             min_sentiment = num("min_news_sentiment")
+            min_ern = num("min_earnings_reaction_pct")
         except ValueError as exc:
             return jsonify(error=str(exc)), 400
         market_filter = request.args.get("market", "ALL").upper()
@@ -2290,6 +2298,8 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error="ex_dividend_within_days must be >= 0"), 400
         if min_sentiment is not None and not -1 <= min_sentiment <= 1:
             return jsonify(error="min_news_sentiment must be between -1 and 1"), 400
+        if min_ern is not None and not 0 <= min_ern <= 100:
+            return jsonify(error="min_earnings_reaction_pct must be between 0 and 100"), 400
 
         rows = []
         for quote in market.list_all(market=market_filter):
@@ -2370,6 +2380,8 @@ def create_app(db_path=None, market=None, start_live=True,
             _earn_abs = (earnings_event_stats(earnings_events(
                 market, quote["symbol"], _hist_dates))["avg_abs_reaction_pct"]
                 if _hist_dates else None)
+            if min_ern is not None and (_earn_abs is None or _earn_abs < min_ern):
+                continue
             _oi_row = options_data.get(quote["symbol"]) or {}
             _iv_pctile = None
             if _oi_row.get("atm_iv_pct") is not None:
@@ -2487,6 +2499,12 @@ def create_app(db_path=None, market=None, start_live=True,
                    **model_accuracy(market, symbols)}
         _model_acc_cache[market_filter] = (time.time() + 300, payload)
         return payload
+
+    @app.get("/api/stocks/<symbol>/model-accuracy")
+    def api_symbol_model_accuracy(symbol):
+        if not market.has(sym := symbol.upper()):
+            return jsonify(error="Unknown symbol"), 404
+        return jsonify(symbol=sym, **model_accuracy(market, [sym]))
 
     @app.get("/api/model-accuracy")
     def api_model_accuracy():
@@ -3412,6 +3430,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Accuracy", "GET", "/api/prediction-accuracy?market=&source=&horizon=", "Score logged forecasts vs actuals"),
         ("Accuracy", "GET", "/api/prediction-accuracy/maturing?days=", "Pending live predictions by estimated maturity date"),
         ("Accuracy", "GET", "/api/model-accuracy?market=", "Per-model accuracy at backfill origins"),
+        ("Accuracy", "GET", "/api/stocks/<symbol>/model-accuracy", "Per-model accuracy for one symbol"),
         ("Accuracy", "GET", "/api/relative-accuracy?market=", "Sector-relative signal accuracy"),
         ("Accuracy", "GET", "/api/relative-buckets?market=", "What happened after Out/Neutral/Underperform calls"),
         ("Accuracy", "GET", "/api/interval-calibration?market=", "80% interval coverage by horizon/confidence"),
