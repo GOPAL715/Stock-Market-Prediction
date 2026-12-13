@@ -958,7 +958,7 @@ def diversification_benefit(engine, holdings):
 
 
 def portfolio_optimize(engine, holdings, fee_pct=0.1, strategy="sma",
-                       slippage_pct=0.0):
+                       slippage_pct=0.0, sort_by="return"):
     """Split-half grid search per currency group on reconstructed
     constant-quantity portfolio value series."""
     from backtest import (optimize_bollinger, optimize_macd, optimize_rsi,
@@ -986,7 +986,8 @@ def portfolio_optimize(engine, holdings, fee_pct=0.1, strategy="sma",
             continue
         series = [(d, sum(q * m[d] for q, m in maps)) for d in common]
         out[currency] = optimizers[strategy](series, fee_pct=fee_pct,
-                                              slippage_pct=slippage_pct)
+                                              slippage_pct=slippage_pct,
+                                              sort_by=sort_by)
     return {"by_currency": out}
 
 

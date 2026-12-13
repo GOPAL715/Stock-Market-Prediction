@@ -274,7 +274,8 @@ def bollinger_breakout(dated_closes, period=20, mult=2.0, fee_pct=0.1,
     return {"strategy": "bollinger", "period": period, "mult": mult, **result}
 
 
-def _split_half(dated_closes, param_sets, runner, fee_pct=0.1, slippage_pct=0.0):
+def _split_half(dated_closes, param_sets, runner, fee_pct=0.1, slippage_pct=0.0,
+                sort_by="return"):
     """Run `runner(series, fee_pct=, max_points=, **params)` on train/test/
     full halves for each param dict; combos raising ValueError (insufficient
     history for the split) are skipped. Top-5 by train return."""
@@ -297,8 +298,15 @@ def _split_half(dated_closes, param_sets, runner, fee_pct=0.1, slippage_pct=0.0)
             "test_return_pct": te["total_return_pct"],
             "full_return_pct": full["total_return_pct"],
             "max_drawdown_pct": full["max_drawdown_pct"],
+            "train_sharpe": tr.get("sharpe_ratio"),
+            "test_sharpe": te.get("sharpe_ratio"),
+            "full_sharpe": full.get("sharpe_ratio"),
         })
-    results.sort(key=lambda r: r["train_return_pct"], reverse=True)
+    if sort_by == "sharpe":
+        results.sort(key=lambda r: r["train_sharpe"] if r["train_sharpe"] is not None else -1e9,
+                     reverse=True)
+    else:
+        results.sort(key=lambda r: r["train_return_pct"], reverse=True)
     return {
         "evaluated": len(results),
         "best_train": results[0] if results else None,
@@ -308,31 +316,33 @@ def _split_half(dated_closes, param_sets, runner, fee_pct=0.1, slippage_pct=0.0)
     }
 
 
-def optimize_sma(dated_closes, fee_pct=0.1, slippage_pct=0.0,
+def optimize_sma(dated_closes, fee_pct=0.1, slippage_pct=0.0, sort_by="return",
                  fasts=(5, 10, 20, 30), slows=(20, 50, 100, 200)):
     """Grid-search SMA pairs on the first half (train), then report the
     top-5 by train return with their second-half (test) and full-history
     returns. Split-half validation exposes overfit parameter choices."""
     combos = [{"fast": f, "slow": s} for f in fasts for s in slows if f < s]
-    return _split_half(dated_closes, combos, sma_crossover, fee_pct, slippage_pct)
+    return _split_half(dated_closes, combos, sma_crossover, fee_pct, slippage_pct,
+                       sort_by=sort_by)
 
 
-def optimize_rsi(dated_closes, fee_pct=0.1, slippage_pct=0.0,
+def optimize_rsi(dated_closes, fee_pct=0.1, slippage_pct=0.0, sort_by="return",
                  periods=(7, 14, 21), oversolds=(25, 30), overbought=70.0):
     combos = [{"period": p, "oversold": o, "overbought": overbought}
               for p in periods for o in oversolds]
     return _split_half(dated_closes, combos, rsi_mean_reversion, fee_pct,
-                       slippage_pct)
+                       slippage_pct, sort_by=sort_by)
 
 
-def optimize_macd(dated_closes, fee_pct=0.1, slippage_pct=0.0,
+def optimize_macd(dated_closes, fee_pct=0.1, slippage_pct=0.0, sort_by="return",
                   pairs=((8, 21), (12, 26), (19, 39)), signal=9):
     combos = [{"fast": f, "slow": s, "signal": signal} for f, s in pairs]
-    return _split_half(dated_closes, combos, macd_strategy, fee_pct, slippage_pct)
+    return _split_half(dated_closes, combos, macd_strategy, fee_pct, slippage_pct,
+                       sort_by=sort_by)
 
 
-def optimize_bollinger(dated_closes, fee_pct=0.1, slippage_pct=0.0,
+def optimize_bollinger(dated_closes, fee_pct=0.1, slippage_pct=0.0, sort_by="return",
                        periods=(15, 20, 30), mults=(1.5, 2.0, 2.5)):
     combos = [{"period": p, "mult": m} for p in periods for m in mults]
     return _split_half(dated_closes, combos, bollinger_breakout, fee_pct,
-                       slippage_pct)
+                       slippage_pct, sort_by=sort_by)

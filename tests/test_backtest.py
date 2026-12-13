@@ -230,6 +230,21 @@ class TestStrategyOptimizers(unittest.TestCase):
             self.assertEqual(out["best_train"], out["top"][0])
 
 
+class TestOptimizerSharpeSort(unittest.TestCase):
+    def test_rank_by_train_sharpe(self):
+        prices = []
+        v = 100.0
+        for i in range(600):
+            v *= 1.02 if i % 3 == 0 else 0.995 if i % 3 == 1 else 1.005
+            prices.append(v)
+        out = optimize_sma(series(prices), sort_by="sharpe")
+        self.assertGreater(out["evaluated"], 0)
+        sharpes = [r["train_sharpe"] for r in out["top"]
+                   if r["train_sharpe"] is not None]
+        self.assertEqual(sharpes, sorted(sharpes, reverse=True))
+        self.assertIn("test_sharpe", out["top"][0])
+
+
 class TestBacktestApi(unittest.TestCase):
     def setUp(self):
         f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
@@ -279,6 +294,12 @@ class TestBacktestApi(unittest.TestCase):
             self.assertGreater(o["evaluated"], 0, strat)
         self.assertEqual(self.client.get(
             "/api/stocks/AAPL/backtest/optimize?strategy=nope").status_code, 400)
+        by_sharpe = self.client.get(
+            "/api/stocks/AAPL/backtest/optimize?strategy=rsi&sort=sharpe").get_json()
+        self.assertEqual(by_sharpe["sort"], "sharpe")
+        self.assertIn("train_sharpe", by_sharpe["top"][0])
+        self.assertEqual(self.client.get(
+            "/api/stocks/AAPL/backtest/optimize?sort=alpha").status_code, 400)
         self.assertEqual(self.client.get(
             "/api/stocks/NOPE/backtest/optimize").status_code, 404)
 

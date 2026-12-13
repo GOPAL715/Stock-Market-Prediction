@@ -187,7 +187,8 @@ document.querySelector("#portOptBtn").addEventListener("click", async () => {
   const strategy = form.querySelector("[name=strategy]").value || "sma";
   const out = document.querySelector("#portOptResults");
   out.innerHTML = `<p class="muted">Searching grid…</p>`;
-  const d = await (await fetch(`/api/portfolio/backtest/optimize?fee=${fee}&strategy=${strategy}&slippage=${slip}`)).json();
+  const sortBy = form.querySelector("[name=optSort]").value;
+  const d = await (await fetch(`/api/portfolio/backtest/optimize?fee=${fee}&strategy=${strategy}&slippage=${slip}&sort=${sortBy}`)).json();
   if (d.error) { out.innerHTML = `<p class="down">${d.error}</p>`; return; }
   const label = (r) => r.period != null && r.oversold != null ? `RSI${r.period} ${r.oversold}/${r.overbought}`
     : r.period != null && r.mult != null ? `BB${r.period} ${r.mult}σ`
@@ -195,8 +196,8 @@ document.querySelector("#portOptBtn").addEventListener("click", async () => {
     : `${r.fast}/${r.slow}`;
   out.innerHTML = Object.entries(d.by_currency || {}).map(([cur, g]) => `
     <h3>${cur} — top by train half</h3>
-    <table class="stocks"><thead><tr><th>Params</th><th>Train %</th><th>Test %</th><th>Full %</th></tr></thead>
-    <tbody>${(g.top || []).map((r) => `<tr><td>${label(r)}</td>
+    <table class="stocks"><thead><tr><th>Params</th><th>Train Sharpe</th><th>Train %</th><th>Test %</th><th>Full %</th></tr></thead>
+    <tbody>${(g.top || []).map((r) => `<tr><td>${label(r)}</td><td>${r.train_sharpe ?? "—"}</td>
       <td class="${r.train_return_pct >= 0 ? "up" : "down"}">${sign(r.train_return_pct)}%</td>
       <td class="${r.test_return_pct >= 0 ? "up" : "down"}">${sign(r.test_return_pct)}%</td>
       <td class="${r.full_return_pct >= 0 ? "up" : "down"}">${sign(r.full_return_pct)}%</td></tr>`).join("")}</tbody></table>

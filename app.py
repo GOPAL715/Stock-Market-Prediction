@@ -2058,11 +2058,14 @@ def create_app(db_path=None, market=None, start_live=True,
         strategy = (request.args.get("strategy") or "sma").lower()
         if strategy not in {"sma", "rsi", "macd", "bollinger"}:
             return jsonify(error="strategy must be sma, rsi, macd or bollinger"), 400
+        sort_by = (request.args.get("sort") or "return").lower()
+        if sort_by not in {"return", "sharpe"}:
+            return jsonify(error="sort must be return or sharpe"), 400
         summary = portfolio_summary()
-        return jsonify(strategy=strategy,
+        return jsonify(strategy=strategy, sort=sort_by,
                        **portfolio_optimize(market, summary["holdings"],
                                             fee_pct=fee, strategy=strategy,
-                                            slippage_pct=slip))
+                                            slippage_pct=slip, sort_by=sort_by))
 
     @app.get("/api/portfolio/optimize")
     def api_portfolio_optimize():
@@ -3412,9 +3415,12 @@ def create_app(db_path=None, market=None, start_live=True,
                       "macd": optimize_macd, "bollinger": optimize_bollinger}
         if strategy not in optimizers:
             return jsonify(error="strategy must be sma, rsi, macd or bollinger"), 400
-        return jsonify(symbol=sym, strategy=strategy,
+        sort_by = (request.args.get("sort") or "return").lower()
+        if sort_by not in {"return", "sharpe"}:
+            return jsonify(error="sort must be return or sharpe"), 400
+        return jsonify(symbol=sym, strategy=strategy, sort=sort_by,
                        **optimizers[strategy](market.dated_closes(sym), fee_pct=fee,
-                                              slippage_pct=slip))
+                                              slippage_pct=slip, sort_by=sort_by))
 
     @app.get("/api/relative-buckets")
     def api_relative_buckets():
