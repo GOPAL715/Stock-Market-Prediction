@@ -33,7 +33,7 @@ async function run() {
       <td>${r.sector_relative_signal ? `${sign(r.sector_relative_change_pct)}%` : "—"}</td>
       <td>${r.days_to_earnings == null ? "—" : `${r.days_to_earnings}d (${r.next_earnings_date})`}</td>
       <td>${r.atm_iv_pct == null ? "—" : `${r.atm_iv_pct}%${r.iv_percentile_pct != null ? ` (${r.iv_percentile_pct}p)` : ""}`}</td>
-      <td>${r.earnings_avg_abs_reaction_pct == null ? "—" : `${r.earnings_avg_abs_reaction_pct}%`}</td>
+      <td>${r.earnings_avg_abs_reaction_pct == null ? "—" : `${r.earnings_avg_abs_reaction_pct}%${r.eps_surprise_streak >= 2 ? ` (×${r.eps_surprise_streak} beats)` : r.eps_surprise_streak <= -2 ? ` (×${-r.eps_surprise_streak} misses)` : ""}`}</td>
       <td>${r.recommendation_mean == null ? "—" : `${r.recommendation_mean}${r.analyst_count != null ? ` (${r.analyst_count})` : ""}`}</td>`;
     rows.appendChild(tr);
   }

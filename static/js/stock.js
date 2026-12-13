@@ -623,9 +623,20 @@ async function loadEarnEvents() {
   try {
     const d = await (await fetch(`/api/stocks/${symbol}/earnings-events`)).json();
     const surMap = {};
+    let streakTxt = "";
     try {
       const sd = await (await fetch(`/api/stocks/${symbol}/earnings-surprises`)).json();
       for (const s of sd.surprises || []) surMap[s.date] = s.surprise_pct;
+      const vals = (sd.surprises || []).map((s) => s.surprise_pct).filter((v) => v);
+      if (vals.length) {
+        const lastSign = vals[vals.length - 1] > 0 ? 1 : -1;
+        let n = 0;
+        for (let i = vals.length - 1; i >= 0; i--) {
+          if ((vals[i] > 0 ? 1 : -1) !== lastSign) break;
+          n++;
+        }
+        if (n >= 2) streakTxt = ` · ${lastSign > 0 ? "beat" : "miss"} streak ×${n}`;
+      }
     } catch { /* surprises are best-effort */ }
     const rows = (d.events || []).slice(-8).reverse();
     const st = d.stats;
@@ -644,6 +655,7 @@ async function loadEarnEvents() {
     const posDrift = driftOf((d.events || []).filter((e) => surMap[e.date] > 0 && e.drift5_pct != null));
     const negDrift = driftOf((d.events || []).filter((e) => surMap[e.date] < 0 && e.drift5_pct != null));
     if (posDrift != null && negDrift != null) corrTxt += ` · post-earnings drift after beats ${sign(+posDrift)}% vs misses ${sign(+negDrift)}%`;
+    corrTxt += streakTxt;
     document.querySelector("#earnEvents").innerHTML = rows.length ? `
       <h3>Earnings reactions (last ${rows.length})</h3>
       ${st?.count ? `<p class="muted">Avg reaction ${sign(st.avg_reaction_pct)}% · avg |reaction| ${st.avg_abs_reaction_pct}% · avg 5d drift ${st.avg_drift5_pct == null ? "—" : sign(st.avg_drift5_pct) + "%"} · positive ${st.positive_rate_pct}% of ${st.count}${corrTxt}</p>` : ""}
