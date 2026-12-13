@@ -275,6 +275,26 @@ class TestScreenerApi(unittest.TestCase):
         self.assertEqual(client.get(
             "/api/screener?min_analysts=-1").status_code, 400)
 
+    def test_surprise_streak_sort(self):
+        def fake_surprises(sc):
+            if "AAPL" not in sc:
+                return {}
+            return {"AAPL": [
+                {"date": "2026-01-29", "surprise_pct": 4.0},
+                {"date": "2026-04-30", "surprise_pct": 5.0},
+                {"date": "2026-07-30", "surprise_pct": 8.25}]}
+
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        client = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                            auth_required=False,
+                            earnings_surprise_fetcher=fake_surprises).test_client()
+        client.get("/api/stocks/AAPL/earnings-surprises")  # populate cache
+        data = client.get("/api/screener?sort=eps_surprise_streak").get_json()
+        aapl = next(r for r in data["results"] if r["symbol"] == "AAPL")
+        self.assertEqual(aapl["eps_surprise_streak"], 3)
+        self.assertEqual(data["results"][0]["symbol"], "AAPL")
+
     def test_screener_page_loads(self):
         self.assertEqual(self.client.get("/screener").status_code, 200)
         js = self.client.get("/static/js/screener.js").get_data(as_text=True)

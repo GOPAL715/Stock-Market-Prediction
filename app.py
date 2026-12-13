@@ -2403,15 +2403,15 @@ def create_app(db_path=None, market=None, start_live=True,
                         "pct_from_52w_high", "news_sentiment", "atm_iv_pct",
                         "iv_percentile_pct", "earnings_avg_abs_reaction_pct",
                         "earnings_avg_drift5_pct", "last_eps_surprise_pct",
-                        "recommendation_mean"}:
+                        "recommendation_mean", "eps_surprise_streak"}:
             return jsonify(error="sort must be change_pct, price, rsi_14, "
                                  "day_change_pct, market_cap, pe_ratio, "
                                  "sector_relative_change_pct, trend_strength, "
                                  "target_upside_pct, pct_from_52w_high, "
                                  "news_sentiment, atm_iv_pct, iv_percentile_pct, "
                                  "earnings_avg_abs_reaction_pct, "
-                                 "earnings_avg_drift5_pct, last_eps_surprise_pct "
-                                 "or recommendation_mean"), 400
+                                 "earnings_avg_drift5_pct, last_eps_surprise_pct, "
+                                 "recommendation_mean or eps_surprise_streak"), 400
         if min_rsi is not None and not 0 <= min_rsi <= 100:
             return jsonify(error="min_rsi must be between 0 and 100"), 400
         if max_rsi is not None and not 0 <= max_rsi <= 100:
@@ -2526,6 +2526,8 @@ def create_app(db_path=None, market=None, start_live=True,
             if min_sentiment is not None and (news_sentiment is None
                                               or news_sentiment < min_sentiment):
                 continue
+            _streak = surprise_streak(
+                fundamentals_cache.earnings_surprises(quote["symbol"]))
             _hist_dates = earnings_histories_data.get(quote["symbol"])
             _earn_stats = (earnings_event_stats(earnings_events(
                 market, quote["symbol"], _hist_dates)) if _hist_dates else None)
@@ -2571,6 +2573,7 @@ def create_app(db_path=None, market=None, start_live=True,
                 "iv_percentile_pct": _iv_pctile,
                 "earnings_avg_abs_reaction_pct": _earn_abs,
                 "earnings_avg_drift5_pct": _earn_drift,
+                "eps_surprise_streak": _streak,
                 "market_cap": fund.get("market_cap"),
                 "pe_ratio": fund.get("pe_ratio"),
                 "dividend_yield": fund.get("dividend_yield"),
