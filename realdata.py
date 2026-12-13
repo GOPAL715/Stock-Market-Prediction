@@ -173,7 +173,7 @@ def fetch_intraday(symbol_currency):
         ticker = yahoo_symbol(symbol, currency)
         try:
             frame = yf.Ticker(ticker).history(period="5d", interval="5m",
-                                               auto_adjust=False)
+                                               auto_adjust=False, prepost=True)
         except Exception:
             continue
         if frame is None or len(frame) == 0:
