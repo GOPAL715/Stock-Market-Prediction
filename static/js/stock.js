@@ -239,6 +239,8 @@ async function loadBacktest() {
     card("Buy & hold", `<span class="${bt.buyhold_return_pct >= 0 ? "up" : "down"}">${sign(bt.buyhold_return_pct)}%</span>`),
     card("Max drawdown", bt.max_drawdown_pct + "%"),
     card("Trades", bt.n_trades),
+    ...(bt.closed_trades ? [card("Win rate",
+      `${bt.win_rate_pct}% <small>(${bt.closed_trades} closed · avg win ${bt.avg_win_pct ?? "—"}% / avg loss ${bt.avg_loss_pct ?? "—"}%)</small>`)] : []),
   ].join("");
   drawEquity(document.querySelector("#btChart"), bt.equity);
 }

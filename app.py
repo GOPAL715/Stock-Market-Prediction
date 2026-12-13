@@ -620,6 +620,13 @@ def create_app(db_path=None, market=None, start_live=True,
                         f"{lead['prev_symbol']} → {lead['curr_symbol']} "
                         f"(vs peers {lead['curr_relative_change_pct']}%)",
                         link=f"/stock/{lead['curr_symbol']}")
+            for swing in comp["sentiment_changes"]:
+                store.add_notification(
+                    user_id, "sentiment_swing",
+                    f"News sentiment swung: {swing['symbol']}",
+                    f"{swing['prev_sentiment']} → {swing['curr_sentiment']} "
+                    f"(Δ {swing['delta']:+})",
+                    link=f"/stock/{swing['symbol']}")
             for chg in comp["mtf_changes"]:
                 store.add_notification(
                     user_id, "mtf_change",

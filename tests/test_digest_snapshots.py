@@ -127,6 +127,34 @@ class TestDigestSnapshots(unittest.TestCase):
         self.assertIn(other, notes[0]["body"])
         self.assertIn(curr, notes[0]["body"])
 
+    def test_sentiment_swing_creates_notification(self):
+        def fake_news(sc):
+            return {s: [{"title": "story", "sentiment": -0.8,
+                         "published_at": "2026-12-13"}] for s in sc}
+
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        app = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                         auth_required=False, news_fetcher=fake_news)
+        client = app.test_client()
+        client.post("/api/stocks/AAPL/news/refresh")  # sentiment -0.8 cached
+        store = Store(f.name)
+        client.post("/api/watchlist", json={"symbol": "AAPL"})
+        fake_prev = {
+            "generated_at": "2026-01-01T00:00:00", "horizon_days": 30,
+            "watchlist": [{"symbol": "AAPL", "change_pct_30d": 1.0,
+                           "signal": "Neutral", "news_sentiment": 0.8}],
+            "portfolio_forecast": {"by_currency": {}}, "sector_leaders": [],
+            "accuracy": {"total": 0, "matured": 0, "pending": 0,
+                         "directional_accuracy_pct": None, "mape_pct": None},
+        }
+        store.save_digest_snapshot(0, 30, fake_prev)
+        client.post("/api/digests/snapshot")
+        notes = [n for n in store.notifications(0)
+                 if n["kind"] == "sentiment_swing"]
+        self.assertEqual(len(notes), 1)
+        self.assertIn("AAPL", notes[0]["title"])
+
     def test_scheduler_due_and_throttle(self):
         self.client.post("/api/digests/snapshot")
         conn = sqlite3.connect(self.db_path)

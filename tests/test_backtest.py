@@ -124,6 +124,26 @@ class TestSlippage(unittest.TestCase):
             sma_crossover(prices, fast=5, slow=20, slippage_pct=-1)
 
 
+class TestTradeStats(unittest.TestCase):
+    def test_closed_trade_win_stats(self):
+        # Up leg then down leg: SMA buys early, sells after the peak.
+        prices = series(list(range(100, 200)) + list(range(199, 120, -1)))
+        out = sma_crossover(prices, fast=5, slow=20, fee_pct=0.1)
+        self.assertGreaterEqual(out["closed_trades"], 1)
+        self.assertIsNotNone(out["win_rate_pct"])
+        self.assertTrue(0 <= out["win_rate_pct"] <= 100)
+        if out["avg_win_pct"] is not None:
+            self.assertGreater(out["avg_win_pct"], 0)
+        if out["avg_loss_pct"] is not None:
+            self.assertLess(out["avg_loss_pct"], 0)
+
+    def test_no_closed_trades_on_monotonic_rise(self):
+        out = sma_crossover(series(range(100, 400)), fast=5, slow=20)
+        self.assertEqual(out["closed_trades"], 0)
+        self.assertIsNone(out["win_rate_pct"])
+        self.assertIsNone(out["avg_win_pct"])
+
+
 class TestStrategyOptimizers(unittest.TestCase):
     def test_rsi_macd_bollinger_grids(self):
         prices = series(range(100, 700))

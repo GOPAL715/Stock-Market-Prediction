@@ -35,12 +35,14 @@ def _simulate(dated_closes, signal_at, start, fee_pct=0.1, initial=100.0,
     cash, shares, position = initial, 0.0, False
     pending = None
     trades, equity = [], []
+    entry_cost, closed_pnls = 0.0, []
     bh_base = closes[start]
     for i in range(start, len(closes)):
         price = closes[i]
         if pending == "buy" and not position:
             exec_price = price * (1 + slippage_pct / 100)
             shares = cash * (1 - fee_pct / 100) / exec_price
+            entry_cost = cash
             cash = 0.0
             position = True
             trades.append({"date": dates[i], "action": "buy",
@@ -52,6 +54,9 @@ def _simulate(dated_closes, signal_at, start, fee_pct=0.1, initial=100.0,
             position = False
             trades.append({"date": dates[i], "action": "sell",
                            "price": round(exec_price, 2)})
+            if entry_cost > 0:
+                closed_pnls.append((cash / entry_cost - 1) * 100)
+                entry_cost = 0.0
         pending = None
         want = signal_at(i, position)
         if want == "buy" and not position:
@@ -73,8 +78,15 @@ def _simulate(dated_closes, signal_at, start, fee_pct=0.1, initial=100.0,
         step = (len(equity) + max_points - 1) // max_points
         equity = equity[::step] + ([equity[-1]] if (len(equity) - 1) % step else [])
     final = equity[-1]["value"]
+    wins = [p for p in closed_pnls if p > 0]
+    losses = [p for p in closed_pnls if p < 0]
     return {
         "fee_pct": fee_pct, "slippage_pct": slippage_pct, "initial": initial,
+        "closed_trades": len(closed_pnls),
+        "win_rate_pct": (round(len(wins) / len(closed_pnls) * 100, 1)
+                         if closed_pnls else None),
+        "avg_win_pct": round(sum(wins) / len(wins), 2) if wins else None,
+        "avg_loss_pct": round(sum(losses) / len(losses), 2) if losses else None,
         "start_date": dates[start], "end_date": dates[-1],
         "final_value": final,
         "total_return_pct": round((final / initial - 1) * 100, 2),
