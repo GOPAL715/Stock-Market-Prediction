@@ -15,6 +15,7 @@ import math
 import os
 import urllib.request
 import re
+from zoneinfo import ZoneInfo
 import shutil
 import sqlite3
 import threading
@@ -53,6 +54,100 @@ from tracking import (compare_series, compare_snapshots, correlation_matrix,
                       portfolio_health, portfolio_risk, prediction_history_rows,
                       relative_accuracy,
                       relative_bucket_accuracy, rows_from_payload)
+
+
+def _nth_weekday(year, month, weekday, n):
+    """Date of the n-th weekday (Mon=0) of a month."""
+    from datetime import date as _date
+
+    d = _date(year, month, 1)
+    offset = (weekday - d.weekday()) % 7
+    return d + timedelta(days=offset + 7 * (n - 1))
+
+
+def _last_weekday(year, month, weekday):
+    from datetime import date as _date
+
+    if month == 12:
+        nxt = _date(year + 1, 1, 1)
+    else:
+        nxt = _date(year, month + 1, 1)
+    last = nxt - timedelta(days=1)
+    return last - timedelta(days=(last.weekday() - weekday) % 7)
+
+
+def _easter_sunday(year):
+    """Western Easter (Anonymous Gregorian computus)."""
+    a, b, c = year % 19, year // 100, year % 100
+    d, e = b // 4, b % 4
+    f = (b + 8) // 25
+    g = (b - f + 1) // 30
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = c // 4, c % 4
+    l = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * l) // 451
+    month = (h + l - 7 * m + 114) // 31
+    day = ((h + l - 7 * m + 114) % 31) + 1
+    from datetime import date as _date
+
+    return _date(year, month, day)
+
+
+def _us_holidays(year):
+    from datetime import date as _date
+
+    july4 = _date(year, 7, 4)
+    july4_obs = (july4 + timedelta(days=1) if july4.weekday() == 6
+                 else july4 - timedelta(days=1) if july4.weekday() == 5 else july4)
+    christmas = _date(year, 12, 25)
+    christmas_obs = (christmas + timedelta(days=1) if christmas.weekday() == 6
+                     else christmas - timedelta(days=1) if christmas.weekday() == 5
+                     else christmas)
+    return {
+        _date(year, 1, 1), _nth_weekday(year, 1, 0, 3), _nth_weekday(year, 2, 0, 3),
+        _easter_sunday(year) - timedelta(days=2), _last_weekday(year, 5, 0),
+        _date(year, 6, 19), july4_obs, _nth_weekday(year, 9, 0, 1),
+        _nth_weekday(year, 11, 3, 4), christmas_obs,
+    }
+
+
+_IN_HOLIDAYS = {
+    # Approximate NSE/BSE holidays (major ones) for 2026-2027.
+    "2026-01-26", "2026-03-20", "2026-11-08", "2026-11-09",
+    "2027-01-26", "2027-03-10", "2027-10-28",
+}
+
+
+def market_status(now_utc=None):
+    """Open/closed per market right now (weekends + approx holiday calendars)."""
+    now_utc = now_utc or datetime.now(ZoneInfo("UTC"))
+    out = {}
+    sessions = {
+        "US": (ZoneInfo("America/New_York"), (9, 30), (16, 0)),
+        "IN": (ZoneInfo("Asia/Kolkata"), (9, 15), (15, 30)),
+    }
+    for code, (tz, open_t, close_t) in sessions.items():
+        local = now_utc.astimezone(tz)
+        d = local.date()
+        if code == "US":
+            holiday = d in _us_holidays(d.year)
+        else:
+            holiday = d.isoformat() in _IN_HOLIDAYS or \
+                (d.month, d.day) in {(1, 26), (8, 15), (10, 2), (12, 25)}
+        hhmm = (local.hour, local.minute)
+        if holiday:
+            reason, is_open = "holiday", False
+        elif local.weekday() >= 5:
+            reason, is_open = "weekend", False
+        elif hhmm < open_t:
+            reason, is_open = "pre-market", False
+        elif hhmm >= close_t:
+            reason, is_open = "after-hours", False
+        else:
+            reason, is_open = "open", True
+        out[code] = {"open": is_open, "reason": reason,
+                     "local_time": local.isoformat(timespec="seconds")}
+    return out
 
 
 def create_app(db_path=None, market=None, start_live=True,
@@ -3058,6 +3153,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Market", "GET", "/api/stocks/<symbol>", "Single quote incl. data source"),
         ("Market", "GET", "/api/stocks/<symbol>/history?range=&format=&agg=", "Close or OHLC series (agg=week|month)"),
         ("Market", "GET", "/api/indices", "Headline indices + USD/INR (cached 5m)"),
+        ("Market", "GET", "/api/market-status", "US/India open-closed status (weekend/holiday-aware)"),
         ("Market", "GET", "/api/market-breadth?market=", "Breadth stats overall + by sector"),
         ("Market", "GET", "/api/correlations?market=&lookback=", "Pairwise return correlations"),
         ("Comparison", "GET", "/api/compare?symbols=&range=", "Normalized multi-symbol series + returns"),
@@ -3468,6 +3564,11 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error="Options data unavailable from provider"), 502
         return jsonify(symbol=symbol.upper(),
                        options=options_data[symbol.upper()], cached=True)
+
+    @app.get("/api/market-status")
+    def api_market_status():
+        return jsonify(markets=market_status(),
+                       generated_at=datetime.now(ZoneInfo("UTC")).isoformat(timespec="seconds"))
 
     @app.errorhandler(404)
     def not_found(_err):

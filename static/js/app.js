@@ -181,7 +181,21 @@ $("#groupSelect").addEventListener("change", async (e) => {
   load();
 });
 
+async function loadMarketStatus() {
+  try {
+    const d = await (await fetch("/api/market-status")).json();
+    const parts = Object.entries(d.markets || {}).map(([code, s]) =>
+      `${code === "US" ? "US" : "India"} ${s.open ? "open" : `closed (${s.reason})`}`);
+    const banner = $("#marketBanner");
+    if (parts.some((p) => p.includes("closed"))) {
+      banner.hidden = false;
+      banner.textContent = "Market status: " + parts.join(" · ");
+    }
+  } catch { /* banner is best-effort */ }
+}
+
 load();
+loadMarketStatus();
 loadDigest();
 loadGroups();
 loadBreadth();
