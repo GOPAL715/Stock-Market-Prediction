@@ -163,6 +163,15 @@ class TestDrawdownDuration(unittest.TestCase):
         out = sma_crossover(series(range(400, 100, -1)), fast=5, slow=20, fee_pct=0.0)
         self.assertEqual(out["exposure_pct"], 0.0)
 
+    def test_cagr(self):
+        long_run = sma_crossover(series(range(100, 1000)), fast=5, slow=20, fee_pct=0.0)
+        self.assertIsNotNone(long_run["cagr_pct"])
+        bars = 900 - 19
+        expect = ((long_run["final_value"] / 100.0) ** (252 / bars) - 1) * 100
+        self.assertAlmostEqual(long_run["cagr_pct"], expect, places=1)
+        short = sma_crossover(series(range(100, 200)), fast=5, slow=20, fee_pct=0.0)
+        self.assertIsNone(short["cagr_pct"])
+
     def test_no_drawdown_zero_duration(self):
         out = sma_crossover(series(range(100, 400)), fast=5, slow=20, fee_pct=0.0)
         self.assertEqual(out["max_dd_duration_bars"], 0)

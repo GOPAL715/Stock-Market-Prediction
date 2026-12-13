@@ -235,7 +235,7 @@ async function loadBacktest() {
   const card = (k, v) => `<div class="card"><h3>${k}</h3><div class="value">${v}</div></div>`;
   stats.innerHTML = [
     card("Final value (from 100)", bt.final_value),
-    card("Strategy return", `<span class="${bt.total_return_pct >= 0 ? "up" : "down"}">${sign(bt.total_return_pct)}%</span>`),
+    card("Strategy return", `<span class="${bt.total_return_pct >= 0 ? "up" : "down"}">${sign(bt.total_return_pct)}%</span>${bt.cagr_pct != null ? ` <small>(CAGR ${sign(bt.cagr_pct)}%)</small>` : ""}`),
     card("Buy & hold", `<span class="${bt.buyhold_return_pct >= 0 ? "up" : "down"}">${sign(bt.buyhold_return_pct)}%</span>`),
     card("Max drawdown", `${bt.max_drawdown_pct}% <small>(${bt.max_dd_duration_bars} bars peak→trough)</small>`),
     card("Trades", `${bt.n_trades} <small>(${bt.exposure_pct}% time in market)</small>`),

@@ -100,6 +100,8 @@ def _simulate(dated_closes, signal_at, start, fee_pct=0.1, initial=100.0,
         "max_drawdown_pct": round(max_dd, 2),
         "max_dd_duration_bars": max_dd_bars,
         "exposure_pct": round(exposed_bars / max(1, len(dates) - start) * 100, 1),
+        "cagr_pct": (round(((final / initial) ** (252 / (len(dates) - start)) - 1) * 100, 2)
+                     if len(dates) - start >= 252 and final > 0 else None),
         "n_trades": len(trades),
         "trades": trades,
         "equity": equity,
