@@ -241,7 +241,8 @@ async function loadBacktest() {
     card("Trades", `${bt.n_trades} <small>(${bt.exposure_pct}% time in market)</small>`),
     ...(bt.closed_trades ? [card("Win rate",
       `${bt.win_rate_pct}% <small>(${bt.closed_trades} closed · avg win ${bt.avg_win_pct ?? "—"}% / avg loss ${bt.avg_loss_pct ?? "—"}%)</small>`)] : []),
-    ...(bt.sharpe_ratio != null ? [card("Sharpe ratio", bt.sharpe_ratio)] : []),
+    ...(bt.sharpe_ratio != null ? [card("Sharpe / Sortino",
+      `${bt.sharpe_ratio}${bt.sortino_ratio != null ? ` / ${bt.sortino_ratio}` : ""}${bt.cagr_pct != null && bt.max_drawdown_pct < 0 ? ` <small>(Calmar ${(bt.cagr_pct / Math.abs(bt.max_drawdown_pct)).toFixed(2)})</small>` : ""}`)] : []),
   ].join("");
   drawEquity(document.querySelector("#btChart"), bt.equity);
 }

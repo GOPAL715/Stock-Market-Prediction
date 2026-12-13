@@ -189,6 +189,22 @@ class TestDrawdownDuration(unittest.TestCase):
         short = sma_crossover(series(range(100, 130)), fast=5, slow=20, fee_pct=0.0)
         self.assertIsNone(short["sharpe_ratio"])
 
+    def test_sortino_ratio(self):
+        from backtest import _simulate
+
+        prices = []
+        v = 100.0
+        for i in range(120):
+            v *= 1.03 if i % 2 == 0 else 0.99
+            prices.append(v)
+        # Buy-and-hold on an upward zigzag: positive mean, downside-only
+        # deviation smaller than total deviation -> Sortino >= Sharpe.
+        out = _simulate(series(prices), lambda i, pos: "buy" if i == 0 else None,
+                        start=0, fee_pct=0.0)
+        self.assertIsNotNone(out["sortino_ratio"])
+        self.assertGreater(out["sharpe_ratio"], 0)
+        self.assertGreaterEqual(out["sortino_ratio"], out["sharpe_ratio"])
+
     def test_no_drawdown_zero_duration(self):
         out = sma_crossover(series(range(100, 400)), fast=5, slow=20, fee_pct=0.0)
         self.assertEqual(out["max_dd_duration_bars"], 0)

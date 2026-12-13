@@ -76,11 +76,15 @@ def _simulate(dated_closes, signal_at, start, fee_pct=0.1, initial=100.0,
 
     _vals = [p["value"] for p in equity]
     _rets = [_vals[i] / _vals[i - 1] - 1 for i in range(1, len(_vals)) if _vals[i - 1] > 0]
-    sharpe = None
+    sharpe = sortino = None
     if len(_rets) >= 20:
         _sd = statistics.pstdev(_rets)
         if _sd > 1e-4:  # below this, return variance is rounding noise
             sharpe = round(statistics.mean(_rets) / _sd * (252 ** 0.5), 2)
+        _down = [min(r, 0.0) for r in _rets]
+        _dsd = statistics.pstdev(_down) if len(_down) >= 20 else 0.0
+        if _dsd > 1e-4:
+            sortino = round(statistics.mean(_rets) / _dsd * (252 ** 0.5), 2)
     peak, peak_i, max_dd, max_dd_bars = equity[0]["value"], 0, 0.0, 0
     for i, point in enumerate(equity):
         if point["value"] > peak:
@@ -110,6 +114,7 @@ def _simulate(dated_closes, signal_at, start, fee_pct=0.1, initial=100.0,
         "max_dd_duration_bars": max_dd_bars,
         "exposure_pct": round(exposed_bars / max(1, len(dates) - start) * 100, 1),
         "sharpe_ratio": sharpe,
+        "sortino_ratio": sortino,
         "cagr_pct": (round(((final / initial) ** (252 / (len(dates) - start)) - 1) * 100, 2)
                      if len(dates) - start >= 252 and final > 0 else None),
         "n_trades": len(trades),
