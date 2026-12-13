@@ -34,7 +34,8 @@ from fundamentals import (FundamentalsCache, fetch_dividends as _fetch_dividends
                           fetch_earnings as _fetch_earnings_yahoo,
                           fetch_earnings_history as _fetch_earnings_history_yahoo,
                           fetch_fundamentals as _fetch_fundamentals_yahoo,
-                          fetch_news as _fetch_news_yahoo)
+                          fetch_news as _fetch_news_yahoo,
+                          fetch_options_summary as _fetch_options_yahoo)
 from market import MarketEngine
 import prediction as _prediction_mod
 from planner import required_sip, sip_projection
@@ -58,7 +59,8 @@ def create_app(db_path=None, market=None, start_live=True,
                market_mode="simulated", fetcher=None, auth_required=True,
                fundamentals_fetcher=None, earnings_fetcher=None,
                earnings_history_fetcher=None, dividends_fetcher=None,
-               indices_fetcher=None, intraday_fetcher=None, news_fetcher=None):
+               indices_fetcher=None, intraday_fetcher=None, news_fetcher=None,
+               options_fetcher=None):
     db_path = db_path or os.environ.get("STOCK_DB_PATH", "stock.db")
     app = Flask(__name__)
     # Sessions sign cookies with this — set STOCK_SECRET_KEY in production.
@@ -91,6 +93,8 @@ def create_app(db_path=None, market=None, start_live=True,
     app.config["DIVIDENDS"] = dividends_data
     news_data = fundamentals_cache.load_all_news()
     app.config["NEWS"] = news_data
+    options_data = fundamentals_cache.load_all_options()
+    app.config["OPTIONS"] = options_data
 
     def refresh_fundamentals(symbol):
         fetcher = fundamentals_fetcher or _fetch_fundamentals_yahoo
@@ -649,6 +653,16 @@ def create_app(db_path=None, market=None, start_live=True,
 
     _news_state = {"running": False}
 
+    def refresh_options(symbol):
+        fetcher = options_fetcher or _fetch_options_yahoo
+        data = fetcher({symbol: market.get(symbol)["currency"]}) or {}
+        row = data.get(symbol.upper())
+        if not row:
+            return None
+        saved = fundamentals_cache.save_options(symbol, row)
+        options_data[symbol.upper()] = saved
+        return saved
+
     def refresh_news(symbol):
         fetcher = news_fetcher or _fetch_news_yahoo
         data = fetcher({symbol: market.get(symbol)["currency"]}) or {}
@@ -940,6 +954,7 @@ def create_app(db_path=None, market=None, start_live=True,
         hist_dates = earnings_histories_data.get(symbol.upper())
         payload["earnings_move"] = (earnings_move(market, symbol, hist_dates)
                                      if hist_dates else None)
+        payload["options_implied"] = options_data.get(symbol.upper())
         if days_to is None and days_since is None:
             payload["earnings"] = None
             return payload
@@ -3112,6 +3127,8 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Earnings", "GET", "/api/earnings-coverage?market=", "Raw vs widened interval coverage at earnings"),
         ("Earnings", "GET", "/api/earnings-reactions?market=", "Avg earnings-day moves + 5d drift"),
         ("Earnings", "GET", "/api/earnings/upcoming?days=", "Next 30d earnings countdown (cached)"),
+        ("Earnings", "GET", "/api/stocks/<symbol>/options", "Options-implied move (cached, US chains)"),
+        ("Earnings", "POST", "/api/stocks/<symbol>/options/refresh", "Refresh options summary"),
         ("Dividends", "GET", "/api/stocks/<symbol>/dividend", "Next ex-dividend date (cached)"),
         ("Dividends", "POST", "/api/stocks/<symbol>/dividend/refresh", "Refresh dividend for one symbol"),
         ("Dividends", "POST", "/api/dividends/refresh?market=", "Bulk dividend refresh"),
@@ -3433,6 +3450,24 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error="Unknown fundamental alert"), 404
         store.delete_fund_alert(fid, current_user_id())
         return jsonify(id=fid, removed=True)
+
+    # -- API: options-implied move ---------------------------------------------------------
+    @app.get("/api/stocks/<symbol>/options")
+    def api_options(symbol):
+        if not market.has(symbol.upper()):
+            return jsonify(error="Unknown symbol"), 404
+        row = options_data.get(symbol.upper())
+        return jsonify(symbol=symbol.upper(),
+                       options=row, cached=bool(row))
+
+    @app.post("/api/stocks/<symbol>/options/refresh")
+    def api_options_refresh(symbol):
+        if not market.has(symbol.upper()):
+            return jsonify(error="Unknown symbol"), 404
+        if refresh_options(symbol.upper()) is None:
+            return jsonify(error="Options data unavailable from provider"), 502
+        return jsonify(symbol=symbol.upper(),
+                       options=options_data[symbol.upper()], cached=True)
 
     @app.errorhandler(404)
     def not_found(_err):

@@ -112,6 +112,61 @@ def fetch_news(symbol_currency):
     return out
 
 
+def fetch_options_summary(symbol_currency):
+    """Nearest-expiry ATM straddle implied move + put/call OI ratio.
+    {symbol: currency} -> {symbol: {expiry, atm_strike, straddle_mid,
+    implied_move_pct, put_call_oi_ratio, current_price}}."""
+    import yfinance as yf  # lazy
+
+    from realdata import yahoo_symbol
+
+    out = {}
+    for symbol, currency in symbol_currency.items():
+        try:
+            ticker = yf.Ticker(yahoo_symbol(symbol, currency))
+            expiries = list(ticker.options or [])
+            if not expiries:
+                continue
+            expiry = expiries[0]
+            chain = ticker.option_chain(expiry)
+            calls, puts = chain.calls, chain.puts
+            price = None
+            try:
+                price = float(ticker.fast_info.last_price)
+            except Exception:
+                hist = ticker.history(period="5d", interval="1d")
+                if len(hist):
+                    price = float(hist["Close"].iloc[-1])
+            if not price:
+                continue
+
+            def _mid(row):
+                bid = float(row.get("bid") or 0)
+                ask = float(row.get("ask") or 0)
+                if bid > 0 and ask > 0:
+                    return (bid + ask) / 2
+                return float(row.get("lastPrice") or 0)
+
+            atm_call = calls.iloc[(calls["strike"] - price).abs().argsort()[:1]]
+            atm_put = puts.iloc[(puts["strike"] - price).abs().argsort()[:1]]
+            if len(atm_call) == 0 or len(atm_put) == 0:
+                continue
+            straddle = _mid(atm_call.iloc[0]) + _mid(atm_put.iloc[0])
+            call_oi = float(calls["openInterest"].fillna(0).sum())
+            put_oi = float(puts["openInterest"].fillna(0).sum())
+            out[symbol.upper()] = {
+                "expiry": str(expiry),
+                "atm_strike": float(atm_call.iloc[0]["strike"]),
+                "straddle_mid": round(straddle, 2),
+                "implied_move_pct": round(straddle / price * 100, 2),
+                "put_call_oi_ratio": round(put_oi / call_oi, 3) if call_oi else None,
+                "current_price": round(price, 2),
+            }
+        except Exception:
+            continue
+    return out
+
+
 def fetch_earnings(symbol_currency):
     """{symbol: currency} -> {symbol: {next_earnings_date, eps_estimate}}."""
     import yfinance as yf  # lazy: only needed when refreshing
@@ -247,6 +302,8 @@ class FundamentalsCache:
                 "dividend_rate REAL, fetched_at TEXT NOT NULL);"
                 "CREATE TABLE IF NOT EXISTS news_cache ("
                 "symbol TEXT PRIMARY KEY, items_json TEXT, fetched_at TEXT NOT NULL);"
+                "CREATE TABLE IF NOT EXISTS options_cache ("
+                "symbol TEXT PRIMARY KEY, payload_json TEXT, fetched_at TEXT NOT NULL);"
                 "CREATE TABLE IF NOT EXISTS fundamentals_history ("
                 "id INTEGER PRIMARY KEY AUTOINCREMENT, symbol TEXT NOT NULL, "
                 "field TEXT NOT NULL, value REAL NOT NULL, fetched_at TEXT NOT NULL);")
@@ -388,6 +445,31 @@ class FundamentalsCache:
                 "SELECT symbol, items_json, fetched_at FROM news_cache").fetchall()
         return {r["symbol"]: {"symbol": r["symbol"],
                               "items": json.loads(r["items_json"]),
+                              "fetched_at": r["fetched_at"]} for r in rows}
+
+    # -- options summary ---------------------------------------------------------
+    def save_options(self, symbol, payload):
+        now = datetime.now().isoformat(timespec="seconds")
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO options_cache (symbol, payload_json, fetched_at) "
+                "VALUES (?, ?, ?)", (symbol.upper(), json.dumps(payload), now))
+        return self.options(symbol)
+
+    def options(self, symbol):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT payload_json, fetched_at FROM options_cache WHERE symbol = ?",
+                (symbol.upper(),)).fetchone()
+        if row is None:
+            return None
+        return {**json.loads(row[0]), "fetched_at": row[1]}
+
+    def load_all_options(self):
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT symbol, payload_json, fetched_at FROM options_cache").fetchall()
+        return {r["symbol"]: {**json.loads(r["payload_json"]),
                               "fetched_at": r["fetched_at"]} for r in rows}
 
     def save(self, symbol, row):
