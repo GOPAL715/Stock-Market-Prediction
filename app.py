@@ -3990,6 +3990,20 @@ def create_app(db_path=None, market=None, start_live=True,
             return None
         saved = fundamentals_cache.save_options_chain(symbol, row)
         options_chain_data[symbol.upper()] = saved
+        try:  # ATM IV from the chain also feeds IV history/percentile
+            spot = row.get("current_price")
+            atm = None
+            for c in row.get("calls") or []:
+                if c.get("implied_volatility_pct") is None or spot is None:
+                    continue
+                if atm is None or abs(c["strike"] - spot) < abs(atm["strike"] - spot):
+                    atm = c
+            if atm is not None:
+                fundamentals_cache.record_iv_snapshot(
+                    symbol, atm["implied_volatility_pct"],
+                    realized_vol_pct(market.closes(symbol.upper())))
+        except Exception:
+            pass
         return saved
 
     @app.get("/api/stocks/<symbol>/options/chain")

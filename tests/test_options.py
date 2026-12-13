@@ -64,9 +64,11 @@ class TestOptions(unittest.TestCase):
                 "expiry": expiry or "2026-12-18", "expiries": ["2026-12-18"],
                 "current_price": 340.0,
                 "calls": [{"strike": 340.0, "bid": 5.0, "ask": 5.4,
-                           "last_price": 5.2, "open_interest": 100, "volume": 10}],
+                           "last_price": 5.2, "open_interest": 100, "volume": 10,
+                           "implied_volatility_pct": 40.0}],
                 "puts": [{"strike": 340.0, "bid": 4.8, "ask": 5.2,
-                          "last_price": 5.0, "open_interest": 120, "volume": 12}],
+                          "last_price": 5.0, "open_interest": 120, "volume": 12,
+                          "implied_volatility_pct": 41.0}],
             }}
 
         f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
@@ -78,6 +80,11 @@ class TestOptions(unittest.TestCase):
         self.assertEqual(d["chain"]["calls"][0]["strike"], 340.0)
         client.get("/api/stocks/AAPL/options/chain")  # cache hit: no new fetch
         self.assertEqual(calls["n"], 1)
+        # The fresh chain fetch recorded one ATM IV snapshot (call IV 40%).
+        iv = client.get("/api/stocks/AAPL/options/iv-history").get_json()
+        self.assertEqual(iv["stats"]["count"], 1)
+        self.assertEqual(iv["stats"]["current_iv_pct"], 40.0)
+        self.assertIsNotNone(iv["stats"]["current_rv_pct"])
         client.post("/api/stocks/AAPL/options/chain/refresh")
         self.assertEqual(calls["n"], 2)
         self.assertEqual(client.get("/api/stocks/TCS/options/chain").status_code, 502)
