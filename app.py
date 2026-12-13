@@ -1592,6 +1592,8 @@ def create_app(db_path=None, market=None, start_live=True,
                 "earnings_avg_abs_reaction_pct": None,
                 "earnings_avg_drift5_pct": None,
                 "last_eps_surprise_pct": (earnings_data.get(sym) or {}).get("last_surprise_pct"),
+                "analyst_recommendation": (fund_data.get(sym) or {}).get("recommendation_mean"),
+                "analyst_count": (fund_data.get(sym) or {}).get("analyst_count"),
                 "nearest_alert": alerts_by_symbol.get(sym),
             }
             try:
