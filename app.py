@@ -2059,8 +2059,8 @@ def create_app(db_path=None, market=None, start_live=True,
         if strategy not in {"sma", "rsi", "macd", "bollinger"}:
             return jsonify(error="strategy must be sma, rsi, macd or bollinger"), 400
         sort_by = (request.args.get("sort") or "return").lower()
-        if sort_by not in {"return", "sharpe", "sortino", "calmar"}:
-            return jsonify(error="sort must be return, sharpe, sortino or calmar"), 400
+        if sort_by not in {"return", "sharpe", "sortino", "calmar", "robust"}:
+            return jsonify(error="sort must be return, sharpe, sortino, calmar or robust"), 400
         summary = portfolio_summary()
         return jsonify(strategy=strategy, sort=sort_by,
                        **portfolio_optimize(market, summary["holdings"],
@@ -3416,8 +3416,8 @@ def create_app(db_path=None, market=None, start_live=True,
         if strategy not in optimizers:
             return jsonify(error="strategy must be sma, rsi, macd or bollinger"), 400
         sort_by = (request.args.get("sort") or "return").lower()
-        if sort_by not in {"return", "sharpe", "sortino", "calmar"}:
-            return jsonify(error="sort must be return, sharpe, sortino or calmar"), 400
+        if sort_by not in {"return", "sharpe", "sortino", "calmar", "robust"}:
+            return jsonify(error="sort must be return, sharpe, sortino, calmar or robust"), 400
         return jsonify(symbol=sym, strategy=strategy, sort=sort_by,
                        **optimizers[strategy](market.dated_closes(sym), fee_pct=fee,
                                               slippage_pct=slip, sort_by=sort_by))

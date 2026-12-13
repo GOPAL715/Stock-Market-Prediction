@@ -313,6 +313,9 @@ def _split_half(dated_closes, param_sets, runner, fee_pct=0.1, slippage_pct=0.0,
         _key = "train_" + sort_by
         results.sort(key=lambda r: r[_key] if r[_key] is not None else -1e9,
                      reverse=True)
+    elif sort_by == "robust":
+        results.sort(key=lambda r: min(r["train_return_pct"], r["test_return_pct"]),
+                     reverse=True)
     else:
         results.sort(key=lambda r: r["train_return_pct"], reverse=True)
     return {

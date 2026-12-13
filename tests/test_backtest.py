@@ -251,6 +251,10 @@ class TestOptimizerSharpeSort(unittest.TestCase):
         by_calmar = optimize_sma(series(range(100, 1000)), sort_by="calmar")
         self.assertIn("train_calmar", by_calmar["top"][0])
         self.assertIn("full_calmar", by_calmar["top"][0])
+        # Robust: ranked by min(train, test) return, descending.
+        robust = optimize_sma(series(prices), sort_by="robust")
+        mins = [min(r["train_return_pct"], r["test_return_pct"]) for r in robust["top"]]
+        self.assertEqual(mins, sorted(mins, reverse=True))
 
 
 class TestBacktestApi(unittest.TestCase):
