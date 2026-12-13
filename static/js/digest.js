@@ -85,6 +85,8 @@ async function loadCompare() {
         (c.sentiment_changes || []).map((s) => `${s.symbol}: ${s.prev_sentiment} → ${s.curr_sentiment}`).join("; ") || "—"),
       card("IV percentile jumps (≥30pts)",
         (c.iv_changes || []).map((s) => `${s.symbol}: ${s.prev_percentile} → ${s.curr_percentile}`).join("; ") || "—"),
+      card("Analyst recommendation swings (≥0.5)",
+        (c.rec_changes || []).map((s) => `${s.symbol}: ${s.prev_recommendation} → ${s.curr_recommendation}`).join("; ") || "—"),
     ].join("");
     rows.innerHTML = c.watchlist.length
       ? c.watchlist.map((r) => `<tr><td>${r.symbol}</td>
