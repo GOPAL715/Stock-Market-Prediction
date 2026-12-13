@@ -53,7 +53,9 @@ from tracking import (compare_series, compare_snapshots, correlation_matrix,
                       log_live_predictions, market_breadth, maturing_schedule,
                       model_accuracy,
                       momentum_leaderboard, most_correlated_peers, portfolio_backtest,
-                      portfolio_health, portfolio_risk, prediction_history_rows,
+                      portfolio_health, portfolio_mean_variance, portfolio_optimize,
+                      portfolio_risk,
+                      prediction_history_rows,
                       relative_accuracy,
                       relative_bucket_accuracy, rows_from_payload)
 
@@ -1807,6 +1809,11 @@ def create_app(db_path=None, market=None, start_live=True,
         summary = portfolio_summary()
         return jsonify(**portfolio_optimize(market, summary["holdings"], fee_pct=fee))
 
+    @app.get("/api/portfolio/optimize")
+    def api_portfolio_optimize():
+        summary = portfolio_summary()
+        return jsonify(**portfolio_mean_variance(market, summary["holdings"]))
+
     @app.post("/api/portfolio")
     def api_holding_add():
         data = request.get_json(silent=True) or {}
@@ -3215,6 +3222,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Portfolio", "GET", "/api/portfolio/risk", "Volatility/drawdown/beta + equity curve"),
         ("Portfolio", "GET", "/api/portfolio/backtest?fast=&slow=&fee=", "SMA backtest on the whole portfolio"),
         ("Portfolio", "GET", "/api/portfolio/backtest/optimize", "Split-half SMA grid search on portfolio series"),
+        ("Portfolio", "GET", "/api/portfolio/optimize", "Mean-variance optimized weights + frontier"),
         ("Portfolio", "GET", "/api/portfolio/tax-buckets", "≤365d vs >365d unrealised gains"),
         ("Alerts", "GET/POST", "/api/alerts", "List / create price alerts"),
         ("Alerts", "PATCH/DELETE", "/api/alerts/<int:alert_id>", "Reactivate/deactivate / delete alert"),

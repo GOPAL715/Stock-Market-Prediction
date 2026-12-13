@@ -264,6 +264,20 @@ class TestApp(unittest.TestCase):
         actions = {ln.split(",")[4] for ln in lines[1:]}
         self.assertEqual(actions, {"BUY", "SELL"})
 
+    def test_portfolio_optimize(self):
+        from tracking import portfolio_mean_variance
+
+        direct = portfolio_mean_variance(MarketEngine(), [
+            {"symbol": "AAPL", "qty": 1, "value": 200.0, "currency": "USD"},
+            {"symbol": "MSFT", "qty": 1, "value": 200.0, "currency": "USD"},
+        ])
+        usd = direct["by_currency"]["USD"]
+        self.assertAlmostEqual(sum(usd["optimized"]["weights"].values()), 1.0, delta=0.01)
+        self.assertGreaterEqual(usd["optimized"]["sharpe"], usd["current"]["sharpe"] - 0.01)
+        self.client.post("/api/portfolio", json={"symbol": "AAPL", "qty": 1, "buy_price": 100})
+        data = self.client.get("/api/portfolio/optimize").get_json()
+        self.assertIn("USD", data["by_currency"])
+
     def test_portfolio_validation(self):
         self.assertEqual(self.client.post("/api/portfolio",
                          json={"symbol": "NOPE", "qty": 1}).status_code, 400)

@@ -25,6 +25,12 @@
 <canvas id="riskChart" width="1000" height="260" role="img" aria-label="Portfolio equity curve chart"></canvas>
 <p class="muted">Curve assumes today's quantities held throughout (constant-quantity reconstruction), per currency group.</p>
 
+<h2>Optimize allocation (mean–variance)</h2>
+<p><button type="button" id="optAllocBtn">Optimize weights</button>
+<span id="optAllocMsg" class="muted">Long-only sampling over historical returns; current allocation is always a candidate.</span></p>
+<canvas id="optChart" width="700" height="320" role="img" aria-label="Efficient frontier chart"></canvas>
+<div id="optResults"></div>
+
 <h2>Portfolio backtest (SMA crossover)</h2>
 <form id="portBacktestForm" class="inline-form">
   <label>Fast <input name="fast" type="number" min="2" max="249" value="20"></label>

@@ -998,6 +998,100 @@ def maturing_schedule(rows, dated_by_symbol, within_days=30):
     return {"by_date": by_date, "total_pending": total, "within_days": within_days}
 
 
+def portfolio_mean_variance(engine, holdings, samples=4000, seed=7):
+    """Long-only mean-variance optimization per currency group via
+    deterministic random sampling (current weights always a candidate, so
+    the optimized Sharpe is never worse than current by construction)."""
+    import random as _random
+    import statistics as _stats
+
+    groups = {}
+    for h in holdings:
+        groups.setdefault(h["currency"], []).append(h)
+    out = {}
+    for currency, rows in groups.items():
+        symbols = [r["symbol"] for r in rows]
+        maps = []
+        for sym in symbols:
+            dated = engine.dated_closes(sym)
+            if not dated:
+                maps = []
+                break
+            maps.append(dict(dated))
+        if len(maps) == 1:
+            cs = [maps[0][d] for d in sorted(maps[0])][-1000:]
+            if len(cs) >= 100:
+                r1 = [math.log(cs[i] / cs[i - 1]) for i in range(1, len(cs))]
+                mu1 = math.expm1(_stats.mean(r1) * 252) * 100
+                vol1 = _stats.pstdev(r1) * math.sqrt(252) * 100
+                m1 = {"weights": {symbols[0]: 1.0},
+                      "expected_return_pct": round(mu1, 2),
+                      "vol_pct": round(vol1, 2),
+                      "sharpe": round((mu1 / 100) / (vol1 / 100), 3) if vol1 else None}
+                out[currency] = {
+                    "current": m1, "optimized": dict(m1),
+                    "frontier": [{"vol_pct": m1["vol_pct"],
+                                  "return_pct": m1["expected_return_pct"],
+                                  "sharpe": m1["sharpe"]}],
+                    "symbols": symbols,
+                }
+            continue
+        if len(maps) < 2:
+            continue
+        common = sorted(set.intersection(*[set(m) for m in maps]))[-1000:]
+        if len(common) < 100:
+            continue
+        # Daily log-return series per asset over common dates.
+        rets = []
+        for m in maps:
+            cs = [m[d] for d in common]
+            rets.append([math.log(cs[i] / cs[i - 1]) for i in range(1, len(cs))])
+        mus = [math.expm1(_stats.mean(r) * 252) * 100 for r in rets]
+        cov = []
+        for i in range(len(symbols)):
+            row = []
+            for j in range(len(symbols)):
+                xi, xj = rets[i], rets[j]
+                mx, my = _stats.mean(xi), _stats.mean(xj)
+                row.append(sum((a - mx) * (b - my) for a, b in zip(xi, xj)) / len(xi) * 252)
+            cov.append(row)
+
+        def metrics(w):
+            ret = sum(wi * mu for wi, mu in zip(w, mus))
+            var = sum(w[i] * w[j] * cov[i][j]
+                      for i in range(len(w)) for j in range(len(w)))
+            vol = math.sqrt(max(var, 0.0)) * 100
+            return {"weights": {s: round(float(x), 4) for s, x in zip(symbols, w)},
+                    "expected_return_pct": round(ret, 2),
+                    "vol_pct": round(vol, 2),
+                    "sharpe": round((ret / 100) / (vol / 100), 3) if vol > 0 else None}
+
+        total_value = sum(r["value"] for r in rows) or 1.0
+        current_w = [r["value"] / total_value for r in rows]
+        candidates = [current_w]
+        rng = _random.Random(seed)
+        for _ in range(samples):
+            draws = [rng.expovariate(1.0) for _ in symbols]
+            tot = sum(draws) or 1.0
+            candidates.append([d / tot for d in draws])
+        scored = [(metrics(w), w) for w in candidates]
+        current = metrics(current_w)
+        best_metrics, _ = max(scored, key=lambda t: t[0]["sharpe"] or -1e9)
+        # Efficient frontier: max return per volatility quintile.
+        by_vol = sorted(scored, key=lambda t: t[0]["vol_pct"])
+        frontier = []
+        n = len(by_vol)
+        for b in range(5):
+            chunk = by_vol[b * n // 5:(b + 1) * n // 5] or by_vol[-1:]
+            top = max(chunk, key=lambda t: t[0]["expected_return_pct"])
+            frontier.append({"vol_pct": top[0]["vol_pct"],
+                             "return_pct": top[0]["expected_return_pct"],
+                             "sharpe": top[0]["sharpe"]})
+        out[currency] = {"current": current, "optimized": best_metrics,
+                         "frontier": frontier, "symbols": symbols}
+    return {"by_currency": out}
+
+
 def _aggregate(items):
     """items: list of dicts with correct(bool), ape, err — summarise."""
     matured = len(items)

@@ -263,6 +263,46 @@ async function loadDiversification() {
   } catch { /* best-effort */ }
 }
 
+function drawFrontier(canvas, frontier, current, optimized) {
+  const ctx = canvas.getContext("2d"), W = canvas.width, H = canvas.height;
+  const pts = [...frontier.map((f) => [f.vol_pct, f.return_pct]), [current.vol_pct, current.expected_return_pct], [optimized.vol_pct, optimized.expected_return_pct]];
+  const minX = Math.min(...pts.map((p) => p[0])) * 0.9, maxX = Math.max(...pts.map((p) => p[0])) * 1.05 || 1;
+  const minY = Math.min(...pts.map((p) => p[1])), maxY = Math.max(...pts.map((p) => p[1]));
+  const X = (v) => 44 + ((v - minX) / (maxX - minX || 1)) * (W - 60);
+  const Y = (v) => H - 26 - ((v - minY) / (maxY - minY || 1)) * (H - 40);
+  ctx.clearRect(0, 0, W, H);
+  ctx.strokeStyle = "#2a343f"; ctx.fillStyle = "#8b98a5"; ctx.font = "11px system-ui";
+  ctx.strokeRect(44, 8, W - 60, H - 34);
+  ctx.fillText("volatility % →", W - 120, H - 8);
+  ctx.fillText("return % ↑", 4, 14);
+  ctx.beginPath();
+  frontier.forEach((f, i) => (i ? ctx.lineTo(X(f.vol_pct), Y(f.return_pct)) : ctx.moveTo(X(f.vol_pct), Y(f.return_pct))));
+  ctx.strokeStyle = "#388bfd"; ctx.lineWidth = 2; ctx.stroke();
+  const dot = (m, color, label) => {
+    ctx.beginPath(); ctx.arc(X(m.vol_pct), Y(m.expected_return_pct), 5, 0, Math.PI * 2);
+    ctx.fillStyle = color; ctx.fill();
+    ctx.fillText(label, X(m.vol_pct) + 8, Y(m.expected_return_pct) - 6);
+  };
+  dot(current, "#da3633", "current");
+  dot(optimized, "#2ea043", "optimized");
+}
+
+async function loadOptimize() {
+  const out = document.querySelector("#optResults");
+  try {
+    const d = await (await fetch("/api/portfolio/optimize")).json();
+    const groups = Object.entries(d.by_currency || {});
+    if (!groups.length) { out.innerHTML = "<p class='muted'>No holdings.</p>"; return; }
+    out.innerHTML = groups.map(([cur, g]) => `
+      <h3>${cur}: optimized return ${g.optimized.expected_return_pct}% @ vol ${g.optimized.vol_pct}% (Sharpe ${g.optimized.sharpe}) vs current ${g.current.expected_return_pct}% @ ${g.current.vol_pct}% (Sharpe ${g.current.sharpe})</h3>
+      <table class="stocks"><thead><tr><th>Symbol</th><th>Current %</th><th>Optimized %</th></tr></thead>
+      <tbody>${g.symbols.map((s) => `<tr><td>${s}</td><td>${(g.current.weights[s] * 100).toFixed(1)}</td><td>${(g.optimized.weights[s] * 100).toFixed(1)}</td></tr>`).join("")}</tbody></table>`).join("");
+    const first = groups[0][1];
+    drawFrontier(document.querySelector("#optChart"), first.frontier, first.current, first.optimized);
+  } catch { out.innerHTML = "<p class='muted'>Optimizer unavailable.</p>"; }
+}
+document.querySelector("#optAllocBtn").addEventListener("click", loadOptimize);
+
 loadRisk();
 loadTax();
 loadDividendIncome();
