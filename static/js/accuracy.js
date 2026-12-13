@@ -32,21 +32,41 @@ async function load() {
       <td>${pct(r.directional_accuracy_pct)}</td><td>${pct(r.mape_pct)}</td><td>${r.rmse_pct ?? "—"}</td></tr>`)
     .join("") || "<tr><td colspan='7'>No matured forecasts yet.</td></tr>";
 }
+function renderModels(sel, models) {
+  document.querySelector(sel).innerHTML = Object.entries(models || {})
+    .map(([name, md]) => `<tr><td>${name}</td>
+      <td>${pct(md.by_horizon["1"].directional_accuracy_pct)}</td>
+      <td>${pct(md.by_horizon["7"].directional_accuracy_pct)}</td>
+      <td>${pct(md.by_horizon["30"].directional_accuracy_pct)}</td>
+      <td>${pct(md.by_horizon["90"].directional_accuracy_pct)}</td>
+      <td>${pct(md.overall.directional_accuracy_pct)}</td>
+      <td>${pct(md.overall.mape_pct)}</td></tr>`)
+    .join("") || "<tr><td colspan='7'>No data.</td></tr>";
+}
 async function loadModels() {
   const m = document.querySelector("#marketFilter").value;
   try {
     const d = await (await fetch(`/api/model-accuracy?market=${m}`)).json();
-    document.querySelector("#modelRows").innerHTML = Object.entries(d.models || {})
-      .map(([name, md]) => `<tr><td>${name}</td>
-        <td>${pct(md.by_horizon["1"].directional_accuracy_pct)}</td>
-        <td>${pct(md.by_horizon["7"].directional_accuracy_pct)}</td>
-        <td>${pct(md.by_horizon["30"].directional_accuracy_pct)}</td>
-        <td>${pct(md.by_horizon["90"].directional_accuracy_pct)}</td>
-        <td>${pct(md.overall.directional_accuracy_pct)}</td>
-        <td>${pct(md.overall.mape_pct)}</td></tr>`)
-      .join("") || "<tr><td colspan='7'>No data.</td></tr>";
+    renderModels("#modelRows", d.models);
   } catch { /* table stays on its loading message */ }
 }
+async function loadSymModels() {
+  const sym = document.querySelector("#symModelInput").value.trim().toUpperCase();
+  const status = document.querySelector("#symModelStatus");
+  if (!sym) { status.textContent = "Enter a symbol first."; return; }
+  status.textContent = "Scoring…";
+  try {
+    const res = await fetch(`/api/stocks/${sym}/model-accuracy`);
+    const d = await res.json();
+    if (!res.ok) { status.textContent = d.error || "Unknown symbol."; return; }
+    status.textContent = `${sym} · ${d.origins_per_symbol} origins`;
+    renderModels("#symModelRows", d.models);
+  } catch { status.textContent = "Could not load."; }
+}
+document.querySelector("#symModelBtn").addEventListener("click", loadSymModels);
+document.querySelector("#symModelInput").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") loadSymModels();
+});
 async function loadRelative() {
   const m = document.querySelector("#marketFilter").value;
   try {
