@@ -59,12 +59,13 @@
 <h2>Price prediction</h2>
 <div id="prediction"><p class="muted">Computing forecast…</p></div>
 
-<h2>Backtest simulator (SMA crossover / RSI mean-reversion / MACD)</h2>
+<h2>Backtest simulator (SMA / RSI / MACD / Bollinger)</h2>
 <form id="backtestForm" class="inline-form">
   <label>Strategy <select name="strategy">
     <option value="sma">SMA crossover</option>
     <option value="rsi">RSI mean-reversion</option>
     <option value="macd">MACD momentum</option>
+    <option value="bollinger">Bollinger breakout</option>
   </select></label>
   <label>Fast <input name="fast" type="number" min="2" max="249" value="20"></label>
   <label>Slow <input name="slow" type="number" min="3" max="250" value="50"></label>
@@ -77,7 +78,7 @@
 <div id="optResults"></div>
 <div id="backtestStats" class="cards"></div>
 <canvas id="btChart" width="1000" height="260" role="img" aria-label="Backtest equity chart"></canvas>
-<p class="muted">Green: selected strategy (signals at close, executed next close, starting at 100). Grey dashed: buy &amp; hold. RSI mode uses period 14 / 30 / 70; MACD mode uses the Fast/Slow fields with signal 9; saving runs is SMA-only.</p>
+<p class="muted">Green: selected strategy (signals at close, executed next close, starting at 100). Grey dashed: buy &amp; hold. RSI mode uses period 14 / 30 / 70; MACD mode uses the Fast/Slow fields with signal 9; Bollinger uses period 20 / 2σ; saving runs is SMA-only.</p>
 
 <h2>Price alert</h2>
 <form id="alertForm" class="inline-form">

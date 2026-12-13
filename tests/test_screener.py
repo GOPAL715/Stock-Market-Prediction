@@ -181,6 +181,20 @@ class TestScreenerApi(unittest.TestCase):
         self.assertIsNone(data["results"][1]["iv_percentile_pct"])
         self.assertEqual(client.get("/api/screener?sort=iv_rank").status_code, 400)
 
+    def test_earnings_reaction_field(self):
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        client = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                            auth_required=False).test_client()
+        client.get("/api/earnings-coverage?market=US")  # populate histories cache
+        data = client.get("/api/screener?sort=earnings_avg_abs_reaction_pct").get_json()
+        aapl = next(r for r in data["results"] if r["symbol"] == "AAPL")
+        self.assertIsNotNone(aapl["earnings_avg_abs_reaction_pct"])
+        self.assertGreaterEqual(aapl["earnings_avg_abs_reaction_pct"], 0)
+        known = [r["earnings_avg_abs_reaction_pct"] for r in data["results"]
+                 if r["earnings_avg_abs_reaction_pct"] is not None]
+        self.assertEqual(known, sorted(known, reverse=True))  # unknowns last
+
     def test_screener_page_loads(self):
         self.assertEqual(self.client.get("/screener").status_code, 200)
         js = self.client.get("/static/js/screener.js").get_data(as_text=True)

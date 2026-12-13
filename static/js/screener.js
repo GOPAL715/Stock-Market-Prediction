@@ -19,7 +19,7 @@ async function run() {
   document.querySelector("#count").textContent =
     `${data.count} match${data.count === 1 ? "" : "es"} · ${data.horizon_days}d horizon`;
   const rows = document.querySelector("#rows");
-  rows.innerHTML = data.results.length ? "" : "<tr><td colspan='15'>No stocks match these filters.</td></tr>";
+  rows.innerHTML = data.results.length ? "" : "<tr><td colspan='17'>No stocks match these filters.</td></tr>";
   for (const r of data.results) {
     const tr = document.createElement("tr");
     tr.innerHTML = `
@@ -31,7 +31,9 @@ async function run() {
       <td>${r.rsi_14}</td><td>${r.trend}</td><td>${r.confidence}</td>
       <td>${fmtCompact(r.market_cap, r.currency)}</td><td>${r.pe_ratio ?? "—"}</td>
       <td>${r.sector_relative_signal ? `${sign(r.sector_relative_change_pct)}%` : "—"}</td>
-      <td>${r.days_to_earnings == null ? "—" : `${r.days_to_earnings}d (${r.next_earnings_date})`}</td>`;
+      <td>${r.days_to_earnings == null ? "—" : `${r.days_to_earnings}d (${r.next_earnings_date})`}</td>
+      <td>${r.atm_iv_pct == null ? "—" : `${r.atm_iv_pct}%${r.iv_percentile_pct != null ? ` (${r.iv_percentile_pct}p)` : ""}`}</td>
+      <td>${r.earnings_avg_abs_reaction_pct == null ? "—" : `${r.earnings_avg_abs_reaction_pct}%`}</td>`;
     rows.appendChild(tr);
   }
 }

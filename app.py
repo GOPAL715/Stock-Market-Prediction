@@ -28,8 +28,8 @@ from flask import (Flask, Response, g, jsonify, redirect, render_template,
                    request, session, url_for)
 
 from alerts import CONDITIONS, condition_met, enrich as enrich_alert
-from backtest import (macd_strategy, optimize_sma, rsi_mean_reversion,
-                      sma_crossover)
+from backtest import (bollinger_breakout, macd_strategy, optimize_sma,
+                      rsi_mean_reversion, sma_crossover)
 from auth import (LoginThrottle, generate_api_key, generate_vapid_keypair,
                   hash_api_key, hash_password, verify_password)
 from db import Store
@@ -2239,12 +2239,13 @@ def create_app(db_path=None, market=None, start_live=True,
                         "market_cap", "pe_ratio", "sector_relative_change_pct",
                         "trend_strength", "target_upside_pct",
                         "pct_from_52w_high", "news_sentiment", "atm_iv_pct",
-                        "iv_percentile_pct"}:
+                        "iv_percentile_pct", "earnings_avg_abs_reaction_pct"}:
             return jsonify(error="sort must be change_pct, price, rsi_14, "
                                  "day_change_pct, market_cap, pe_ratio, "
                                  "sector_relative_change_pct, trend_strength, "
                                  "target_upside_pct, pct_from_52w_high, "
-                                 "news_sentiment, atm_iv_pct or iv_percentile_pct"), 400
+                                 "news_sentiment, atm_iv_pct, iv_percentile_pct "
+                                 "or earnings_avg_abs_reaction_pct"), 400
         if min_rsi is not None and not 0 <= min_rsi <= 100:
             return jsonify(error="min_rsi must be between 0 and 100"), 400
         if max_rsi is not None and not 0 <= max_rsi <= 100:
@@ -2341,6 +2342,10 @@ def create_app(db_path=None, market=None, start_live=True,
             if min_sentiment is not None and (news_sentiment is None
                                               or news_sentiment < min_sentiment):
                 continue
+            _hist_dates = earnings_histories_data.get(quote["symbol"])
+            _earn_abs = (earnings_event_stats(earnings_events(
+                market, quote["symbol"], _hist_dates))["avg_abs_reaction_pct"]
+                if _hist_dates else None)
             _oi_row = options_data.get(quote["symbol"]) or {}
             _iv_pctile = None
             if _oi_row.get("atm_iv_pct") is not None:
@@ -2375,6 +2380,7 @@ def create_app(db_path=None, market=None, start_live=True,
                 "news_sentiment": news_sentiment,
                 "atm_iv_pct": _oi_row.get("atm_iv_pct"),
                 "iv_percentile_pct": _iv_pctile,
+                "earnings_avg_abs_reaction_pct": _earn_abs,
                 "market_cap": fund.get("market_cap"),
                 "pe_ratio": fund.get("pe_ratio"),
                 "dividend_yield": fund.get("dividend_yield"),
@@ -2395,7 +2401,8 @@ def create_app(db_path=None, market=None, start_live=True,
             })
         if sort in {"market_cap", "pe_ratio", "sector_relative_change_pct",
                     "target_upside_pct", "news_sentiment", "atm_iv_pct",
-                    "iv_percentile_pct"}:  # unknowns last
+                    "iv_percentile_pct",
+                    "earnings_avg_abs_reaction_pct"}:  # unknowns last
             known = [r for r in rows if r[sort] is not None]
             known.sort(key=lambda r: r[sort], reverse=(order != "asc"))
             rows = known + [r for r in rows if r[sort] is None]
@@ -2884,8 +2891,26 @@ def create_app(db_path=None, market=None, start_live=True,
         if not market.has(symbol.upper()):
             return jsonify(error="Unknown symbol"), 404
         strategy = (request.args.get("strategy") or "sma").lower()
-        if strategy not in {"sma", "rsi", "macd"}:
-            return jsonify(error="strategy must be sma, rsi or macd"), 400
+        if strategy not in {"sma", "rsi", "macd", "bollinger"}:
+            return jsonify(error="strategy must be sma, rsi, macd or bollinger"), 400
+        if strategy == "bollinger":
+            try:
+                b_period = int(request.args.get("period", 20))
+                b_mult = float(request.args.get("mult", 2.0))
+                b_fee = float(request.args.get("fee", 0.1))
+            except (TypeError, ValueError):
+                return jsonify(error="period must be an integer, mult/fee numbers"), 400
+            if not (2 <= b_period <= 100):
+                return jsonify(error="period must be between 2 and 100"), 400
+            if not 0 <= b_fee <= 5:
+                return jsonify(error="fee must be between 0 and 5 (%)"), 400
+            try:
+                result = bollinger_breakout(market.dated_closes(symbol.upper()),
+                                            period=b_period, mult=b_mult,
+                                            fee_pct=b_fee)
+            except ValueError as exc:
+                return jsonify(error=str(exc)), 400
+            return jsonify(symbol=symbol.upper(), **result)
         if strategy == "macd":
             try:
                 m_fast = int(request.args.get("fast", 12))

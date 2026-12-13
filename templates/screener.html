@@ -84,6 +84,7 @@ change and trend. Runs on the same ensemble forecasts as the Predictions page.</
       <option value="news_sentiment">News sentiment</option>
       <option value="atm_iv_pct">ATM IV %</option>
       <option value="iv_percentile_pct">IV percentile</option>
+      <option value="earnings_avg_abs_reaction_pct">Earnings |move| %</option>
     </select>
   </label>
   <label>Order
@@ -103,9 +104,9 @@ change and trend. Runs on the same ensemble forecasts as the Predictions page.</
 <table class="stocks">
   <thead><tr>
     <th>Symbol</th><th>Company</th><th>Sector</th><th>Market</th><th>Price</th><th>Day %</th>
-    <th>Predicted %</th><th>Signal</th><th>RSI</th><th>Trend</th><th>Confidence</th><th>Mkt cap</th><th>P/E</th><th>Vs sector</th><th>Earnings</th>
+    <th>Predicted %</th><th>Signal</th><th>RSI</th><th>Trend</th><th>Confidence</th><th>Mkt cap</th><th>P/E</th><th>Vs sector</th><th>Earnings</th><th>ATM IV %</th><th>Earnings |move| %</th>
   </tr></thead>
-  <tbody id="rows"><tr><td colspan="15">Running screener…</td></tr></tbody>
+  <tbody id="rows"><tr><td colspan="17">Running screener…</td></tr></tbody>
 </table>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='js/screener.js') }}"></script>{% endblock %}

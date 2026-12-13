@@ -195,6 +195,36 @@ def macd_strategy(dated_closes, fast=12, slow=26, signal=9, fee_pct=0.1,
             **result}
 
 
+def bollinger_breakout(dated_closes, period=20, mult=2.0, fee_pct=0.1,
+                       initial=100.0, max_points=500):
+    """Breakout: buy when close > SMA(period) + mult*sigma(period),
+    sell when close falls below the SMA."""
+    import statistics
+
+    if period < 2:
+        raise ValueError("period must be >= 2")
+    if mult <= 0:
+        raise ValueError("mult must be > 0")
+    closes = [float(c) for _, c in dated_closes]
+    sma = _sma(closes, period)
+    upper = [None] * len(closes)
+    for i in range(period - 1, len(closes)):
+        upper[i] = sma[i] + mult * statistics.pstdev(closes[i - period + 1:i + 1])
+
+    def signal_at(i, position):
+        if upper[i] is None:
+            return None
+        if closes[i] > upper[i]:
+            return "buy"
+        if closes[i] < sma[i]:
+            return "sell"
+        return None
+
+    result = _simulate(dated_closes, signal_at, period - 1, fee_pct, initial,
+                       max_points, "Insufficient history for this Bollinger period")
+    return {"strategy": "bollinger", "period": period, "mult": mult, **result}
+
+
 def optimize_sma(dated_closes, fee_pct=0.1,
                  fasts=(5, 10, 20, 30), slows=(20, 50, 100, 200)):
     """Grid-search SMA pairs on the first half (train), then report the
