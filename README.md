@@ -26,7 +26,7 @@ breakout — all savable), multi-timeframe trend alignment, per-event
 earnings reaction history with drift stats, trending-news ranking,
 broker CSV import, metric alerts on RSI / MTF score / news sentiment /
 IV percentile, and screener IV + earnings-reaction fields.
-Verified by 239 automated tests and `scripts/smoke.py`.
+Verified by 240+ automated tests and `scripts/smoke.py`.
 
 ## Features
 
@@ -63,15 +63,22 @@ Verified by 239 automated tests and `scripts/smoke.py`.
 - **Weekly digest** — printable page combining watchlist (with MTF alignment
   and news sentiment per card), portfolio forecast and model accuracy;
   snapshots auto-save weekly and week-over-week deltas (including MTF
-  alignment changes) are shown on the Digest page.
+  alignment changes, which also fire notifications) are shown on the
+  Digest page, alongside upcoming earnings and ex-dividend calendars.
+  Watchlist digest rows/cards also carry ATM IV + percentile and average
+  earnings-day |move|.
 - **Backtest simulator** — four strategies on the stock page (SMA crossover,
   RSI mean-reversion, MACD momentum, Bollinger breakout), all with
-  next-close execution and buy-and-hold comparison; runs are savable
-  per-user, plus the SMA split-half parameter optimizer.
+  next-close execution, fee + optional slippage (% applied at fills), and
+  buy-and-hold comparison; runs are savable per-user, split-half parameter
+  optimizers exist for every strategy, and the same strategies/optimizers
+  run at portfolio level on reconstructed value series.
 - **Options** — nearest-expiry ATM straddle implied move, ATM IV estimated
   from the straddle, IV-vs-realized-vol comparison, IV snapshot history
-  with percentile (recorded on every options refresh), and near-ATM
-  chains with per-contract IV and Black–Scholes greeks.
+  with percentile (recorded on every options refresh), IV term structure
+  across expiries, near-ATM chains with per-contract IV and
+  Black–Scholes greeks (Δ/γ/θ/vega), an IV-skew chart, and an IV-history
+  chart against realized vol.
 - **Reports** — one-click CSV downloads (portfolio, forecasts, alerts,
   accuracy) from the respective pages; endpoints under `/api/reports/`.
 - **Forecast accuracy** — every live prediction is logged; historical

@@ -1525,6 +1525,7 @@ def create_app(db_path=None, market=None, start_live=True,
                 "mtf_alignment": None, "mtf_score": None,
                 "news_sentiment": None, "news_headlines": 0,
                 "atm_iv_pct": None, "iv_percentile_pct": None,
+                "earnings_avg_abs_reaction_pct": None,
                 "nearest_alert": alerts_by_symbol.get(sym),
             }
             try:
@@ -1554,6 +1555,13 @@ def create_app(db_path=None, market=None, start_live=True,
                     _st = iv_stats(fundamentals_cache.iv_history(sym))
                     if _st["count"] >= 5:
                         row["iv_percentile_pct"] = _st["iv_percentile_pct"]
+            except Exception:
+                pass
+            try:
+                _hd = earnings_histories_data.get(sym)
+                if _hd:
+                    row["earnings_avg_abs_reaction_pct"] = earnings_event_stats(
+                        earnings_events(market, sym, _hd))["avg_abs_reaction_pct"]
             except Exception:
                 pass
             rows.append(row)
