@@ -180,6 +180,17 @@ python -m unittest discover -s tests -v
 | `GET / POST /api/alerts`, `PATCH`/`DELETE /api/alerts/<id>` | Price alerts (`above`/`below`, fires once, `PATCH {active}` to reactivate) |
 | `GET /api/prediction-accuracy?market=&source=&horizon=` | Score logged forecasts vs actuals (lazy-seeds backfill on first use) |
 | `POST /api/prediction-accuracy/backfill?symbol=` | Backfill walk-forward forecasts from history (idempotent; `?force=true` re-scores with the current model) |
+| `GET /api/stocks/<symbol>/backtest?strategy=sma\|rsi\|macd\|bollinger&fee=&slippage=` | Strategy backtest (next-close execution); `.../optimize?strategy=` split-half grid search |
+| `GET /api/stocks/<symbol>/options`, `POST .../options/refresh`, `POST /api/options/refresh-all?market=` | ATM straddle implied move/IV (+term structure) and refresh (records IV snapshots) |
+| `GET /api/stocks/<symbol>/options/chain?expiry=`, `POST .../chain/refresh` | Near-ATM chain with per-contract IV + BS greeks + max pain |
+| `GET /api/stocks/<symbol>/options/iv-history` | ATM IV snapshot history + percentile stats |
+| `GET /api/stocks/<symbol>/earnings-events`, `.../earnings-surprises` | Per-event earnings reactions/drift; historical EPS surprises |
+| `GET /api/model-accuracy?market=`, `GET /api/stocks/<symbol>/model-accuracy` | Per-model walk-forward accuracy (market or one symbol) |
+| `GET /api/interval-calibration?market=`, `GET /api/stocks/<symbol>/interval-calibration` | 80% interval coverage (market or one symbol) |
+| `GET /api/trending-news?days=` | Symbols ranked by recent headline mentions |
+| `GET /api/stream` | SSE live ticks + notification events (polling fallback in UI) |
+| `POST /api/portfolio/import-csv` | Import holdings from a broker CSV (pre-import backup) |
+| `GET/POST/DELETE /api/push/...` | Web Push VAPID key + subscription management |
 | `GET /api/reports/portfolio.csv` | Holdings report (per-user) |
 | `GET /api/reports/predictions.csv?market=&horizon=` | Forecasts report |
 | `GET /api/reports/alerts.csv` | Alerts report (per-user) |
