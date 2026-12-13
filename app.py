@@ -916,6 +916,52 @@ def create_app(db_path=None, market=None, start_live=True,
             work()
         return True
 
+    _options_state = {"running": False, "at": 0.0}
+
+    def maybe_refresh_options(force=False, threaded=False):
+        """Every 6h: refresh US options summaries (records IV snapshots).
+        US-only (no provider chains for IN symbols); throttled to hourly
+        attempts so symbols without options don't retrigger every tick."""
+        if _options_state["running"]:
+            return False
+        now = time.time()
+        if not force and now - _options_state["at"] < 3600:
+            return False
+        cutoff = datetime.now() - timedelta(hours=6)
+        due = force
+        if not due:
+            for q in market.list_all(market="US"):
+                row = options_data.get(q["symbol"])
+                if not row or not row.get("fetched_at"):
+                    due = True
+                    break
+                try:
+                    if datetime.fromisoformat(row["fetched_at"]) < cutoff:
+                        due = True
+                        break
+                except ValueError:
+                    due = True
+                    break
+        if not due:
+            return False
+        _options_state["at"] = now
+
+        def work():
+            try:
+                for q in market.list_all(market="US"):
+                    refresh_options(q["symbol"])
+            except Exception:
+                pass
+            finally:
+                _options_state["running"] = False
+
+        if threaded:
+            _options_state["running"] = True
+            threading.Thread(target=work, daemon=True).start()
+        else:
+            work()
+        return True
+
     _backup_state = {"running": False, "at": 0.0}
 
     def _write_backup_file():
@@ -1034,6 +1080,7 @@ def create_app(db_path=None, market=None, start_live=True,
         maybe_refresh_earnings(threaded=True)
         maybe_refresh_dividends(threaded=True)
         maybe_refresh_news(threaded=True)
+        maybe_refresh_options(threaded=True)
         maybe_snapshot_digest()
         maybe_precompute_relative(threaded=True)
         maybe_check_signal_flips(threaded=True)
@@ -1050,6 +1097,7 @@ def create_app(db_path=None, market=None, start_live=True,
     app.config["REFRESH_EARNINGS"] = maybe_refresh_earnings
     app.config["REFRESH_DIVIDENDS"] = maybe_refresh_dividends
     app.config["REFRESH_NEWS"] = maybe_refresh_news
+    app.config["REFRESH_OPTIONS_SCHEDULED"] = maybe_refresh_options
     app.config["SNAPSHOT_DIGEST"] = maybe_snapshot_digest
     if start_live:
         market.start()

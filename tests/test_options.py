@@ -166,5 +166,19 @@ class TestOptions(unittest.TestCase):
             "/api/options/refresh-all?market=XX").status_code, 400)
 
 
+    def test_scheduler_refresh_records_iv_and_throttles(self):
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        app = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                         auth_required=False, options_fetcher=fake_options)
+        client = app.test_client()
+        fn = app.config["REFRESH_OPTIONS_SCHEDULED"]
+        self.assertTrue(fn(force=True))
+        iv = client.get("/api/stocks/AAPL/options/iv-history").get_json()
+        self.assertEqual(iv["stats"]["count"], 1)
+        # Throttled: a non-force call within the hour does nothing.
+        self.assertFalse(fn())
+
+
 if __name__ == "__main__":
     unittest.main()
