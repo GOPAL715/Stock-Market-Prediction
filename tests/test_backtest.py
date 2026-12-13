@@ -243,6 +243,10 @@ class TestOptimizerSharpeSort(unittest.TestCase):
                    if r["train_sharpe"] is not None]
         self.assertEqual(sharpes, sorted(sharpes, reverse=True))
         self.assertIn("test_sharpe", out["top"][0])
+        by_sortino = optimize_sma(series(prices), sort_by="sortino")
+        sorts = [r["train_sortino"] for r in by_sortino["top"]
+                 if r["train_sortino"] is not None]
+        self.assertEqual(sorts, sorted(sorts, reverse=True))
 
 
 class TestBacktestApi(unittest.TestCase):

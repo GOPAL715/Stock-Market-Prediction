@@ -301,9 +301,13 @@ def _split_half(dated_closes, param_sets, runner, fee_pct=0.1, slippage_pct=0.0,
             "train_sharpe": tr.get("sharpe_ratio"),
             "test_sharpe": te.get("sharpe_ratio"),
             "full_sharpe": full.get("sharpe_ratio"),
+            "train_sortino": tr.get("sortino_ratio"),
+            "test_sortino": te.get("sortino_ratio"),
+            "full_sortino": full.get("sortino_ratio"),
         })
-    if sort_by == "sharpe":
-        results.sort(key=lambda r: r["train_sharpe"] if r["train_sharpe"] is not None else -1e9,
+    if sort_by in ("sharpe", "sortino"):
+        _key = "train_" + sort_by
+        results.sort(key=lambda r: r[_key] if r[_key] is not None else -1e9,
                      reverse=True)
     else:
         results.sort(key=lambda r: r["train_return_pct"], reverse=True)
