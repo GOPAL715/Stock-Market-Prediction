@@ -348,6 +348,26 @@ document.querySelector("#fundamentals").addEventListener("click", async (e) => {
   await fetch(`/api/stocks/${symbol}/fundamentals/refresh`, { method: "POST" });
   loadFundamentals();
 });
+function drawSentiment(canvas, points) {
+  const ctx = canvas.getContext("2d"), W = canvas.width, H = canvas.height;
+  const X = (i) => 8 + (i / Math.max(1, points.length - 1)) * (W - 72);
+  const Y = (v) => 10 + (1 - (v + 1) / 2) * (H - 30);
+  ctx.clearRect(0, 0, W, H);
+  ctx.strokeStyle = "#2a343f"; ctx.fillStyle = "#8b98a5"; ctx.font = "12px system-ui";
+  [1, 0, -1].forEach((v) => {
+    ctx.beginPath(); ctx.moveTo(8, Y(v)); ctx.lineTo(W - 64, Y(v)); ctx.stroke();
+    ctx.fillText(v > 0 ? "+" + v : "" + v, W - 56, Y(v) + 4);
+  });
+  ctx.beginPath();
+  points.forEach((p, i) => (i ? ctx.lineTo(X(i), Y(p.sentiment)) : ctx.moveTo(X(i), Y(p.sentiment))));
+  ctx.strokeStyle = "#388bfd"; ctx.lineWidth = 2; ctx.stroke();
+  points.forEach((p, i) => {
+    ctx.beginPath(); ctx.arc(X(i), Y(p.sentiment), 3, 0, Math.PI * 2);
+    ctx.fillStyle = p.sentiment > 0.2 ? "#2ea043" : p.sentiment < -0.2 ? "#f85149" : "#8b98a5";
+    ctx.fill();
+  });
+}
+
 async function loadNews() {
   const panel = document.querySelector("#newsPanel");
   try {
@@ -361,6 +381,11 @@ async function loadNews() {
       panel.innerHTML = `<p class="muted">No recent headlines cached.</p>`;
       return;
     }
+    const sentPoints = d.items.filter((i) => i.sentiment != null)
+      .slice().sort((a, b) => String(a.published_at || "").localeCompare(String(b.published_at || "")));
+    const wrap = document.querySelector("#sentimentWrap");
+    wrap.hidden = sentPoints.length < 2;
+    if (sentPoints.length > 1) drawSentiment(document.querySelector("#sentimentChart"), sentPoints);
     const ul = document.createElement("ul");
     for (const item of d.items) {
       const li = document.createElement("li");
