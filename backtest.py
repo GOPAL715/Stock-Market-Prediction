@@ -69,11 +69,14 @@ def _simulate(dated_closes, signal_at, start, fee_pct=0.1, initial=100.0,
             "buyhold": round(initial * price / bh_base, 2),
         })
 
-    peak, max_dd = equity[0]["value"], 0.0
-    for point in equity:
-        peak = max(peak, point["value"])
+    peak, peak_i, max_dd, max_dd_bars = equity[0]["value"], 0, 0.0, 0
+    for i, point in enumerate(equity):
+        if point["value"] > peak:
+            peak, peak_i = point["value"], i
         if peak > 0:
-            max_dd = min(max_dd, (point["value"] / peak - 1) * 100)
+            dd_now = (point["value"] / peak - 1) * 100
+            if dd_now < max_dd:
+                max_dd, max_dd_bars = dd_now, i - peak_i
     if len(equity) > max_points:
         step = (len(equity) + max_points - 1) // max_points
         equity = equity[::step] + ([equity[-1]] if (len(equity) - 1) % step else [])
@@ -92,6 +95,7 @@ def _simulate(dated_closes, signal_at, start, fee_pct=0.1, initial=100.0,
         "total_return_pct": round((final / initial - 1) * 100, 2),
         "buyhold_return_pct": round((closes[-1] / bh_base - 1) * 100, 2),
         "max_drawdown_pct": round(max_dd, 2),
+        "max_dd_duration_bars": max_dd_bars,
         "n_trades": len(trades),
         "trades": trades,
         "equity": equity,

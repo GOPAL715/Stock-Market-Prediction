@@ -144,6 +144,23 @@ class TestTradeStats(unittest.TestCase):
         self.assertIsNone(out["avg_win_pct"])
 
 
+class TestDrawdownDuration(unittest.TestCase):
+    def test_peak_to_trough_bars(self):
+        from backtest import _simulate
+
+        prices = [100.0 + i for i in range(11)] + [105.0 - 5 * i for i in range(10)]
+        dated = series(prices)
+        out = _simulate(dated, lambda i, pos: "buy" if i == 0 else None,
+                        start=0, fee_pct=0.0)
+        self.assertEqual(out["max_dd_duration_bars"], 10)
+        self.assertAlmostEqual(out["max_drawdown_pct"], (60 / 110 - 1) * 100, places=1)
+
+    def test_no_drawdown_zero_duration(self):
+        out = sma_crossover(series(range(100, 400)), fast=5, slow=20, fee_pct=0.0)
+        self.assertEqual(out["max_dd_duration_bars"], 0)
+        self.assertGreaterEqual(out["max_drawdown_pct"], -0.01)
+
+
 class TestStrategyOptimizers(unittest.TestCase):
     def test_rsi_macd_bollinger_grids(self):
         prices = series(range(100, 700))
