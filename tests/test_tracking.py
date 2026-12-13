@@ -131,6 +131,14 @@ class TestAccuracyApi(unittest.TestCase):
         self.assertGreater(one["models"]["drift"]["overall"]["matured"], 0)
         self.assertEqual(self.client.get(
             "/api/stocks/NOPE/model-accuracy").status_code, 404)
+        # Per-symbol interval calibration.
+        cal = self.client.get("/api/stocks/AAPL/interval-calibration").get_json()
+        self.assertEqual(cal["symbol"], "AAPL")
+        self.assertEqual(set(cal["by_horizon"]), {"1", "7", "30", "90"})
+        self.assertGreater(cal["by_horizon"]["30"]["n"], 0)
+        self.assertIsNotNone(cal["by_horizon"]["30"]["coverage_pct"])
+        self.assertEqual(self.client.get(
+            "/api/stocks/NOPE/interval-calibration").status_code, 404)
 
     def test_relative_accuracy_direct(self):
         out = relative_accuracy(self.market, ["AAPL"])

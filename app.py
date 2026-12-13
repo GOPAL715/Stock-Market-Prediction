@@ -2606,6 +2606,12 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error="Unknown symbol"), 404
         return jsonify(symbol=sym, **model_accuracy(market, [sym]))
 
+    @app.get("/api/stocks/<symbol>/interval-calibration")
+    def api_symbol_interval_calibration(symbol):
+        if not market.has(sym := symbol.upper()):
+            return jsonify(error="Unknown symbol"), 404
+        return jsonify(symbol=sym, **interval_calibration(market, [sym]))
+
     @app.get("/api/model-accuracy")
     def api_model_accuracy():
         market_filter = request.args.get("market", "ALL").upper()
@@ -3547,6 +3553,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Accuracy", "GET", "/api/relative-accuracy?market=", "Sector-relative signal accuracy"),
         ("Accuracy", "GET", "/api/relative-buckets?market=", "What happened after Out/Neutral/Underperform calls"),
         ("Accuracy", "GET", "/api/interval-calibration?market=", "80% interval coverage by horizon/confidence"),
+        ("Accuracy", "GET", "/api/stocks/<symbol>/interval-calibration", "80% interval coverage for one symbol"),
         ("Accuracy", "POST", "/api/prediction-accuracy/backfill?symbol=&force=", "Seed/re-score walk-forward log"),
         ("Watchlist", "GET/POST", "/api/watchlist", "List / add watched symbols"),
         ("Watchlist", "POST", "/api/watchlist/import", "Bulk-add symbols from CSV text"),

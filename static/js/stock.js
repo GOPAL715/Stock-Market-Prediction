@@ -477,9 +477,18 @@ async function loadModelAcc() {
       .map(([name, m]) => ({ name, overall: m.overall?.directional_accuracy_pct,
         h30: m.by_horizon?.["30"]?.directional_accuracy_pct }))
       .filter((r) => r.overall != null).sort((a, b) => b.overall - a.overall);
-    document.querySelector("#modelAcc").textContent = rows.length
+    let text = rows.length
       ? `Per-model walk-forward accuracy on ${symbol}: best ${rows[0].name} ${rows[0].overall}% directional (30d ${rows[0].h30 ?? "—"}%) · weakest ${rows[rows.length - 1].name} ${rows[rows.length - 1].overall}%`
       : "";
+    try {
+      const cal = await (await fetch(`/api/stocks/${symbol}/interval-calibration`)).json();
+      const cov30 = cal.by_horizon?.["30"]?.coverage_pct;
+      const n30 = cal.by_horizon?.["30"]?.n;
+      if (cov30 != null) {
+        text += `${text ? " · " : ""}80% intervals covered the actual close ${cov30}% at 30d (n=${n30} origins, target 80%)`;
+      }
+    } catch { /* calibration is best-effort */ }
+    document.querySelector("#modelAcc").textContent = text;
   } catch { /* best-effort */ }
 }
 

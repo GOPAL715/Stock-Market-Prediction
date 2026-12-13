@@ -228,6 +228,16 @@ loadMarketStatus();
 loadDigest();
 loadGroups();
 loadBreadth();
+document.querySelector("#optRefreshAllBtn").addEventListener("click", async () => {
+  const msg = document.querySelector("#optRefreshMsg");
+  const mkt = document.querySelector("#marketFilter").value;
+  msg.textContent = "Refreshing options…";
+  try {
+    const d = await (await fetch(`/api/options/refresh-all?market=${mkt}`, { method: "POST" })).json();
+    msg.textContent = d.error || `Options refreshed for ${d.updated_symbols} symbol(s).`;
+  } catch { msg.textContent = "Refresh failed."; }
+});
+
 loadIndices();
 loadEarningsStrip();
 loadTrending();
