@@ -2886,76 +2886,76 @@ def create_app(db_path=None, market=None, start_live=True,
             return None, (jsonify(error="fee must be between 0 and 5 (%)"), 400)
         return (fast, slow, fee), None
 
+    def _run_backtest(sym_upper, get):
+        """(result, error_response) — shared by GET backtest and save."""
+        strategy = (get("strategy") or "sma").lower()
+        if strategy not in {"sma", "rsi", "macd", "bollinger"}:
+            return None, (jsonify(error="strategy must be sma, rsi, macd or bollinger"), 400)
+        dated = market.dated_closes(sym_upper)
+        if strategy == "bollinger":
+            try:
+                b_period = int(get("period", 20))
+                b_mult = float(get("mult", 2.0))
+                b_fee = float(get("fee", 0.1))
+            except (TypeError, ValueError):
+                return None, (jsonify(error="period must be an integer, mult/fee numbers"), 400)
+            if not (2 <= b_period <= 100):
+                return None, (jsonify(error="period must be between 2 and 100"), 400)
+            if not 0 <= b_fee <= 5:
+                return None, (jsonify(error="fee must be between 0 and 5 (%)"), 400)
+            try:
+                return bollinger_breakout(dated, period=b_period, mult=b_mult,
+                                          fee_pct=b_fee), None
+            except ValueError as exc:
+                return None, (jsonify(error=str(exc)), 400)
+        if strategy == "macd":
+            try:
+                m_fast = int(get("fast", 12))
+                m_slow = int(get("slow", 26))
+                m_signal = int(get("signal", 9))
+                m_fee = float(get("fee", 0.1))
+            except (TypeError, ValueError):
+                return None, (jsonify(error="fast/slow/signal must be integers, fee a number"), 400)
+            if not 0 <= m_fee <= 5:
+                return None, (jsonify(error="fee must be between 0 and 5 (%)"), 400)
+            try:
+                return macd_strategy(dated, fast=m_fast, slow=m_slow,
+                                     signal=m_signal, fee_pct=m_fee), None
+            except ValueError as exc:
+                return None, (jsonify(error=str(exc)), 400)
+        if strategy == "rsi":
+            try:
+                period = int(get("period", 14))
+                oversold = float(get("oversold", 30))
+                overbought = float(get("overbought", 70))
+                fee = float(get("fee", 0.1))
+            except (TypeError, ValueError):
+                return None, (jsonify(error="period must be an integer, oversold/overbought/fee numbers"), 400)
+            if not (2 <= period <= 50):
+                return None, (jsonify(error="period must be between 2 and 50"), 400)
+            if not 0 <= fee <= 5:
+                return None, (jsonify(error="fee must be between 0 and 5 (%)"), 400)
+            try:
+                return rsi_mean_reversion(dated, period=period, oversold=oversold,
+                                          overbought=overbought, fee_pct=fee), None
+            except ValueError as exc:
+                return None, (jsonify(error=str(exc)), 400)
+        parsed, err = _backtest_params(get)
+        if err:
+            return None, err
+        fast, slow, fee = parsed
+        try:
+            return sma_crossover(dated, fast=fast, slow=slow, fee_pct=fee), None
+        except ValueError as exc:
+            return None, (jsonify(error=str(exc)), 400)
+
     @app.get("/api/stocks/<symbol>/backtest")
     def api_backtest(symbol):
         if not market.has(symbol.upper()):
             return jsonify(error="Unknown symbol"), 404
-        strategy = (request.args.get("strategy") or "sma").lower()
-        if strategy not in {"sma", "rsi", "macd", "bollinger"}:
-            return jsonify(error="strategy must be sma, rsi, macd or bollinger"), 400
-        if strategy == "bollinger":
-            try:
-                b_period = int(request.args.get("period", 20))
-                b_mult = float(request.args.get("mult", 2.0))
-                b_fee = float(request.args.get("fee", 0.1))
-            except (TypeError, ValueError):
-                return jsonify(error="period must be an integer, mult/fee numbers"), 400
-            if not (2 <= b_period <= 100):
-                return jsonify(error="period must be between 2 and 100"), 400
-            if not 0 <= b_fee <= 5:
-                return jsonify(error="fee must be between 0 and 5 (%)"), 400
-            try:
-                result = bollinger_breakout(market.dated_closes(symbol.upper()),
-                                            period=b_period, mult=b_mult,
-                                            fee_pct=b_fee)
-            except ValueError as exc:
-                return jsonify(error=str(exc)), 400
-            return jsonify(symbol=symbol.upper(), **result)
-        if strategy == "macd":
-            try:
-                m_fast = int(request.args.get("fast", 12))
-                m_slow = int(request.args.get("slow", 26))
-                m_signal = int(request.args.get("signal", 9))
-                m_fee = float(request.args.get("fee", 0.1))
-            except (TypeError, ValueError):
-                return jsonify(error="fast/slow/signal must be integers, fee a number"), 400
-            if not 0 <= m_fee <= 5:
-                return jsonify(error="fee must be between 0 and 5 (%)"), 400
-            try:
-                result = macd_strategy(market.dated_closes(symbol.upper()),
-                                       fast=m_fast, slow=m_slow,
-                                       signal=m_signal, fee_pct=m_fee)
-            except ValueError as exc:
-                return jsonify(error=str(exc)), 400
-            return jsonify(symbol=symbol.upper(), **result)
-        if strategy == "rsi":
-            try:
-                period = int(request.args.get("period", 14))
-                oversold = float(request.args.get("oversold", 30))
-                overbought = float(request.args.get("overbought", 70))
-                fee = float(request.args.get("fee", 0.1))
-            except (TypeError, ValueError):
-                return jsonify(error="period must be an integer, oversold/overbought/fee numbers"), 400
-            if not (2 <= period <= 50):
-                return jsonify(error="period must be between 2 and 50"), 400
-            if not 0 <= fee <= 5:
-                return jsonify(error="fee must be between 0 and 5 (%)"), 400
-            try:
-                result = rsi_mean_reversion(
-                    market.dated_closes(symbol.upper()), period=period,
-                    oversold=oversold, overbought=overbought, fee_pct=fee)
-            except ValueError as exc:
-                return jsonify(error=str(exc)), 400
-            return jsonify(symbol=symbol.upper(), **result)
-        parsed, err = _backtest_params(request.args.get)
+        result, err = _run_backtest(symbol.upper(), request.args.get)
         if err:
             return err
-        fast, slow, fee = parsed
-        try:
-            result = sma_crossover(market.dated_closes(symbol.upper()),
-                                   fast=fast, slow=slow, fee_pct=fee)
-        except ValueError as exc:
-            return jsonify(error=str(exc)), 400
         return jsonify(symbol=symbol.upper(), **result)
 
     @app.post("/api/stocks/<symbol>/backtest/save")
@@ -2963,16 +2963,16 @@ def create_app(db_path=None, market=None, start_live=True,
         if not market.has(symbol.upper()):
             return jsonify(error="Unknown symbol"), 404
         data = request.get_json(silent=True) or {}
-        parsed, err = _backtest_params(lambda k, d=None: data.get(k, d))
+        result, err = _run_backtest(symbol.upper(), lambda k, d=None: data.get(k, d))
         if err:
             return err
-        fast, slow, fee = parsed
-        try:
-            result = sma_crossover(market.dated_closes(symbol.upper()),
-                                   fast=fast, slow=slow, fee_pct=fee)
-        except ValueError as exc:
-            return jsonify(error=str(exc)), 400
-        row = store.save_backtest(current_user_id(), symbol.upper(), fast, slow, fee, result)
+        if result["strategy"] in ("sma", "macd"):
+            fast, slow = result["fast"], result["slow"]
+        else:  # rsi / bollinger: period in fast, slow unused (0)
+            fast, slow = result["period"], 0
+        row = store.save_backtest(current_user_id(), symbol.upper(), fast, slow,
+                                  result["fee_pct"], result,
+                                  strategy=result["strategy"])
         return jsonify(row), 201
 
     @app.get("/api/backtests")

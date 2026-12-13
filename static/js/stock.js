@@ -250,19 +250,19 @@ async function loadSavedBacktests() {
     const rows = await (await fetch("/api/backtests")).json();
     const mine = (Array.isArray(rows) ? rows : []).filter((b) => b.symbol === symbol);
     document.querySelector("#savedBacktests").innerHTML = mine.length
-      ? `<strong>Saved runs:</strong> ` + mine.map((b) =>
-          `${b.fast}/${b.slow} → ${sign(b.total_return_pct)}% ` +
-          `(<button data-delbt="${b.id}">delete</button>)`).join(" · ")
+      ? `<strong>Saved runs:</strong> ` + mine.map((b) => {
+          const strat = b.strategy || "sma";
+          const label = strat === "sma" ? `${b.fast}/${b.slow} SMA`
+            : strat === "macd" ? `${b.fast}/${b.slow} MACD`
+            : strat === "rsi" ? `RSI${b.fast}` : `BB${b.fast}`;
+          return `${label} → ${sign(b.total_return_pct)}% ` +
+            `(<button data-delbt="${b.id}">delete</button>)`;
+        }).join(" · ")
       : "";
   } catch { /* saved list is best-effort */ }
 }
 document.querySelector("#saveBacktestBtn").addEventListener("click", async () => {
   const data = Object.fromEntries(new FormData(document.querySelector("#backtestForm")));
-  if (data.strategy && data.strategy !== "sma") {
-    document.querySelector("#backtestStats").innerHTML =
-      `<p class="muted">Saving is SMA-only for now — switch strategy back to SMA to save.</p>`;
-    return;
-  }
   await fetch(`/api/stocks/${symbol}/backtest/save`, { method: "POST",
     headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
   loadSavedBacktests();
@@ -459,11 +459,12 @@ async function loadOptionsChain(expiry) {
       <th>Put OI</th><th>Put Bid/Ask</th><th>Put Δ</th><th>Strike</th><th>Call Bid/Ask</th><th>Call OI</th><th>Call Δ</th></tr></thead>
       <tbody>${shown.map((s) => {
         const p = puts.get(s), c = calls.get(s);
+        const gt = (o) => o ? `γ ${o.gamma ?? "—"} · θ ${o.theta ?? "—"} · vega ${o.vega ?? "—"} · IV ${o.implied_volatility_pct ?? "—"}%` : "";
         return `<tr><td>${p ? p.open_interest : "—"}</td>
-          <td>${p ? `${p.bid}/${p.ask}` : "—"}</td><td>${p?.delta ?? "—"}</td><td><strong>${s}</strong></td>
-          <td>${c ? `${c.bid}/${c.ask}` : "—"}</td><td>${c ? c.open_interest : "—"}</td><td>${c?.delta ?? "—"}</td></tr>`;
+          <td>${p ? `${p.bid}/${p.ask}` : "—"}</td><td title="${gt(p)}">${p?.delta ?? "—"}</td><td><strong>${s}</strong></td>
+          <td>${c ? `${c.bid}/${c.ask}` : "—"}</td><td>${c ? c.open_interest : "—"}</td><td title="${gt(c)}">${c?.delta ?? "—"}</td></tr>`;
       }).join("")}</tbody></table>
-      <p class="muted">Spot ${chain.current_price} · expiry ${chain.expiry} · Δ at r=0 from each contract's IV (γ/θ/vega in API)</p>`;
+      <p class="muted">Spot ${chain.current_price} · expiry ${chain.expiry} · Δ at r=0 from each contract's IV — hover a Δ for γ/θ/vega/IV</p>`;
   } catch { panel.innerHTML = `<p class="muted">Options chain unavailable.</p>`; }
 }
 document.querySelector("#optExpiry").addEventListener("change", (e) => loadOptionsChain(e.target.value));

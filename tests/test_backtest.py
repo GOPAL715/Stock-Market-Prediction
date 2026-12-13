@@ -195,6 +195,20 @@ class TestPortfolioOptimize(unittest.TestCase):
             f"/api/backtests/{row['id']}").status_code, 200)
         self.assertEqual(self.client.get("/api/backtests").get_json(), [])
         self.assertEqual(self.client.delete("/api/backtests/9999").status_code, 404)
+        # Non-SMA strategies save too (period stored in fast, strategy tagged).
+        res = self.client.post("/api/stocks/AAPL/backtest/save",
+                               json={"strategy": "rsi", "period": 14, "fee": 0.1})
+        self.assertEqual(res.status_code, 201, res.get_json())
+        self.assertEqual(res.get_json()["strategy"], "rsi")
+        self.assertEqual(res.get_json()["fast"], 14)
+        res = self.client.post("/api/stocks/AAPL/backtest/save",
+                               json={"strategy": "macd", "fee": 0.1})
+        self.assertEqual(res.get_json()["strategy"], "macd")
+        self.assertEqual((res.get_json()["fast"], res.get_json()["slow"]), (12, 26))
+        self.assertEqual(self.client.post("/api/stocks/AAPL/backtest/save",
+                                          json={"strategy": "nope"}).status_code, 400)
+        listed = self.client.get("/api/backtests").get_json()
+        self.assertEqual({r["strategy"] for r in listed}, {"rsi", "macd"})
 
 
 if __name__ == "__main__":

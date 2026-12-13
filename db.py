@@ -141,6 +141,7 @@ CREATE TABLE IF NOT EXISTS saved_backtests (
     fast INTEGER NOT NULL, slow INTEGER NOT NULL, fee REAL NOT NULL,
     final_value REAL, total_return_pct REAL, buyhold_return_pct REAL,
     max_drawdown_pct REAL, n_trades INTEGER,
+    strategy TEXT NOT NULL DEFAULT 'sma',
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS push_subscriptions (
@@ -242,6 +243,9 @@ class Store:
         if "session_version" not in cols("users"):
             conn.execute(
                 "ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 1")
+        if "strategy" not in cols("saved_backtests"):
+            conn.execute(
+                "ALTER TABLE saved_backtests ADD COLUMN strategy TEXT NOT NULL DEFAULT 'sma'")
         if "bought_at" not in cols("holdings"):
             conn.execute(
                 "ALTER TABLE holdings ADD COLUMN bought_at TEXT NOT NULL DEFAULT ''")
@@ -1010,15 +1014,16 @@ class Store:
                 (fid, user_id))
 
     # -- saved backtests ---------------------------------------------------------
-    def save_backtest(self, user_id, symbol, fast, slow, fee, result):
+    def save_backtest(self, user_id, symbol, fast, slow, fee, result, strategy="sma"):
         with self._connect() as conn:
             cur = conn.execute(
                 "INSERT INTO saved_backtests (user_id, symbol, fast, slow, fee, "
                 "final_value, total_return_pct, buyhold_return_pct, "
-                "max_drawdown_pct, n_trades) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "max_drawdown_pct, n_trades, strategy) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (user_id, symbol, fast, slow, fee, result.get("final_value"),
                  result.get("total_return_pct"), result.get("buyhold_return_pct"),
-                 result.get("max_drawdown_pct"), result.get("n_trades")))
+                 result.get("max_drawdown_pct"), result.get("n_trades"), strategy))
             bid = cur.lastrowid
         return self.backtest(bid, user_id)
 
