@@ -65,6 +65,45 @@ def fetch_fundamentals(symbol_currency):
     return out
 
 
+def fetch_nse_supplement(symbol_currency):
+    """Best-effort NSE industry classification for INR symbols.
+    NSE's quote API needs a session cookie (warm-up request first);
+    any failure simply skips the symbol. Yahoo remains the primary
+    fundamentals source — this only fills the industry label."""
+    out = {}
+    try:
+        import requests
+    except Exception:
+        return out
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                             "AppleWebKit/537.36 (KHTML, like Gecko) "
+                             "Chrome/124.0 Safari/537.36",
+               "Accept-Language": "en-US,en;q=0.9"}
+    sess = requests.Session()
+    sess.headers.update(headers)
+    try:
+        sess.get("https://www.nseindia.com/", timeout=6)
+    except Exception:
+        pass
+    for symbol, currency in (symbol_currency or {}).items():
+        if currency != "INR":
+            continue
+        try:
+            resp = sess.get(
+                "https://www.nseindia.com/api/quote-equity",
+                params={"symbol": symbol.upper()}, timeout=6)
+            if resp.status_code != 200:
+                continue
+            data = resp.json() or {}
+            industry = ((data.get("industryInfo") or {}).get("industry")
+                        or (data.get("metadata") or {}).get("industry"))
+            if industry:
+                out[symbol.upper()] = {"industry": str(industry)}
+        except Exception:
+            continue
+    return out
+
+
 _POS_WORDS = ("beat", "beats", "surge", "soar", "upgrade", "raises", "raise",
               "增长", "profit", "growth", "record", "strong", "bullish", "outperform")
 _NEG_WORDS = ("miss", "misses", "plunge", "downgrade", "cuts", "cut", "fall",

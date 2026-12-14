@@ -39,6 +39,7 @@ from fundamentals import (FundamentalsCache, fetch_dividends as _fetch_dividends
                           fetch_earnings_history as _fetch_earnings_history_yahoo,
                           fetch_earnings_surprises as _fetch_earnings_surprises_yahoo,
                           fetch_fundamentals as _fetch_fundamentals_yahoo,
+                          fetch_nse_supplement as _fetch_nse_supplement_yahoo,
                           fetch_news as _fetch_news_yahoo,
                           fetch_options_chain as _fetch_options_chain_yahoo,
                           fetch_options_summary as _fetch_options_yahoo)
@@ -164,7 +165,8 @@ def market_status(now_utc=None):
 
 def create_app(db_path=None, market=None, start_live=True,
                market_mode="simulated", fetcher=None, auth_required=True,
-               fundamentals_fetcher=None, earnings_fetcher=None,
+               fundamentals_fetcher=None, fundamentals_supplement_fetcher=None,
+               earnings_fetcher=None,
                earnings_history_fetcher=None, earnings_surprise_fetcher=None,
                dividends_fetcher=None,
                indices_fetcher=None, intraday_fetcher=None, news_fetcher=None,
@@ -207,12 +209,34 @@ def create_app(db_path=None, market=None, start_live=True,
     options_chain_data = fundamentals_cache.load_all_options_chains()
     app.config["OPTIONS_CHAIN"] = options_chain_data
 
+    def _supplement_for(symbol_currency):
+        """NSE industry labels for INR symbols (best-effort). Skipped when a
+        fake main fetcher is injected without an explicit supplement fetcher,
+        so tests never hit the real NSE API."""
+        if fundamentals_supplement_fetcher is None and fundamentals_fetcher is not None:
+            return {}
+        fetcher = fundamentals_supplement_fetcher or _fetch_nse_supplement_yahoo
+        inr = {s: c for s, c in (symbol_currency or {}).items() if c == "INR"}
+        if not inr:
+            return {}
+        try:
+            return fetcher(inr) or {}
+        except Exception:
+            return {}
+
+    def _merge_supplement(row, sup_row):
+        if sup_row and sup_row.get("industry") and not row.get("industry"):
+            return {**row, "industry": sup_row["industry"]}
+        return row
+
     def refresh_fundamentals(symbol):
         fetcher = fundamentals_fetcher or _fetch_fundamentals_yahoo
         data = fetcher({symbol: market.get(symbol)["currency"]}) or {}
         row = data.get(symbol.upper())
         if not row:
             return None
+        row = _merge_supplement(
+            row, _supplement_for({symbol: market.get(symbol)["currency"]}).get(symbol.upper()))
         saved = fundamentals_cache.save(symbol, row)
         fund_data[symbol.upper()] = saved
         return saved
@@ -551,8 +575,10 @@ def create_app(db_path=None, market=None, start_live=True,
                 fetcher = fundamentals_fetcher or _fetch_fundamentals_yahoo
                 quotes = market.list_all()
                 data = fetcher({q["symbol"]: q["currency"] for q in quotes}) or {}
+                sup = _supplement_for({q["symbol"]: q["currency"] for q in quotes})
                 for sym, row in data.items():
-                    fund_data[sym.upper()] = fundamentals_cache.save(sym, row)
+                    fund_data[sym.upper()] = fundamentals_cache.save(
+                        sym, _merge_supplement(row, sup.get(sym.upper())))
             except Exception:
                 pass
             finally:
@@ -2231,9 +2257,11 @@ def create_app(db_path=None, market=None, start_live=True,
         fetcher = fundamentals_fetcher or _fetch_fundamentals_yahoo
         quotes = market.list_all(market=market_filter)
         data = fetcher({q["symbol"]: q["currency"] for q in quotes}) or {}
+        sup = _supplement_for({q["symbol"]: q["currency"] for q in quotes})
         updated = 0
         for sym, row in data.items():
-            fund_data[sym.upper()] = fundamentals_cache.save(sym, row)
+            fund_data[sym.upper()] = fundamentals_cache.save(
+                sym, _merge_supplement(row, sup.get(sym.upper())))
             updated += 1
         return jsonify(market=market_filter, updated=updated, symbols=len(quotes))
 

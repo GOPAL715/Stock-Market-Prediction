@@ -74,6 +74,23 @@ class TestFundamentals(unittest.TestCase):
         self.assertEqual(again["revenue_growth_pct"], 8.2)
         self.assertEqual(again["gross_margin_pct"], 35.0)
 
+    def test_nse_supplement_merges_industry(self):
+        def fake_ext(sc):
+            return {"RELIANCE": {"market_cap": 1.7e13, "pe_ratio": 20.0,
+                                 "dividend_yield": 0.4}}
+
+        def fake_sup(sc):
+            return {"RELIANCE": {"industry": "Oil & Gas"}} if "RELIANCE" in sc else {}
+
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        client = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                            auth_required=False, fundamentals_fetcher=fake_ext,
+                            fundamentals_supplement_fetcher=fake_sup).test_client()
+        res = client.post("/api/stocks/RELIANCE/fundamentals/refresh")
+        self.assertEqual(res.status_code, 200, res.get_json())
+        self.assertEqual(res.get_json()["industry"], "Oil & Gas")
+
     def test_bulk_refresh_and_screener_filters(self):
         res = self.client.post("/api/fundamentals/refresh?market=ALL").get_json()
         self.assertEqual(res["updated"], 3)
