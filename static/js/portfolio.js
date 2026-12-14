@@ -163,6 +163,36 @@ function drawRiskCurve(canvas, curve) {
   }
 }
 
+function drawMonthlyReturns(canvas, equity) {
+  const byMonth = new Map();
+  for (const p of equity || []) {
+    if (p.date && p.value != null) byMonth.set(p.date.slice(0, 7), p.value);
+  }
+  const months = [...byMonth.keys()];
+  canvas.hidden = months.length < 2;
+  if (months.length < 2 || !equity.length) return;
+  const vals = months.map((m) => byMonth.get(m));
+  const rets = vals.map((v, i) => (v / (i ? vals[i - 1] : equity[0].value) - 1) * 100);
+  const ctx = canvas.getContext("2d"), W = canvas.width, H = canvas.height;
+  const maxAbs = Math.max(...rets.map(Math.abs), 0.01);
+  const slot = (W - 72) / rets.length;
+  const y0 = 14 + (H - 44) / 2;
+  const Y = (v) => y0 - (v / maxAbs) * ((H - 44) / 2);
+  ctx.clearRect(0, 0, W, H);
+  ctx.strokeStyle = "#2a343f"; ctx.fillStyle = "#8b98a5"; ctx.font = "12px system-ui";
+  ctx.beginPath(); ctx.moveTo(8, y0); ctx.lineTo(W - 64, y0); ctx.stroke();
+  ctx.fillText("monthly returns %", 8, 12);
+  rets.forEach((v, i) => {
+    const x = 8 + i * slot;
+    ctx.fillStyle = v >= 0 ? "rgba(46,160,67,.8)" : "rgba(248,81,73,.8)";
+    ctx.fillRect(x + 1, Math.min(y0, Y(v)), Math.max(1, slot - 2), Math.abs(Y(v) - y0));
+    if (i === 0 || i === rets.length - 1 || rets.length <= 24) {
+      ctx.fillStyle = "#8b98a5";
+      ctx.fillText(months[i], x + 1, H - 6);
+    }
+  });
+}
+
 async function loadPortBacktest() {
   const data = Object.fromEntries(new FormData(document.querySelector("#portBacktestForm")));
   const res = await fetch(`/api/portfolio/backtest?fast=${data.fast}&slow=${data.slow}&fee=${data.fee}&strategy=${data.strategy || "sma"}&slippage=${data.slippage ?? 0}`);
@@ -175,7 +205,10 @@ async function loadPortBacktest() {
     ? groups.map(([cur, g]) => card(`${cur} strategy`,
         `${sign(g.total_return_pct)}% (B&H ${sign(g.buyhold_return_pct)}%, ${g.n_trades} trades${g.win_rate_pct != null ? `, win ${g.win_rate_pct}%` : ""}, DD ${g.max_drawdown_pct}%/${g.max_dd_duration_bars}b, exp ${g.exposure_pct}%${g.sharpe_ratio != null ? `, Sharpe ${g.sharpe_ratio}${g.sortino_ratio != null ? `/${g.sortino_ratio}` : ""}` : ""})`)).join("")
     : `<p class="muted">No holdings long enough to backtest.</p>`;
-  if (groups.length) drawRiskCurve(document.querySelector("#portBacktestChart"), groups[0][1].equity);
+  if (groups.length) {
+    drawRiskCurve(document.querySelector("#portBacktestChart"), groups[0][1].equity);
+    drawMonthlyReturns(document.querySelector("#portBtMonthly"), groups[0][1].equity);
+  }
 }
 document.querySelector("#portBacktestForm").addEventListener("submit", (e) => {
   e.preventDefault(); loadPortBacktest();
