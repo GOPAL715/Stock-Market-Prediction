@@ -393,7 +393,8 @@ class TestScreenerApi(unittest.TestCase):
         self.assertEqual(data["results"][0]["symbol"], "AAPL")  # only known first
 
     def test_beta_vol_analyst_sorts(self):
-        for key in ("beta_vs_country", "volatility_percentile", "analyst_count"):
+        for key in ("beta_vs_country", "volatility_percentile", "analyst_count",
+                    "mtf_score"):
             data = self.get(f"sort={key}").get_json()
             vals = [r[key] for r in data["results"]]
             known = [v for v in vals if v is not None]
