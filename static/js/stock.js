@@ -237,6 +237,36 @@ function drawEquity(canvas, equity) {
   ctx.fillStyle = "#8b98a5"; ctx.fillText("buy & hold", 12, 36);
 }
 
+function drawMonthlyReturns(canvas, equity) {
+  const byMonth = new Map();
+  for (const p of equity || []) {
+    if (p.date && p.value != null) byMonth.set(p.date.slice(0, 7), p.value);
+  }
+  const months = [...byMonth.keys()];
+  canvas.hidden = months.length < 2;
+  if (months.length < 2) return;
+  const vals = months.map((m) => byMonth.get(m));
+  const rets = vals.map((v, i) => (v / (i ? vals[i - 1] : 100) - 1) * 100);
+  const ctx = canvas.getContext("2d"), W = canvas.width, H = canvas.height;
+  const maxAbs = Math.max(...rets.map(Math.abs), 0.01);
+  const slot = (W - 72) / rets.length;
+  const y0 = 14 + (H - 44) / 2;
+  const Y = (v) => y0 - (v / maxAbs) * ((H - 44) / 2);
+  ctx.clearRect(0, 0, W, H);
+  ctx.strokeStyle = "#2a343f"; ctx.fillStyle = "#8b98a5"; ctx.font = "12px system-ui";
+  ctx.beginPath(); ctx.moveTo(8, y0); ctx.lineTo(W - 64, y0); ctx.stroke();
+  ctx.fillText("monthly returns %", 8, 12);
+  rets.forEach((v, i) => {
+    const x = 8 + i * slot;
+    ctx.fillStyle = v >= 0 ? "rgba(46,160,67,.8)" : "rgba(248,81,73,.8)";
+    ctx.fillRect(x + 1, Math.min(y0, Y(v)), Math.max(1, slot - 2), Math.abs(Y(v) - y0));
+    if (i === 0 || i === rets.length - 1 || rets.length <= 24) {
+      ctx.fillStyle = "#8b98a5";
+      ctx.fillText(months[i], x + 1, H - 6);
+    }
+  });
+}
+
 async function loadBacktest() {
   const data = Object.fromEntries(new FormData(document.querySelector("#backtestForm")));
   const res = await fetch(`/api/stocks/${symbol}/backtest?fast=${data.fast}&slow=${data.slow}&fee=${data.fee}&strategy=${data.strategy || "sma"}&slippage=${data.slippage ?? 0}`);
@@ -256,6 +286,7 @@ async function loadBacktest() {
       `${bt.sharpe_ratio}${bt.sortino_ratio != null ? ` / ${bt.sortino_ratio}` : ""}${bt.cagr_pct != null && bt.max_drawdown_pct < 0 ? ` <small>(Calmar ${(bt.cagr_pct / Math.abs(bt.max_drawdown_pct)).toFixed(2)})</small>` : ""}`)] : []),
   ].join("");
   drawEquity(document.querySelector("#btChart"), bt.equity);
+  drawMonthlyReturns(document.querySelector("#btMonthly"), bt.equity);
 }
 document.querySelector("#backtestForm").addEventListener("submit", (e) => {
   e.preventDefault(); loadBacktest();
