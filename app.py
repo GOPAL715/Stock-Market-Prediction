@@ -2416,6 +2416,9 @@ def create_app(db_path=None, market=None, start_live=True,
             min_streak = num("min_surprise_streak")
             max_rec = num("max_recommendation_mean")
             min_an = num("min_analysts")
+            min_roe = num("min_roe_pct")
+            max_debt = num("max_debt_to_equity")
+            min_rev = num("min_revenue_growth_pct")
         except ValueError as exc:
             return jsonify(error=str(exc)), 400
         market_filter = request.args.get("market", "ALL").upper()
@@ -2455,7 +2458,9 @@ def create_app(db_path=None, market=None, start_live=True,
                         "days_to_earnings", "days_to_ex_dividend",
                         "dividend_yield", "pe_percentile", "beta_vs_country",
                         "volatility_percentile", "analyst_count",
-                        "mtf_score", "volatility_30d_annualized_pct"}:
+                        "mtf_score", "volatility_30d_annualized_pct",
+                        "return_on_equity_pct", "debt_to_equity",
+                        "revenue_growth_pct"}:
             return jsonify(error="sort must be change_pct, price, rsi_14, "
                                  "day_change_pct, market_cap, pe_ratio, "
                                  "sector_relative_change_pct, trend_strength, "
@@ -2466,8 +2471,9 @@ def create_app(db_path=None, market=None, start_live=True,
                                  "recommendation_mean, eps_surprise_streak, "
                                  "days_to_earnings, days_to_ex_dividend, "
                                  "dividend_yield, pe_percentile, beta_vs_country, "
-                                 "volatility_percentile, analyst_count, mtf_score "
-                                 "or volatility_30d_annualized_pct"), 400
+                                 "volatility_percentile, analyst_count, mtf_score, "
+                                 "volatility_30d_annualized_pct, return_on_equity_pct, "
+                                 "debt_to_equity or revenue_growth_pct"), 400
         if min_rsi is not None and not 0 <= min_rsi <= 100:
             return jsonify(error="min_rsi must be between 0 and 100"), 400
         if max_rsi is not None and not 0 <= max_rsi <= 100:
@@ -2500,6 +2506,12 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error="max_recommendation_mean must be between 1 and 5"), 400
         if min_an is not None and min_an < 0:
             return jsonify(error="min_analysts must be >= 0"), 400
+        if min_roe is not None and not -200 <= min_roe <= 500:
+            return jsonify(error="min_roe_pct must be between -200 and 500"), 400
+        if max_debt is not None and not -100 <= max_debt <= 100000:
+            return jsonify(error="max_debt_to_equity must be between -100 and 100000"), 400
+        if min_rev is not None and not -200 <= min_rev <= 1000:
+            return jsonify(error="min_revenue_growth_pct must be between -200 and 1000"), 400
 
         rows = []
         for quote in market.list_all(market=market_filter):
@@ -2551,6 +2563,15 @@ def create_app(db_path=None, market=None, start_live=True,
                                         or fund["recommendation_mean"] > max_rec):
                 continue
             if min_an is not None and ((fund.get("analyst_count") or 0) < min_an):
+                continue
+            if min_roe is not None and (fund.get("return_on_equity_pct") is None
+                                        or fund["return_on_equity_pct"] < min_roe):
+                continue
+            if max_debt is not None and (fund.get("debt_to_equity") is None
+                                         or fund["debt_to_equity"] > max_debt):
+                continue
+            if min_rev is not None and (fund.get("revenue_growth_pct") is None
+                                        or fund["revenue_growth_pct"] < min_rev):
                 continue
             earn_row, earn_days = earnings_days(quote["symbol"])
             if earn_within is not None and (earn_days is None or earn_days > earn_within):
@@ -2637,6 +2658,14 @@ def create_app(db_path=None, market=None, start_live=True,
                 "market_cap": fund.get("market_cap"),
                 "pe_ratio": fund.get("pe_ratio"),
                 "dividend_yield": fund.get("dividend_yield"),
+                "return_on_equity_pct": fund.get("return_on_equity_pct"),
+                "debt_to_equity": fund.get("debt_to_equity"),
+                "revenue_growth_pct": fund.get("revenue_growth_pct"),
+                "profit_growth_pct": fund.get("profit_growth_pct"),
+                "gross_margin_pct": fund.get("gross_margin_pct"),
+                "operating_margin_pct": fund.get("operating_margin_pct"),
+                "profit_margin_pct": fund.get("profit_margin_pct"),
+                "industry": fund.get("industry"),
                 "sector_relative_change_pct": rel["relative_change_pct"] if rel else None,
                 "sector_relative_signal": rel["signal"] if rel else None,
                 "next_earnings_date": (earn_row or {}).get("next_earnings_date"),
@@ -2665,7 +2694,9 @@ def create_app(db_path=None, market=None, start_live=True,
                     "dividend_yield",
                     "pe_percentile", "beta_vs_country",
                     "volatility_percentile", "analyst_count",
-                    "mtf_score", "volatility_30d_annualized_pct"}:  # unknowns last
+                    "mtf_score", "volatility_30d_annualized_pct",
+                    "return_on_equity_pct", "debt_to_equity",
+                    "revenue_growth_pct"}:  # unknowns last
             known = [r for r in rows if r[sort] is not None]
             known.sort(key=lambda r: r[sort], reverse=(order != "asc"))
             rows = known + [r for r in rows if r[sort] is None]

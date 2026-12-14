@@ -401,6 +401,39 @@ class TestScreenerApi(unittest.TestCase):
             self.assertEqual(known, sorted(known, reverse=True), key)
             self.assertEqual(vals[:len(known)], known, key)  # unknowns last
 
+    def test_extended_fundamental_filters(self):
+        def fake_fund(sc):
+            rows = {
+                "AAPL": {"return_on_equity_pct": 150.0, "debt_to_equity": 180.0,
+                         "revenue_growth_pct": 6.0},
+                "MSFT": {"return_on_equity_pct": 35.0, "debt_to_equity": 30.0,
+                         "revenue_growth_pct": 12.0},
+                "NVDA": {"return_on_equity_pct": 90.0, "debt_to_equity": 15.0,
+                         "revenue_growth_pct": 3.0},
+            }
+            return {s: {"market_cap": 1e11, "pe_ratio": 20.0,
+                        "dividend_yield": 0.5, **rows[s]}
+                    for s in sc if s in rows}
+
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        client = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                            auth_required=False,
+                            fundamentals_fetcher=fake_fund).test_client()
+        client.post("/api/fundamentals/refresh?market=US")
+        data = client.get("/api/screener?market=US&min_roe_pct=50").get_json()
+        self.assertEqual({r["symbol"] for r in data["results"]}, {"AAPL", "NVDA"})
+        data = client.get("/api/screener?market=US&max_debt_to_equity=40").get_json()
+        self.assertEqual({r["symbol"] for r in data["results"]}, {"MSFT", "NVDA"})
+        data = client.get("/api/screener?market=US&min_revenue_growth_pct=10").get_json()
+        self.assertEqual([r["symbol"] for r in data["results"]], ["MSFT"])
+        self.assertEqual(client.get("/api/screener?min_roe_pct=600").status_code, 400)
+        rep = next(r for r in client.get(
+            "/api/screener?market=US&min_roe_pct=50").get_json()["results"]
+            if r["symbol"] == "NVDA")
+        self.assertIsNone(rep["industry"])  # absent fields stay None, no crash
+        self.assertEqual(rep["return_on_equity_pct"], 90.0)
+
     def test_screener_page_loads(self):
         self.assertEqual(self.client.get("/screener").status_code, 200)
         js = self.client.get("/static/js/screener.js").get_data(as_text=True)

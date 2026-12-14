@@ -70,6 +70,9 @@ change and trend. Runs on the same ensemble forecasts as the Predictions page.</
   <label>Target upside ≥ % <input name="min_target_upside_pct" type="number" step="any" placeholder="analysts"></label>
   <label>Analyst rec ≤ <input name="max_recommendation_mean" type="number" step="any" min="1" max="5" placeholder="1=strong buy"></label>
   <label>Analysts ≥ <input name="min_analysts" type="number" step="1" min="0" placeholder="#"></label>
+  <label>ROE ≥ % <input name="min_roe_pct" type="number" step="any" placeholder="e.g. 15"></label>
+  <label>Debt/Equity ≤ <input name="max_debt_to_equity" type="number" step="any" placeholder="e.g. 100"></label>
+  <label>Revenue growth ≥ % <input name="min_revenue_growth_pct" type="number" step="any" placeholder="e.g. 10"></label>
   <label>News sentiment ≥ <input name="min_news_sentiment" type="number" step="any" min="-1" max="1" placeholder="-1..1"></label>
   <label>Earnings |move| ≥ % <input name="min_earnings_reaction_pct" type="number" step="any" min="0" placeholder="avg %"></label>
   <label>IV percentile ≥ <input name="min_iv_percentile" type="number" step="any" min="0" max="100" placeholder="0-100"></label>
@@ -104,6 +107,9 @@ change and trend. Runs on the same ensemble forecasts as the Predictions page.</
       <option value="analyst_count">Analyst count</option>
       <option value="mtf_score">MTF score</option>
       <option value="volatility_30d_annualized_pct">Volatility 30d %</option>
+      <option value="return_on_equity_pct">ROE %</option>
+      <option value="debt_to_equity">Debt/Equity</option>
+      <option value="revenue_growth_pct">Revenue growth %</option>
     </select>
   </label>
   <label>Order
