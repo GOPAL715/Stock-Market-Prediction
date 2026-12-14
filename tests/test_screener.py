@@ -346,6 +346,26 @@ class TestScreenerApi(unittest.TestCase):
         self.assertEqual(known, sorted(known))
         self.assertEqual(vals[:len(known)], known)
 
+    def test_dividend_yield_sort(self):
+        def fake_fund(sc):
+            yields = {"AAPL": 0.5, "MSFT": 2.0}
+            return {s: {"market_cap": 1e11, "pe_ratio": 20.0,
+                        "dividend_yield": yields[s]}
+                    for s in sc if s in yields}
+
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        client = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                            auth_required=False,
+                            fundamentals_fetcher=fake_fund).test_client()
+        client.post("/api/fundamentals/refresh?market=US")
+        data = client.get("/api/screener?sort=dividend_yield").get_json()
+        self.assertEqual(data["results"][0]["symbol"], "MSFT")  # highest yield first
+        self.assertEqual(data["results"][0]["dividend_yield"], 2.0)
+        vals = [r["dividend_yield"] for r in data["results"]]
+        known = [v for v in vals if v is not None]
+        self.assertEqual(vals[:len(known)], known)
+
     def test_screener_page_loads(self):
         self.assertEqual(self.client.get("/screener").status_code, 200)
         js = self.client.get("/static/js/screener.js").get_data(as_text=True)
