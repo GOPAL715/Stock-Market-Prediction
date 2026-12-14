@@ -3,7 +3,7 @@ import unittest
 
 from app import create_app
 from fundamentals import FundamentalsCache
-from market import MarketEngine
+from market import UNIVERSE, MarketEngine
 
 
 class TestDataQuality(unittest.TestCase):
@@ -16,9 +16,9 @@ class TestDataQuality(unittest.TestCase):
 
     def test_endpoint_shape(self):
         data = self.client.get("/api/data-quality").get_json()
-        self.assertEqual(data["summary"]["symbols"], 300)
-        self.assertEqual(data["summary"]["simulated"], 300)
-        self.assertEqual(len(data["rows"]), 300)
+        self.assertEqual(data["summary"]["symbols"], len(UNIVERSE))
+        self.assertEqual(data["summary"]["simulated"], len(UNIVERSE))
+        self.assertEqual(len(data["rows"]), len(UNIVERSE))
         row = data["rows"][0]
         for key in ("symbol", "data_source", "history_days", "last_date",
                     "fundamentals_cached", "earnings_cached"):

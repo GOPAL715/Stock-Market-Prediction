@@ -32,8 +32,9 @@ class TestMarketEngine(unittest.TestCase):
     def test_list_search_and_sort(self):
         rows = self.market.list_all(query="tata")
         self.assertEqual({r["symbol"] for r in rows},
-                         {"TCS", "TATAMOTORS", "TATACHEM", "TATACOMM",
-                          "TATACONSUM", "TATAELXSI", "TATAPOWER", "TATASTEEL"})
+                         {"TCS", "TATAMOTORS", "TMPV", "TMCV", "TATACHEM",
+                          "TATACOMM", "TATACONSUM", "TATAELXSI", "TATAPOWER",
+                          "TATASTEEL", "TATATECH", "TATAINVEST", "TATACAP", "TTML"})
         rows = self.market.list_all(sort="price", order="asc")
         prices = [r["price"] for r in rows]
         self.assertEqual(prices, sorted(prices))

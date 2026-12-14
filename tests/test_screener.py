@@ -22,13 +22,15 @@ class TestScreenerApi(unittest.TestCase):
 
     def test_default_returns_all_sorted_by_predicted_change(self):
         data = self.get().get_json()
-        self.assertEqual(data["count"], 300)
+        self.assertEqual(data["count"], len(MarketEngine().symbols()))
         changes = [r["change_pct"] for r in data["results"]]
         self.assertEqual(changes, sorted(changes, reverse=True))
 
     def test_market_filter(self):
         data = self.get("market=IN").get_json()
-        self.assertEqual(data["count"], 200)
+        _m = MarketEngine()
+        self.assertEqual(data["count"],
+                         sum(1 for s in _m.symbols() if _m.get(s)["country"] == "IN"))
         self.assertTrue(all(r["country"] == "IN" for r in data["results"]))
 
     def test_signal_filter(self):

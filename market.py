@@ -238,6 +238,37 @@ def _expand_universe():
 _expand_universe()
 
 
+def _load_extra_universe():
+    """Merge generated universe_extra.json (NSE equities + S&P 500 tickers)
+    into UNIVERSE. Missing/corrupt file is silently ignored (core list)."""
+    try:
+        import json as _json
+        from pathlib import Path as _Path
+
+        p = _Path(__file__).parent / "universe_extra.json"
+        if not p.exists():
+            return
+        data = _json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        return
+    for ticker, meta in (data or {}).items():
+        if ticker in UNIVERSE:
+            continue
+        try:
+            name, sector, currency = meta[0], meta[1], meta[2]
+        except Exception:
+            continue
+        if currency == "INR":
+            base = float(50 + (_seed(ticker) % 4000))
+        else:
+            base = float(20 + (_seed(ticker) % 900))
+        vol = round(0.011 + (_seed(ticker + ":v") % 12) * 0.0012, 4)
+        UNIVERSE[ticker] = (name or ticker, sector or "Other", currency, base, vol)
+
+
+_load_extra_universe()
+
+
 def _daily_closes(symbol, days=HISTORY_DAYS):
     """Deterministic daily closes, generated backwards from today's price."""
     _, _, _, base, vol = UNIVERSE[symbol]
@@ -319,33 +350,55 @@ class MarketEngine:
         self._ohlc = {s: None for s in UNIVERSE}  # real OHLC rows when available
         self._defer_thread = None  # background stale-cache refresh, if any
         self._tick_count = 0
+        self._basket_gen = 0  # bumped on tick/real-refresh; basket cache key
         self.tick_interval = tick_interval
         self._lock = threading.Lock()
         self._thread = None
-        self._closes = {s: _daily_closes(s) for s in UNIVERSE}
+        # Lazy per-symbol generation: with a multi-thousand-symbol universe,
+        # eagerly generating 5y histories for every symbol at startup (and in
+        # every test engine) is too slow. Closes/quotes build on first access.
+        self._closes = {s: None for s in UNIVERSE}
         self._quotes = {}
-        for symbol, (name, sector, currency, base, _vol) in UNIVERSE.items():
-            rng = random.Random(_seed(symbol) ^ 0x5EED)
-            prev_close = self._closes[symbol][-2]
-            day_open = round(prev_close * (1 + rng.gauss(0, 0.004)), 2)
-            price = round(day_open * (1 + rng.gauss(0, 0.006)), 2)
-            self._quotes[symbol] = {
-                "symbol": symbol,
-                "name": name,
-                "sector": sector,
-                "currency": currency,
-                "price": price,
-                "open": day_open,
-                "prev_close": prev_close,
-                "high": max(day_open, price),
-                "low": min(day_open, price),
-                "volume": rng.randint(900_000, 28_000_000),
-                "updated_at": datetime.now().isoformat(timespec="seconds"),
-                "data_source": "Simulated",
-            }
-            self._closes[symbol][-1] = price
         if mode != "simulated":
             self._load_real(raise_on_error=(mode == "real"))
+
+    def _build_quote(self, symbol):
+        """Build the simulated quote for a symbol (assumes lock held or
+        single-threaded init). Sets closes[-1] to the quote price, matching
+        the original eager-init behaviour."""
+        if self._closes.get(symbol) is None:
+            self._closes[symbol] = _daily_closes(symbol)
+        closes = self._closes[symbol]
+        name, sector, currency, base, _vol = UNIVERSE[symbol]
+        rng = random.Random(_seed(symbol) ^ 0x5EED)
+        prev_close = closes[-2]
+        day_open = round(prev_close * (1 + rng.gauss(0, 0.004)), 2)
+        price = round(day_open * (1 + rng.gauss(0, 0.006)), 2)
+        self._quotes[symbol] = {
+            "symbol": symbol,
+            "name": name,
+            "sector": sector,
+            "currency": currency,
+            "price": price,
+            "open": day_open,
+            "prev_close": prev_close,
+            "high": max(day_open, price),
+            "low": min(day_open, price),
+            "volume": rng.randint(900_000, 28_000_000),
+            "updated_at": datetime.now().isoformat(timespec="seconds"),
+            "data_source": "Simulated",
+        }
+        closes[-1] = price
+        return self._quotes[symbol]
+
+    def _ensure_closes(self, symbol):
+        """Return the symbol's closes, generating them (and its quote) on
+        first use. Caller holds self._lock or is single-threaded."""
+        if self._closes.get(symbol) is None:
+            self._closes[symbol] = _daily_closes(symbol)
+        if symbol not in self._quotes:
+            self._build_quote(symbol)
+        return self._closes[symbol]
 
     # -- real data ---------------------------------------------------------
     def _call_fetcher(self, period):
@@ -395,6 +448,8 @@ class MarketEngine:
                 symbol = str(symbol).upper()
                 if symbol not in UNIVERSE or not rows:
                     continue
+                if symbol not in self._quotes:
+                    self._build_quote(symbol)  # lazy quote baseline (lock held)
                 def norm(r):
                     c = round(float(r["close"]), 2)
                     return {
@@ -442,6 +497,7 @@ class MarketEngine:
                         "data_source": "Yahoo Finance (delayed)",
                     })
                 self._real_symbols.add(symbol)
+            self._basket_gen += 1
 
     def _refresh_real(self):
         """Fetch only the last ~10 days and merge them into history."""
@@ -482,7 +538,9 @@ class MarketEngine:
         """Advance simulated prices by one random-walk step (also used by
         tests). Real-data symbols are left untouched until refresh."""
         with self._lock:
-            for symbol, q in self._quotes.items():
+            for symbol in UNIVERSE:
+                self._ensure_closes(symbol)
+                q = self._quotes[symbol]
                 if symbol in self._real_symbols:
                     continue
                 vol = UNIVERSE[symbol][4]
@@ -492,6 +550,7 @@ class MarketEngine:
                 q["volume"] += random.randint(0, 120_000)
                 q["updated_at"] = datetime.now().isoformat(timespec="seconds")
                 self._closes[symbol][-1] = q["price"]
+            self._basket_gen += 1
 
     # -- queries ---------------------------------------------------------
     @staticmethod
@@ -510,6 +569,7 @@ class MarketEngine:
         if symbol not in UNIVERSE:
             return None
         with self._lock:
+            self._ensure_closes(symbol)
             q = dict(self._quotes[symbol])
             q["sparkline"] = list(self._closes[symbol][-20:])
         q["change"] = round(q["price"] - q["prev_close"], 2)
@@ -525,6 +585,7 @@ class MarketEngine:
         if symbol not in UNIVERSE:
             return None
         with self._lock:
+            self._ensure_closes(symbol)
             return list(self._closes[symbol])
 
     def dated_closes(self, symbol):
@@ -534,7 +595,7 @@ class MarketEngine:
         closes = self.closes(symbol)
         if closes is None:
             return None
-        cache_key = (symbol, len(closes), round(closes[-1], 2), round(sum(closes), 2))
+        cache_key = (symbol, len(closes), round(closes[-1], 2), round(sum(closes[::100]), 2))
         cached = _DATED_CLOSES_CACHE.get(cache_key)
         if cached is not None:
             return list(cached)
@@ -564,20 +625,24 @@ class MarketEngine:
                  and UNIVERSE[s][2] == currency]
         if len(peers) < 2:
             return None, peers
-        peer_dated = {p: self.dated_closes(p) for p in peers}
-        fingerprint = tuple(
-            (p, len(peer_dated[p]), round(sum(c for _, c in peer_dated[p]), 2))
-            for p in peers)
-        cache_key = (symbol, fingerprint)
+        cache_key = (symbol, self._basket_gen)
         if cache_key in _BASKET_CACHE:
             return list(_BASKET_CACHE[cache_key]), peers
-        maps = [dict(peer_dated[p]) for p in peers]
+        # Cap basket size for computation (huge fallback sectors like the
+        # expanded universe's "Other" would otherwise build 2,600-peer maps
+        # per symbol); the returned peer list stays complete.
+        basket_peers = peers
+        if len(peers) > 60:
+            stride = (len(peers) + 59) // 60
+            basket_peers = peers[::stride]
+        peer_dated = {p: self.dated_closes(p) for p in basket_peers}
+        maps = [dict(peer_dated[p]) for p in basket_peers]
         common = sorted(set.intersection(*[set(m) for m in maps]))
         if len(common) < 340:  # prediction needs ~340 sessions minimum
             return None, peers
-        base = {p: m[common[0]] for p, m in zip(peers, maps)}
-        dated = [(d, round(sum(m[d] / base[p] for p, m in zip(peers, maps))
-                            / len(peers) * 100, 4)) for d in common]
+        base = {p: m[common[0]] for p, m in zip(basket_peers, maps)}
+        dated = [(d, round(sum(m[d] / base[p] for p, m in zip(basket_peers, maps))
+                            / len(basket_peers) * 100, 4)) for d in common]
         if len(_BASKET_CACHE) >= 1024:
             _BASKET_CACHE.pop(next(iter(_BASKET_CACHE)))
         _BASKET_CACHE[cache_key] = dated
@@ -590,12 +655,10 @@ class MarketEngine:
                    if MARKETS[UNIVERSE[s][2]][0] == country.upper()]
         if len(symbols) < 2:
             return None
-        maps = {p: dict(self.dated_closes(p)) for p in symbols}
-        fingerprint = tuple(
-            (p, len(maps[p]), round(sum(maps[p].values()), 2)) for p in symbols)
-        cache_key = ("country", country.upper(), fingerprint)
+        cache_key = ("country", country.upper(), self._basket_gen)
         if cache_key in _BASKET_CACHE:
             return list(_BASKET_CACHE[cache_key])
+        maps = {p: dict(self.dated_closes(p)) for p in symbols}
         common = sorted(set.intersection(*[set(m) for m in maps.values()]))
         if len(common) < 340:
             return None
@@ -734,7 +797,7 @@ class MarketEngine:
             points[-1]["close"] = quote["price"]
             return points
         days = RANGES[range_name]
-        closes = self._closes[symbol][-days:]
+        closes = self.closes(symbol)[-days:]
         dates = self._dates.get(symbol)
         if dates:  # real data: use the actual trading dates
             return [{"date": d, "close": round(c, 2)}

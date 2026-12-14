@@ -133,6 +133,16 @@ def log_live_predictions(engine, store, symbols=None):
     return attempted
 
 
+def _sample_symbols(symbols, cap=300):
+    """Deterministic stride sample for universe-wide diagnostics
+    (accuracy/correlation computes) so they stay tractable at 3k+ symbols."""
+    symbols = list(symbols)
+    if len(symbols) <= cap:
+        return symbols
+    stride = (len(symbols) + cap - 1) // cap
+    return symbols[::stride]
+
+
 def model_accuracy(engine, symbols=None):
     symbols = [s.upper() for s in (symbols or engine.symbols())]
     key = ("modelacc", tuple(symbols), _engine_fingerprint(engine, symbols))
@@ -152,7 +162,7 @@ def _model_accuracy_compute(engine, symbols=None):
 
     agg = {m: {h: [] for h in HORIZONS} for m in MODEL_NAMES}
     origins = 0
-    for symbol in [s.upper() for s in (symbols or engine.symbols())]:
+    for symbol in _sample_symbols([s.upper() for s in (symbols or engine.symbols())]):
         dated = engine.dated_closes(symbol)
         if not dated:
             continue
@@ -348,7 +358,7 @@ def _relative_accuracy_compute(engine, symbols):
     Returns per-horizon directional accuracy + MAE (percentage points)."""
     agg = {h: [] for h in HORIZONS}
     scored_symbols = 0
-    for symbol in [s.upper() for s in (symbols or engine.symbols())]:
+    for symbol in _sample_symbols([s.upper() for s in (symbols or engine.symbols())]):
         dated = engine.dated_closes(symbol)
         basket, peers = engine.peer_basket_dated(symbol)
         if not dated or not basket or len(peers) < 2:
@@ -615,7 +625,7 @@ def _pearson(xs, ys):
 def correlation_matrix(engine, symbols=None, lookback=252):
     """Pairwise Pearson correlations of daily log-returns over the last
     `lookback` common trading days per pair."""
-    symbols = [s.upper() for s in (symbols or engine.symbols())]
+    symbols = _sample_symbols([s.upper() for s in (symbols or engine.symbols())])
     maps = {}
     for sym in symbols:
         maps[sym] = dict(engine.dated_closes(sym) or [])

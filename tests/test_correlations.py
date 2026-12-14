@@ -2,8 +2,8 @@ import tempfile
 import unittest
 
 from app import create_app
-from market import MarketEngine
-from tracking import correlation_matrix, market_breadth
+from market import MARKETS, UNIVERSE, MarketEngine
+from tracking import _sample_symbols, correlation_matrix, market_breadth
 
 
 class TestCorrelationMatrix(unittest.TestCase):
@@ -24,8 +24,9 @@ class TestCorrelationMatrix(unittest.TestCase):
         c = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
                        auth_required=False).test_client()
         d = c.get("/api/correlations?market=IN").get_json()
-        self.assertEqual(len(d["symbols"]), 200)
-        self.assertEqual(len(d["matrix"]), 200)
+        in_syms = [s for s, v in UNIVERSE.items() if MARKETS[v[2]][0] == "IN"]
+        self.assertEqual(len(d["symbols"]), len(_sample_symbols(in_syms)))
+        self.assertEqual(len(d["matrix"]), len(d["symbols"]))
         self.assertEqual(c.get("/api/correlations?lookback=10").status_code, 400)
         self.assertEqual(c.get("/correlations").status_code, 200)
 
@@ -41,7 +42,8 @@ class TestBreadth(unittest.TestCase):
         c = create_app(db_path=f.name, market=m, start_live=False,
                        auth_required=False).test_client()
         d = c.get("/api/market-breadth?market=IN").get_json()
-        self.assertEqual(d["symbols"], 200)
+        self.assertEqual(d["symbols"],
+                         sum(1 for v in UNIVERSE.values() if MARKETS[v[2]][0] == "IN"))
         self.assertIn("Finance", d["by_sector"])
         self.assertEqual(c.get("/api/market-breadth?market=XX").status_code, 400)
 
