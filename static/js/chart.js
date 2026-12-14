@@ -5,11 +5,12 @@
 
 const PAD = { l: 8, r: 64, t: 14, b: 26 };
 
-function _grid(ctx, W, H, min, max, y) {
+function _grid(ctx, W, H, min, max, y, log) {
   const span = max - min || 1;
   ctx.strokeStyle = "#2a343f"; ctx.fillStyle = "#8b98a5"; ctx.font = "12px system-ui";
   for (let i = 0; i <= 4; i++) {
-    const v = min + (span * i) / 4, yy = y(v);
+    const v = log && min > 0 ? min * Math.pow(max / min, i / 4) : min + (span * i) / 4;
+    const yy = y(v);
     ctx.beginPath(); ctx.moveTo(PAD.l, yy); ctx.lineTo(W - PAD.r, yy); ctx.stroke();
     ctx.fillText(v.toFixed(2), W - PAD.r + 8, yy + 4);
   }
@@ -51,7 +52,7 @@ function _drawVolume(ctx, series, xCenter, barW, top, bottom) {
   });
 }
 
-function drawChart(canvas, series, onHover, forecast, smaLines, fan, markers) {
+function drawChart(canvas, series, onHover, forecast, smaLines, fan, markers, logScale) {
   const ctx = canvas.getContext("2d");
   const W = canvas.width, H = canvas.height;
   const values = series.map((p) => p.close);
@@ -67,12 +68,16 @@ function drawChart(canvas, series, onHover, forecast, smaLines, fan, markers) {
   const hasVol = series.some((p) => p.volume > 0);
   const volH = hasVol ? Math.round((H - PAD.t - PAD.b) * 0.16) : 0;
   const mainBottom = H - PAD.b - (hasVol ? volH + 8 : 0);
-  const y = (v) => PAD.t + (1 - (v - min) / span) * (mainBottom - PAD.t);
+  const useLog = !!logScale && min > 0 && max > min;
+  const y = useLog
+    ? (v) => PAD.t + (1 - (Math.log10(Math.max(v, 1e-9)) - Math.log10(min))
+        / (Math.log10(max) - Math.log10(min))) * (mainBottom - PAD.t)
+    : (v) => PAD.t + (1 - (v - min) / span) * (mainBottom - PAD.t);
   const up = values[values.length - 1] >= values[0];
   const color = up ? "#2ea043" : "#da3633";
 
   ctx.clearRect(0, 0, W, H);
-  _grid(ctx, W, H, min, max, y);
+  _grid(ctx, W, H, min, max, y, useLog);
 
   ctx.beginPath();
   values.forEach((v, i) => (i ? ctx.lineTo(x(i), y(v)) : ctx.moveTo(x(i), y(v))));
@@ -146,15 +151,15 @@ function drawChart(canvas, series, onHover, forecast, smaLines, fan, markers) {
     const rect = canvas.getBoundingClientRect(), sx = (e.clientX - rect.left) * (W / rect.width);
     const i = Math.max(0, Math.min(values.length - 1,
       Math.round(((sx - PAD.l) / (W - PAD.l - PAD.r)) * (all.length - 1))));
-    drawChart(canvas, series, onHover, fc, smaLines, fan, markers);
+    drawChart(canvas, series, onHover, fc, smaLines, fan, markers, useLog);
     ctx.beginPath(); ctx.arc(x(i), y(values[i]), 4, 0, Math.PI * 2);
     ctx.fillStyle = color; ctx.fill();
     onHover && onHover(series[i]);
   };
-  canvas.onmouseleave = () => { drawChart(canvas, series, null, fc, smaLines, fan, markers); onHover && onHover(null); };
+  canvas.onmouseleave = () => { drawChart(canvas, series, null, fc, smaLines, fan, markers, useLog); onHover && onHover(null); };
 }
 
-function drawCandles(canvas, series, onHover, smaLines, markers) {
+function drawCandles(canvas, series, onHover, smaLines, markers, logScale) {
   const ctx = canvas.getContext("2d");
   const W = canvas.width, H = canvas.height;
   const lows = series.map((p) => p.low), highs = series.map((p) => p.high);
@@ -165,11 +170,15 @@ function drawCandles(canvas, series, onHover, smaLines, markers) {
   const hasVol = series.some((p) => p.volume > 0);
   const volH = hasVol ? Math.round((H - PAD.t - PAD.b) * 0.16) : 0;
   const mainBottom = H - PAD.b - (hasVol ? volH + 8 : 0);
-  const y = (v) => PAD.t + (1 - (v - min) / span) * (mainBottom - PAD.t);
+  const useLog = !!logScale && min > 0 && max > min;
+  const y = useLog
+    ? (v) => PAD.t + (1 - (Math.log10(Math.max(v, 1e-9)) - Math.log10(min))
+        / (Math.log10(max) - Math.log10(min))) * (mainBottom - PAD.t)
+    : (v) => PAD.t + (1 - (v - min) / span) * (mainBottom - PAD.t);
   const bodyW = Math.max(1, slot * 0.65);
 
   ctx.clearRect(0, 0, W, H);
-  _grid(ctx, W, H, min, max, y);
+  _grid(ctx, W, H, min, max, y, useLog);
 
   series.forEach((p, i) => {
     const up = p.close >= p.open;
@@ -199,10 +208,10 @@ function drawCandles(canvas, series, onHover, smaLines, markers) {
   canvas.onmousemove = (e) => {
     const rect = canvas.getBoundingClientRect(), sx = (e.clientX - rect.left) * (W / rect.width);
     const i = Math.max(0, Math.min(series.length - 1, Math.floor((sx - PAD.l) / slot)));
-    drawCandles(canvas, series, onHover, smaLines, markers);
+    drawCandles(canvas, series, onHover, smaLines, markers, useLog);
     ctx.beginPath(); ctx.arc(x(i), y(series[i].close), 4, 0, Math.PI * 2);
     ctx.fillStyle = "#e6edf3"; ctx.fill();
     onHover && onHover(series[i]);
   };
-  canvas.onmouseleave = () => { drawCandles(canvas, series, null, smaLines, markers); onHover && onHover(null); };
+  canvas.onmouseleave = () => { drawCandles(canvas, series, null, smaLines, markers, useLog); onHover && onHover(null); };
 }

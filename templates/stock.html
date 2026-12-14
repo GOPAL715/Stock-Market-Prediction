@@ -18,9 +18,15 @@
   <button type="button" data-chart="candles">Candles</button>
   <label><input type="checkbox" id="sma50Toggle" checked> SMA 50</label>
   <label><input type="checkbox" id="sma200Toggle"> SMA 200</label>
+  <label><input type="checkbox" id="emaToggle"> EMA 20</label>
+  <label><input type="checkbox" id="bbToggle"> Bollinger</label>
+  <label><input type="checkbox" id="vwapToggle"> VWAP</label>
+  <label><input type="checkbox" id="logToggle"> Log scale</label>
   <label><input type="checkbox" id="fanToggle" checked> MC fan</label>
   <label><input type="checkbox" id="indRsiToggle"> RSI</label>
   <label><input type="checkbox" id="indMacdToggle"> MACD</label>
+  <label><input type="checkbox" id="indStochToggle"> Stochastic</label>
+  <label><input type="checkbox" id="indAtrToggle"> ATR</label>
   <select id="aggSelect">
     <option value="day">Daily</option>
     <option value="week">Weekly</option>
@@ -31,6 +37,8 @@
 <p class="muted">Top ticks mark past earnings days (green = EPS beat, red = miss); dashed lines mark upcoming earnings / ex-dividend in the forecast.</p>
 <canvas id="rsiChart" width="1000" height="120" hidden role="img" aria-label="RSI indicator chart"></canvas>
 <canvas id="macdChart" width="1000" height="120" hidden role="img" aria-label="MACD indicator chart"></canvas>
+<canvas id="stochChart" width="1000" height="120" hidden role="img" aria-label="Stochastic indicator chart"></canvas>
+<canvas id="atrChart" width="1000" height="120" hidden role="img" aria-label="ATR indicator chart"></canvas>
 <p id="tooltip" class="muted"></p>
 
 <dl class="stats" id="stats"></dl>

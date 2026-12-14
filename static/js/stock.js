@@ -32,6 +32,60 @@ function emaSeries(vals, period) {
   return out;
 }
 
+function bbValues(closes, period = 20, mult = 2) {
+  const mid = smaValues(closes, period);
+  const upper = new Array(closes.length).fill(null), lower = new Array(closes.length).fill(null);
+  for (let i = period - 1; i < closes.length; i++) {
+    let s = 0;
+    for (let j = i - period + 1; j <= i; j++) s += closes[j];
+    const m = s / period;
+    let v = 0;
+    for (let j = i - period + 1; j <= i; j++) v += (closes[j] - m) ** 2;
+    const sd = Math.sqrt(v / period);
+    upper[i] = m + mult * sd; lower[i] = m - mult * sd;
+  }
+  return { mid, upper, lower };
+}
+
+function vwapValues(series) {
+  let cumPV = 0, cumV = 0;
+  return series.map((p) => {
+    const tp = ((p.high ?? p.close) + (p.low ?? p.close) + p.close) / 3;
+    const vol = p.volume || 0;
+    cumPV += tp * vol; cumV += vol;
+    return cumV > 0 ? cumPV / cumV : null;
+  });
+}
+
+function stochSeries(series, kPeriod = 14, dPeriod = 3) {
+  const k = new Array(series.length).fill(null);
+  for (let i = kPeriod - 1; i < series.length; i++) {
+    let hh = -Infinity, ll = Infinity;
+    for (let j = i - kPeriod + 1; j <= i; j++) {
+      hh = Math.max(hh, series[j].high ?? series[j].close);
+      ll = Math.min(ll, series[j].low ?? series[j].close);
+    }
+    k[i] = hh === ll ? 50 : ((series[i].close - ll) / (hh - ll)) * 100;
+  }
+  const d = new Array(series.length).fill(null);
+  for (let i = dPeriod - 1; i < series.length; i++) {
+    let s = 0, ok = true;
+    for (let j = i - dPeriod + 1; j <= i; j++) { if (k[j] == null) { ok = false; break; } s += k[j]; }
+    if (ok) d[i] = s / dPeriod;
+  }
+  return { k, d };
+}
+
+function atrSeries(series, period = 14) {
+  const trs = series.map((p, i) => {
+    const h = p.high ?? p.close, l = p.low ?? p.close;
+    if (i === 0) return h - l;
+    const pc = series[i - 1].close;
+    return Math.max(h - l, Math.abs(h - pc), Math.abs(l - pc));
+  });
+  return emaSeries(trs, period);
+}
+
 function rsiSeries(closes, period = 14) {
   const out = new Array(closes.length).fill(null);
   if (closes.length <= period) return out;
@@ -98,6 +152,16 @@ async function loadChart() {
     smaLines.push({ values: smaValues(closes, 50), color: "#388bfd", label: "SMA50" });
   if (document.querySelector("#sma200Toggle")?.checked)
     smaLines.push({ values: smaValues(closes, 200), color: "#d29922", label: "SMA200" });
+  if (document.querySelector("#emaToggle")?.checked)
+    smaLines.push({ values: emaSeries(closes, 20), color: "#bc8cff", label: "EMA20" });
+  if (document.querySelector("#bbToggle")?.checked) {
+    const bb = bbValues(closes, 20, 2);
+    smaLines.push({ values: bb.upper, color: "#8b98a5", label: "BB upper" });
+    smaLines.push({ values: bb.lower, color: "#8b98a5", label: "BB lower" });
+  }
+  if (document.querySelector("#vwapToggle")?.checked)
+    smaLines.push({ values: vwapValues(series), color: "#f778ba", label: "VWAP" });
+  const logScale = !!document.querySelector("#logToggle")?.checked;
   const hover = (p) => { document.querySelector("#tooltip").textContent = !p ? "" :
     p.open !== undefined
       ? `${p.date} — O ${fmt(p.open, quote.currency)} H ${fmt(p.high, quote.currency)} L ${fmt(p.low, quote.currency)} C ${fmt(p.close, quote.currency)}`
@@ -107,7 +171,7 @@ async function loadChart() {
   const pastTicks = earnDates.filter((d) => dateIdx.has(d))
     .map((d) => ({ index: dateIdx.get(d), tick: true, color: earnTickColors[d] || "#f85149" }));
   if (chartType === "candles") {
-    drawCandles(canvas, series, hover, smaLines, pastTicks);
+    drawCandles(canvas, series, hover, smaLines, pastTicks, logScale);
   } else {
     const fc = range === "1D" ? null : forecastPath.slice(0, 30);
     const fan = (range !== "1D" && document.querySelector("#fanToggle")?.checked)
@@ -117,7 +181,7 @@ async function loadChart() {
       markers.push({ index: series.length + Math.min(earnDaysTo, fc.length), label: `earnings ${earnDaysTo}d`, color: "#f85149" });
     if (fc && divDaysTo != null && divDaysTo >= 0)
       markers.push({ index: series.length + Math.min(divDaysTo, fc.length), label: `ex-div ${divDaysTo}d`, color: "#58a6ff" });
-    drawChart(canvas, series, hover, fc, smaLines, fan, markers);
+    drawChart(canvas, series, hover, fc, smaLines, fan, markers, logScale);
   }
   const rsiCanvas = document.querySelector("#rsiChart");
   const showRsi = document.querySelector("#indRsiToggle")?.checked;
@@ -142,6 +206,26 @@ async function loadChart() {
       { data: signal, color: "#d29922", label: "Signal", dashed: true },
     ], [lo, hi]);
   }
+  const stochCanvas = document.querySelector("#stochChart");
+  const showStoch = document.querySelector("#indStochToggle")?.checked;
+  stochCanvas.hidden = !showStoch;
+  if (showStoch) {
+    const st = stochSeries(series);
+    drawIndicator(stochCanvas, [
+      { data: st.k, color: "#388bfd", label: "%K" },
+      { data: st.d, color: "#d29922", label: "%D", dashed: true },
+    ], [0, 100]);
+  }
+  const atrCanvas = document.querySelector("#atrChart");
+  const showAtr = document.querySelector("#indAtrToggle")?.checked;
+  atrCanvas.hidden = !showAtr;
+  if (showAtr) {
+    const atr = atrSeries(series);
+    const vals = atr.filter((v) => v != null);
+    if (vals.length) drawIndicator(atrCanvas,
+      [{ data: atr, color: "#bc8cff", label: "ATR14" }],
+      [Math.min(0, ...vals), Math.max(...vals)]);
+  }
 }
 document.querySelectorAll("[data-chart]").forEach((b) => b.addEventListener("click", () => {
   chartType = b.dataset.chart;
@@ -155,6 +239,8 @@ document.querySelector("#aggSelect").addEventListener("change", loadChart);
 document.querySelector("#fanToggle").addEventListener("change", loadChart);
 document.querySelector("#indRsiToggle").addEventListener("change", loadChart);
 document.querySelector("#indMacdToggle").addEventListener("change", loadChart);
+["emaToggle", "bbToggle", "vwapToggle", "logToggle", "indStochToggle", "indAtrToggle"]
+  .forEach((id) => document.querySelector("#" + id).addEventListener("change", loadChart));
 async function loadPrediction() {
   const p = await (await fetch(`/api/stocks/${symbol}/prediction`)).json();
   forecastPath = p.forecast_path || [];
