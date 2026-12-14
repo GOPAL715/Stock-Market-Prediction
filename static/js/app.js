@@ -85,6 +85,25 @@ async function loadTrending() {
   } catch { /* trending is best-effort */ }
 }
 
+async function loadFlows() {
+  try {
+    const d = await (await fetch("/api/market-flows?days=30")).json();
+    const rows = d.flows || [];
+    if (!rows.length) {
+      $("#flowsStrip").innerHTML = `<p class="muted">FII/DII flows unavailable (NSE feed).</p>`;
+      return;
+    }
+    const card = (k, v) => `<div class="card"><h3>${k}</h3><div class="value">${v}</div></div>`;
+    const amt = (v) => v == null ? "—" : `${sign(v)} cr`;
+    const last = rows[rows.length - 1];
+    $("#flowsStrip").innerHTML = [
+      card("FII net (30d)", `<span class="${d.fii_net_total >= 0 ? "up" : "down"}">${amt(d.fii_net_total)}</span>`),
+      card("DII net (30d)", `<span class="${d.dii_net_total >= 0 ? "up" : "down"}">${amt(d.dii_net_total)}</span>`),
+      card(`Latest ${last.date}`, `FII ${amt(last.fii_net)} · DII ${amt(last.dii_net)}`),
+    ].join("");
+  } catch { /* flows strip is best-effort */ }
+}
+
 async function loadBreadth() {
   try {
     const d = await (await fetch(`/api/market-breadth?market=${$("#marketFilter").value}`)).json();
@@ -229,6 +248,7 @@ loadMarketStatus();
 loadDigest();
 loadGroups();
 loadBreadth();
+loadFlows();
 document.querySelector("#newsRefreshAllBtn").addEventListener("click", async () => {
   const msg = document.querySelector("#newsRefreshMsg");
   msg.textContent = "Refreshing headlines…";

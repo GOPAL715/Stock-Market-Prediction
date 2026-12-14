@@ -593,6 +593,32 @@ document.querySelector("#fundamentals").addEventListener("click", async (e) => {
   await fetch(`/api/stocks/${symbol}/fundamentals/refresh`, { method: "POST" });
   loadFundamentals();
 });
+async function loadFinancials() {
+  const panel = document.querySelector("#financialsPanel");
+  try {
+    const d = await (await fetch(`/api/stocks/${symbol}/financials`)).json();
+    const rows = (d.financials || []).slice(-5).reverse();
+    const cfmt = (v) => v == null ? "—" : new Intl.NumberFormat("en",
+      { style: "currency", currency: quote?.currency || "USD", notation: "compact", maximumFractionDigits: 2 }).format(v);
+    const sh = (d.shareholding || []).slice(-1)[0];
+    panel.innerHTML = `
+      <h3>Financial statements</h3>
+      ${rows.length ? `<table class="stocks"><thead><tr><th>Fiscal date</th><th>Revenue</th><th>Net income</th><th>Total debt</th><th>Cash</th><th>Equity</th></tr></thead>
+      <tbody>${rows.map((r) => `<tr><td>${r.date}</td><td>${cfmt(r.revenue)}</td><td>${cfmt(r.net_income)}</td><td>${cfmt(r.total_debt)}</td><td>${cfmt(r.cash)}</td><td>${cfmt(r.equity)}</td></tr>`).join("")}</tbody></table>`
+        : `<p class="muted">No statements cached yet.</p>`}
+      ${sh ? `<p class="muted">Shareholding ${sh.quarter}: Promoter ${sh.promoter_pct ?? "—"}% · FII ${sh.fii_pct ?? "—"}% · DII ${sh.dii_pct ?? "—"}% · Public ${sh.public_pct ?? "—"}%</p>` : ""}
+      <p><button id="finRefreshBtn" type="button">Refresh statements</button>
+      <span id="finMsg" class="muted"></span></p>`;
+  } catch { panel.innerHTML = `<p class="muted">Statements unavailable.</p>`; }
+}
+document.querySelector("#financialsPanel").addEventListener("click", async (e) => {
+  if (!e.target.closest("#finRefreshBtn")) return;
+  const msg = document.querySelector("#finMsg");
+  msg.textContent = "Fetching statements…";
+  await fetch(`/api/stocks/${symbol}/financials/refresh`, { method: "POST" });
+  loadFundamentals();
+  loadFinancials();
+});
 function drawSentiment(canvas, points) {
   const ctx = canvas.getContext("2d"), W = canvas.width, H = canvas.height;
   const X = (i) => 8 + (i / Math.max(1, points.length - 1)) * (W - 72);
@@ -1039,5 +1065,5 @@ async function loadEarnEvents() {
   } catch { /* best-effort */ }
 }
 
-Promise.all([loadQuote(), loadPrediction()]).then(() => Promise.all([loadChart(), loadFundamentals(), loadBacktest(), loadNews(), loadPeers(), loadPredHistory(), loadSavedBacktests(), loadOptionsChain(), loadEarnEvents(), loadModelAcc(), loadIvHistory()]));
+Promise.all([loadQuote(), loadPrediction()]).then(() => Promise.all([loadChart(), loadFundamentals(), loadBacktest(), loadNews(), loadPeers(), loadPredHistory(), loadSavedBacktests(), loadOptionsChain(), loadEarnEvents(), loadModelAcc(), loadIvHistory(), loadFinancials()]));
 setInterval(loadQuote, 5000);

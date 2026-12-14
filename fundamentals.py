@@ -104,6 +104,199 @@ def fetch_nse_supplement(symbol_currency):
     return out
 
 
+def fetch_financials(symbol_currency):
+    """Annual statements history via Yahoo (income + balance sheet).
+    {symbol: currency} -> {symbol: [{date, revenue, net_income, total_debt,
+    cash, equity}]} ascending by fiscal date. Screener.in-style depth:
+    yfinance returns ~4-5 annual periods per symbol."""
+    import yfinance as yf  # lazy
+
+    from realdata import yahoo_symbol
+
+    def _num(v):
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            return None
+        return f if math.isfinite(f) else None
+
+    def _pick(frame, labels):
+        if frame is None:
+            return {}
+        idx = {str(i).strip().lower(): i for i in frame.index}
+        out = {}
+        for lab in labels:
+            if lab.lower() in idx:
+                row = frame.loc[idx[lab.lower()]]
+                for col in frame.columns:
+                    try:
+                        d = col.date().isoformat() if hasattr(col, "date") else str(col)[:10]
+                    except Exception:
+                        continue
+                    out[d] = _num(row[col] if hasattr(row, "iloc") is False else row.loc[col])
+                return out
+        return out
+
+    out = {}
+    for symbol, currency in symbol_currency.items():
+        try:
+            ticker = yf.Ticker(yahoo_symbol(symbol, currency))
+            inc = _pick(getattr(ticker, "financials", None),
+                        ["Total Revenue", "Operating Revenue", "Revenue"])
+            ni = _pick(getattr(ticker, "financials", None), ["Net Income", "Net Income Applicable To Common Shares"])
+            debt = _pick(getattr(ticker, "balance_sheet", None),
+                         ["Total Debt", "Long Term Debt Plus Short Term Debt"])
+            cash = _pick(getattr(ticker, "balance_sheet", None),
+                         ["Cash And Cash Equivalents", "Cash", "Cash Cash Equivalents And Short Term Investments"])
+            equity = _pick(getattr(ticker, "balance_sheet", None),
+                           ["Stockholders Equity", "Total Stockholder Equity", "Common Stock Equity"])
+        except Exception:
+            continue
+        dates = sorted(set(inc) | set(ni) | set(debt) | set(cash) | set(equity))
+        rows = [{"date": d, "revenue": inc.get(d), "net_income": ni.get(d),
+                 "total_debt": debt.get(d), "cash": cash.get(d),
+                 "equity": equity.get(d)} for d in dates]
+        rows = [r for r in rows if any(r[k] is not None for k in
+                                       ("revenue", "net_income", "total_debt", "cash", "equity"))]
+        if rows:
+            out[symbol.upper()] = rows
+    return out
+
+
+def latest_statement_ratios(rows):
+    """Latest-year ratios from statement rows (ascending): ROE %, D/E, revenue growth %."""
+    rows = [r for r in (rows or []) if r]
+    if not rows:
+        return {}
+    last = rows[-1]
+    out = {}
+    if last.get("net_income") is not None and last.get("equity"):
+        out["return_on_equity_pct"] = round(last["net_income"] / last["equity"] * 100, 2)
+    if last.get("total_debt") is not None and last.get("equity"):
+        out["debt_to_equity"] = round(last["total_debt"] / last["equity"] * 100, 2)
+    revs = [r["revenue"] for r in rows if r.get("revenue") is not None]
+    if len(revs) >= 2 and revs[-2]:
+        out["revenue_growth_pct"] = round((revs[-1] / revs[-2] - 1) * 100, 2)
+    return out
+
+
+def fetch_shareholding(symbol_currency):
+    """Best-effort NSE shareholding pattern (latest quarters):
+    [{quarter, promoter_pct, fii_pct, dii_pct, public_pct}]."""
+    out = {}
+    try:
+        import requests
+    except Exception:
+        return out
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                             "AppleWebKit/537.36 (KHTML, like Gecko) "
+                             "Chrome/124.0 Safari/537.36",
+               "Accept-Language": "en-US,en;q=0.9"}
+    sess = requests.Session()
+    sess.headers.update(headers)
+    try:
+        sess.get("https://www.nseindia.com/", timeout=6)
+    except Exception:
+        pass
+
+    def _pct(v):
+        try:
+            return round(float(v), 2)
+        except (TypeError, ValueError):
+            return None
+
+    for symbol, currency in (symbol_currency or {}).items():
+        if currency != "INR":
+            continue
+        try:
+            resp = sess.get("https://www.nseindia.com/api/corporates-shareholding",
+                            params={"symbol": symbol.upper()}, timeout=8)
+            if resp.status_code != 200:
+                continue
+            data = resp.json() or {}
+            quarters = []
+            rows = data.get("shareholdingPattern") or data.get("data") or []
+            if isinstance(rows, dict):
+                rows = list(rows.values())
+            for entry in rows if isinstance(rows, list) else []:
+                if not isinstance(entry, dict):
+                    continue
+                q = str(entry.get("quarter") or entry.get("date") or "")[:10]
+                vals = entry.get("shareHolding") or entry.get("breakup") or entry
+                def _find(*keys):
+                    if isinstance(vals, dict):
+                        for k in keys:
+                            if k in vals:
+                                return _pct(vals[k])
+                    return None
+                prow = {"quarter": q,
+                        "promoter_pct": _find("Promoter", "Promoter & Promoter Group"),
+                        "fii_pct": _find("FII", "Foreign", "Foreign Portfolio Investors"),
+                        "dii_pct": _find("DII", "Domestic", "Domestic Institutional Investors"),
+                        "public_pct": _find("Public", "Others", "Non Promoter-Non Public")}
+                if q and any(prow[k] is not None for k in ("promoter_pct", "fii_pct", "dii_pct", "public_pct")):
+                    quarters.append(prow)
+            if quarters:
+                out[symbol.upper()] = sorted(quarters, key=lambda r: r["quarter"])
+        except Exception:
+            continue
+    return out
+
+
+def fetch_fii_dii(days=30):
+    """Recent FII/DII daily net flows from NSE (best-effort).
+    Returns [{date, fii_net, dii_net}] ascending over the last `days` rows."""
+    try:
+        import requests
+    except Exception:
+        return []
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                             "AppleWebKit/537.36 (KHTML, like Gecko) "
+                             "Chrome/124.0 Safari/537.36",
+               "Accept-Language": "en-US,en;q=0.9"}
+    sess = requests.Session()
+    sess.headers.update(headers)
+    try:
+        sess.get("https://www.nseindia.com/", timeout=6)
+        data = None
+        for url in ("https://www.nseindia.com/api/fiidiiTDTrade",
+                    "https://www.nseindia.com/api/fiidiiTrade"):
+            try:
+                resp = sess.get(url, timeout=8)
+                if resp.status_code == 200:
+                    data = resp.json()
+                    break
+            except Exception:
+                continue
+        if not isinstance(data, list):
+            return []
+
+        def _f(v):
+            try:
+                return round(float(str(v).replace(",", "")), 2)
+            except (TypeError, ValueError):
+                return None
+
+        by_date = {}
+        for row in data:
+            if not isinstance(row, dict):
+                continue
+            d = str(row.get("date") or "")[:10]
+            cat = str(row.get("category") or "").upper()
+            net = _f(row.get("netValue", row.get("net")))
+            if not d or net is None:
+                continue
+            rec = by_date.setdefault(d, {"date": d, "fii_net": None, "dii_net": None})
+            if cat.startswith("FII") or cat.startswith("FPI"):
+                rec["fii_net"] = net
+            elif cat.startswith("DII"):
+                rec["dii_net"] = net
+        rows = [by_date[d] for d in sorted(by_date)]
+        return rows[-max(1, int(days)):]
+    except Exception:
+        return []
+
+
 _POS_WORDS = ("beat", "beats", "surge", "soar", "upgrade", "raises", "raise",
               "增长", "profit", "growth", "record", "strong", "bullish", "outperform")
 _NEG_WORDS = ("miss", "misses", "plunge", "downgrade", "cuts", "cut", "fall",
@@ -551,7 +744,15 @@ class FundamentalsCache:
                 "CREATE TABLE IF NOT EXISTS earnings_surprises_cache ("
                 "symbol TEXT NOT NULL, date TEXT NOT NULL, "
                 "surprise_pct REAL, eps_actual REAL, eps_estimate REAL, "
-                "PRIMARY KEY (symbol, date));")
+                "PRIMARY KEY (symbol, date));"
+                "CREATE TABLE IF NOT EXISTS financials_cache ("
+                "symbol TEXT NOT NULL, date TEXT NOT NULL, revenue REAL, "
+                "net_income REAL, total_debt REAL, cash REAL, equity REAL, "
+                "PRIMARY KEY (symbol, date));"
+                "CREATE TABLE IF NOT EXISTS shareholding_cache ("
+                "symbol TEXT NOT NULL, quarter TEXT NOT NULL, promoter_pct REAL, "
+                "fii_pct REAL, dii_pct REAL, public_pct REAL, "
+                "PRIMARY KEY (symbol, quarter));")
             cols = [r[1] for r in conn.execute("PRAGMA table_info(earnings_cache)")]
             if "last_earnings_date" not in cols:
                 conn.execute(
@@ -658,6 +859,41 @@ class FundamentalsCache:
             return [dict(r) for r in conn.execute(
                 "SELECT date, surprise_pct, eps_actual, eps_estimate "
                 "FROM earnings_surprises_cache WHERE symbol = ? ORDER BY date",
+                (symbol.upper(),))]
+
+    def save_financials(self, symbol, rows):
+        with self._connect() as conn:
+            conn.executemany(
+                "INSERT OR REPLACE INTO financials_cache "
+                "(symbol, date, revenue, net_income, total_debt, cash, equity) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [(symbol.upper(), r["date"], r.get("revenue"), r.get("net_income"),
+                  r.get("total_debt"), r.get("cash"), r.get("equity")) for r in rows or []])
+        return self.financials(symbol)
+
+    def financials(self, symbol):
+        with self._connect() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT date, revenue, net_income, total_debt, cash, equity "
+                "FROM financials_cache WHERE symbol = ? ORDER BY date",
+                (symbol.upper(),))]
+
+    def save_shareholding(self, symbol, rows):
+        with self._connect() as conn:
+            conn.executemany(
+                "INSERT OR REPLACE INTO shareholding_cache "
+                "(symbol, quarter, promoter_pct, fii_pct, dii_pct, public_pct) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                [(symbol.upper(), r["quarter"], r.get("promoter_pct"),
+                  r.get("fii_pct"), r.get("dii_pct"), r.get("public_pct"))
+                 for r in rows or []])
+        return self.shareholding(symbol)
+
+    def shareholding(self, symbol):
+        with self._connect() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT quarter, promoter_pct, fii_pct, dii_pct, public_pct "
+                "FROM shareholding_cache WHERE symbol = ? ORDER BY quarter",
                 (symbol.upper(),))]
 
     # -- dividends -----------------------------------------------------------

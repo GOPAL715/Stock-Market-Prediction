@@ -91,6 +91,52 @@ class TestFundamentals(unittest.TestCase):
         self.assertEqual(res.status_code, 200, res.get_json())
         self.assertEqual(res.get_json()["industry"], "Oil & Gas")
 
+    def test_financials_and_shareholding(self):
+        def fake_fin(sc):
+            return {"RELIANCE": [
+                {"date": "2024-03-31", "revenue": 1000.0, "net_income": 100.0,
+                 "total_debt": 400.0, "cash": 50.0, "equity": 1000.0},
+                {"date": "2025-03-31", "revenue": 1100.0, "net_income": 150.0,
+                 "total_debt": 500.0, "cash": 80.0, "equity": 1000.0}]}
+
+        def fake_sh(sc):
+            return {"RELIANCE": [{"quarter": "2025-09-30", "promoter_pct": 50.0,
+                                  "fii_pct": 20.0, "dii_pct": 15.0,
+                                  "public_pct": 15.0}]}
+
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        client = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                            auth_required=False, financials_fetcher=fake_fin,
+                            shareholding_fetcher=fake_sh).test_client()
+        data = client.get("/api/stocks/RELIANCE/financials").get_json()
+        self.assertEqual(len(data["financials"]), 2)
+        self.assertEqual(data["ratios"]["return_on_equity_pct"], 15.0)
+        self.assertEqual(data["ratios"]["debt_to_equity"], 50.0)
+        self.assertEqual(data["ratios"]["revenue_growth_pct"], 10.0)
+        self.assertEqual(data["shareholding"][0]["fii_pct"], 20.0)
+        # Cached on second read; refresh endpoint also works.
+        again = client.post("/api/stocks/RELIANCE/financials/refresh").get_json()
+        self.assertEqual(len(again["financials"]), 2)
+        self.assertEqual(client.get("/api/stocks/NOPE/financials").status_code, 404)
+
+    def test_market_flows_endpoint(self):
+        def fake_flows(days=90):
+            return [{"date": "2026-12-10", "fii_net": 100.0, "dii_net": -40.0},
+                    {"date": "2026-12-11", "fii_net": -150.0, "dii_net": 60.0},
+                    {"date": "2026-12-12", "fii_net": 200.0, "dii_net": 10.0}]
+
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        client = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                            auth_required=False, flows_fetcher=fake_flows).test_client()
+        data = client.get("/api/market-flows?days=2").get_json()
+        self.assertEqual(len(data["flows"]), 2)
+        self.assertEqual(data["fii_net_total"], 50.0)
+        self.assertEqual(data["dii_net_total"], 70.0)
+        self.assertEqual(client.get("/api/market-flows?days=0").status_code, 400)
+        self.assertEqual(client.get("/api/market-flows?days=abc").status_code, 400)
+
     def test_bulk_refresh_and_screener_filters(self):
         res = self.client.post("/api/fundamentals/refresh?market=ALL").get_json()
         self.assertEqual(res["updated"], 3)

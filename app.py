@@ -38,8 +38,12 @@ from fundamentals import (FundamentalsCache, fetch_dividends as _fetch_dividends
                           fetch_earnings as _fetch_earnings_yahoo,
                           fetch_earnings_history as _fetch_earnings_history_yahoo,
                           fetch_earnings_surprises as _fetch_earnings_surprises_yahoo,
+                          fetch_fii_dii as _fetch_fii_dii_yahoo,
+                          fetch_financials as _fetch_financials_yahoo,
                           fetch_fundamentals as _fetch_fundamentals_yahoo,
                           fetch_nse_supplement as _fetch_nse_supplement_yahoo,
+                          fetch_shareholding as _fetch_shareholding_yahoo,
+                          latest_statement_ratios,
                           fetch_news as _fetch_news_yahoo,
                           fetch_options_chain as _fetch_options_chain_yahoo,
                           fetch_options_summary as _fetch_options_yahoo)
@@ -166,6 +170,7 @@ def market_status(now_utc=None):
 def create_app(db_path=None, market=None, start_live=True,
                market_mode="simulated", fetcher=None, auth_required=True,
                fundamentals_fetcher=None, fundamentals_supplement_fetcher=None,
+               financials_fetcher=None, shareholding_fetcher=None, flows_fetcher=None,
                earnings_fetcher=None,
                earnings_history_fetcher=None, earnings_surprise_fetcher=None,
                dividends_fetcher=None,
@@ -228,6 +233,40 @@ def create_app(db_path=None, market=None, start_live=True,
         if sup_row and sup_row.get("industry") and not row.get("industry"):
             return {**row, "industry": sup_row["industry"]}
         return row
+
+    def refresh_financials(symbol):
+        """Fetch+cache annual statements (and NSE shareholding for INR);
+        fill any missing Yahoo ratios on the fundamentals row from the
+        latest statement year. Returns the combined payload."""
+        sym = symbol.upper()
+        currency = market.get(sym)["currency"]
+        fetcher = financials_fetcher or _fetch_financials_yahoo
+        try:
+            data = fetcher({sym: currency}) or {}
+        except Exception:
+            data = {}
+        rows = data.get(sym) or []
+        if rows:
+            fundamentals_cache.save_financials(sym, rows)
+        if currency == "INR" and not (shareholding_fetcher is None
+                                      and financials_fetcher is not None):
+            sh_fetcher = shareholding_fetcher or _fetch_shareholding_yahoo
+            try:
+                sh_data = sh_fetcher({sym: currency}) or {}
+            except Exception:
+                sh_data = {}
+            sh_rows = sh_data.get(sym) or []
+            if sh_rows:
+                fundamentals_cache.save_shareholding(sym, sh_rows)
+        ratios = latest_statement_ratios(rows)
+        if ratios:
+            cur = fund_data.get(sym) or {}
+            fill = {k: v for k, v in ratios.items() if cur.get(k) is None}
+            if fill:
+                fund_data[sym] = fundamentals_cache.save(sym, {**cur, **fill})
+        return {"financials": fundamentals_cache.financials(sym),
+                "shareholding": fundamentals_cache.shareholding(sym),
+                "ratios": ratios}
 
     def refresh_fundamentals(symbol):
         fetcher = fundamentals_fetcher or _fetch_fundamentals_yahoo
@@ -2250,6 +2289,48 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error="Unknown symbol"), 404
         return jsonify(fundamentals_payload(symbol.upper()))
 
+    @app.get("/api/stocks/<symbol>/financials")
+    def api_financials(symbol):
+        if not market.has(sym := symbol.upper()):
+            return jsonify(error="Unknown symbol"), 404
+        if not fundamentals_cache.financials(sym):
+            payload = refresh_financials(sym)
+        else:
+            rows = fundamentals_cache.financials(sym)
+            payload = {"financials": rows,
+                       "shareholding": fundamentals_cache.shareholding(sym),
+                       "ratios": latest_statement_ratios(rows)}
+        return jsonify(symbol=sym, **payload)
+
+    @app.post("/api/stocks/<symbol>/financials/refresh")
+    def api_financials_refresh(symbol):
+        if not market.has(sym := symbol.upper()):
+            return jsonify(error="Unknown symbol"), 404
+        return jsonify(symbol=sym, **refresh_financials(sym))
+
+    _flows_cache = {"at": 0.0, "data": []}
+
+    @app.get("/api/market-flows")
+    def api_market_flows():
+        try:
+            days = int(request.args.get("days", 30))
+        except (TypeError, ValueError):
+            return jsonify(error="days must be a number"), 400
+        if not 1 <= days <= 90:
+            return jsonify(error="days must be between 1 and 90"), 400
+        now = time.time()
+        if now - _flows_cache["at"] > 300:
+            fetcher = flows_fetcher or _fetch_fii_dii_yahoo
+            try:
+                _flows_cache["data"] = fetcher(days=90) or []
+            except Exception:
+                _flows_cache["data"] = []
+            _flows_cache["at"] = now
+        rows = _flows_cache["data"][-days:]
+        fii = round(sum(r["fii_net"] for r in rows if r.get("fii_net") is not None), 2)
+        dii = round(sum(r["dii_net"] for r in rows if r.get("dii_net") is not None), 2)
+        return jsonify(days=days, flows=rows, fii_net_total=fii, dii_net_total=dii)
+
     @app.post("/api/stocks/<symbol>/fundamentals/refresh")
     def api_fundamentals_refresh(symbol):
         if not market.has(symbol.upper()):
@@ -3748,6 +3829,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Market", "GET", "/api/stocks/<symbol>", "Single quote incl. data source"),
         ("Market", "GET", "/api/stocks/<symbol>/history?range=&format=&agg=", "Close or OHLC series (agg=week|month)"),
         ("Market", "GET", "/api/indices", "Headline indices + USD/INR (cached 5m)"),
+        ("Market", "GET", "/api/market-flows?days=", "FII/DII daily net flows (cached 5m)"),
         ("Market", "GET", "/api/market-status", "US/India open-closed status (weekend/holiday-aware)"),
         ("Market", "GET", "/api/stream", "SSE live stream (tick + notification events)"),
         ("Market", "GET", "/api/market-breadth?market=", "Breadth stats overall + by sector"),
@@ -3820,6 +3902,8 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Digest", "GET", "/api/digests/snapshots?limit=", "Past snapshots"),
         ("Digest", "GET", "/api/digests/compare", "Week-over-week deltas between latest snapshots"),
         ("Fundamentals", "GET", "/api/stocks/<symbol>/fundamentals", "Market cap/P/E/yield/analyst targets (cached)"),
+        ("Fundamentals", "GET", "/api/stocks/<symbol>/financials", "Annual statements history + shareholding + statement ratios"),
+        ("Fundamentals", "POST", "/api/stocks/<symbol>/financials/refresh", "Refresh statements/shareholding from providers"),
         ("Fundamentals", "POST", "/api/stocks/<symbol>/fundamentals/refresh", "Refresh from Yahoo"),
         ("Fundamentals", "POST", "/api/fundamentals/refresh?market=", "Bulk refresh"),
         ("Earnings", "GET", "/api/stocks/<symbol>/earnings", "Next/last earnings, surprise stats (cached)"),
