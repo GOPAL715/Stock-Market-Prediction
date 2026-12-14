@@ -116,8 +116,8 @@ class TestAccuracyApi(unittest.TestCase):
         for md in data["models"].values():
             self.assertEqual(set(md["by_horizon"]), {"1", "7", "30", "90"})
             self.assertGreater(md["overall"]["matured"], 0)
-        # Simulated history: 9 origins x 19 Indian symbols per model/horizon
-        self.assertEqual(data["models"]["momentum"]["by_horizon"]["30"]["matured"], 171)
+        # Simulated history: 9 origins x 200 Indian symbols per model/horizon
+        self.assertEqual(data["models"]["momentum"]["by_horizon"]["30"]["matured"], 1800)
         self.assertEqual(self.client.get(
             "/api/model-accuracy?market=XX").status_code, 400)
         csv_body = self.client.get(

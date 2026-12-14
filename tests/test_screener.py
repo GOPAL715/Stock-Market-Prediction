@@ -22,13 +22,13 @@ class TestScreenerApi(unittest.TestCase):
 
     def test_default_returns_all_sorted_by_predicted_change(self):
         data = self.get().get_json()
-        self.assertEqual(data["count"], 40)
+        self.assertEqual(data["count"], 300)
         changes = [r["change_pct"] for r in data["results"]]
         self.assertEqual(changes, sorted(changes, reverse=True))
 
     def test_market_filter(self):
         data = self.get("market=IN").get_json()
-        self.assertEqual(data["count"], 19)
+        self.assertEqual(data["count"], 200)
         self.assertTrue(all(r["country"] == "IN" for r in data["results"]))
 
     def test_signal_filter(self):
