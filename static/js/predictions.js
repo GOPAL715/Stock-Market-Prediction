@@ -15,7 +15,7 @@ function render() {
     return bv - av;
   });
   const body = document.querySelector("#rows");
-  body.innerHTML = rows.length ? "" : "<tr><td colspan='12'>No stocks.</td></tr>";
+  body.innerHTML = rows.length ? "" : "<tr><td colspan='13'>No stocks.</td></tr>";
   for (const r of rows) {
     const tr = document.createElement("tr");
     const sigCls = r.signal === "Bullish" ? "up" : r.signal === "Bearish" ? "down" : "";
@@ -28,6 +28,7 @@ function render() {
       <td>${fmt(r.low, r.currency)} – ${fmt(r.high, r.currency)}</td>
       <td class="${sigCls}">${r.signal}</td><td>${r.confidence}</td>
       <td>${r.directional_accuracy_pct}%</td>
+      <td>${r.atm_iv_pct == null ? "—" : r.atm_iv_pct + "%"}</td>
       <td>${r.real ? "Yahoo" : "Simulated"}</td>`;
     body.appendChild(tr);
   }

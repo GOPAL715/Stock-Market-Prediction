@@ -40,6 +40,9 @@ class TestOptions(unittest.TestCase):
         self.assertEqual(aapl_row["atm_iv_pct"], 42.1)
         self.assertEqual(
             self.client.get("/api/stocks/AAPL").get_json()["atm_iv_pct"], 42.1)
+        preds = self.client.get("/api/predictions?market=US&horizon=30").get_json()
+        pa = next(r for r in preds["predictions"] if r["symbol"] == "AAPL")
+        self.assertEqual(pa["atm_iv_pct"], 42.1)
         # Prediction payload now carries the implied move.
         p = self.client.get("/api/stocks/AAPL/prediction").get_json()
         self.assertEqual(p["options_implied"]["implied_move_pct"], 3.7)
