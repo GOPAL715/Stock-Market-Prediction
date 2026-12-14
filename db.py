@@ -147,6 +147,17 @@ CREATE TABLE IF NOT EXISTS saved_backtests (
     strategy TEXT NOT NULL DEFAULT 'sma',
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS paper_trades (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL DEFAULT 0,
+    symbol TEXT NOT NULL,
+    side TEXT NOT NULL CHECK (side IN ('buy', 'sell')),
+    qty REAL NOT NULL CHECK (qty > 0),
+    price REAL NOT NULL CHECK (price > 0),
+    source TEXT NOT NULL DEFAULT 'manual',
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 CREATE TABLE IF NOT EXISTS push_subscriptions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL DEFAULT 0,
@@ -411,7 +422,7 @@ class Store:
                           "user_settings", "signal_state", "api_keys",
                           "analyst_target_state", "prediction_state",
                           "fundamental_alerts", "saved_backtests",
-                          "push_subscriptions",
+                          "push_subscriptions", "paper_trades",
                           "prediction_log", "digest_snapshots", "audit_log"):
                 conn.execute(f"DELETE FROM {table} WHERE user_id = ?", (user_id,))
             conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
@@ -1082,6 +1093,33 @@ class Store:
                 "DELETE FROM audit_log WHERE created_at < ?", (audit_cutoff,))
             audit_deleted = cur.rowcount
         return {"predictions_pruned": pred_deleted, "audit_pruned": audit_deleted}
+
+    # -- paper trades ---------------------------------------------------------------
+    def paper_trade_add(self, user_id, symbol, side, qty, price, source="manual", note=""):
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO paper_trades (user_id, symbol, side, qty, price, source, note) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (user_id, symbol.upper(), side, float(qty), float(price), source, note or ""))
+            tid = cur.lastrowid
+        return self.paper_trade(tid, user_id)
+
+    def paper_trade(self, tid, user_id):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM paper_trades WHERE id = ? AND user_id = ?",
+                (tid, user_id)).fetchone()
+        return dict(row) if row else None
+
+    def paper_trades(self, user_id):
+        with self._connect() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT * FROM paper_trades WHERE user_id = ? ORDER BY id", (user_id,))]
+
+    def paper_trade_delete(self, tid, user_id):
+        with self._connect() as conn:
+            conn.execute(
+                "DELETE FROM paper_trades WHERE id = ? AND user_id = ?", (tid, user_id))
 
     # -- push subscriptions -------------------------------------------------------
     def save_subscription(self, user_id, endpoint, p256dh, auth):

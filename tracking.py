@@ -1375,6 +1375,58 @@ def iv_stats(history):
     }
 
 
+def paper_summary(trades, prices):
+    """Average-cost paper positions from a trade list (oldest first).
+    prices: {symbol: price} or {symbol: {price, currency}}.
+    Returns per-symbol positions (signed qty, avg cost, unrealized +
+    realized P&L) plus realized/unrealized totals grouped by currency."""
+    positions = {}
+    for t in trades or []:
+        sym = t["symbol"]
+        pos = positions.setdefault(sym, {"qty": 0.0, "avg_cost": 0.0,
+                                         "realized": 0.0, "trades": 0})
+        pos["trades"] += 1
+        q = float(t["qty"]) * (1 if t["side"] == "buy" else -1)
+        price = float(t["price"])
+        cur = pos["qty"]
+        if cur == 0:
+            pos["qty"], pos["avg_cost"] = q, price
+        elif (cur > 0) == (q > 0):  # adding in same direction
+            pos["avg_cost"] = (pos["avg_cost"] * abs(cur) + price * abs(q)) / (abs(cur) + abs(q))
+            pos["qty"] = cur + q
+        else:  # closing / reversing
+            close_q = min(abs(q), abs(cur))
+            pos["realized"] += (price - pos["avg_cost"]) * close_q * (1 if cur > 0 else -1)
+            new_qty = cur + q
+            if new_qty == 0:
+                pos["qty"], pos["avg_cost"] = 0.0, 0.0
+            elif (new_qty > 0) == (cur > 0):
+                pos["qty"] = new_qty  # avg_cost unchanged on partial close
+            else:
+                pos["qty"], pos["avg_cost"] = new_qty, price
+    out, real_by_cur, unreal_by_cur = [], {}, {}
+    for sym in sorted(positions):
+        pos = positions[sym]
+        raw = (prices or {}).get(sym)
+        if isinstance(raw, dict):
+            price, cur_code = raw.get("price"), raw.get("currency") or "?"
+        else:
+            price, cur_code = raw, "?"
+        unreal = ((price - pos["avg_cost"]) * pos["qty"]
+                  if price is not None and pos["qty"] else 0.0)
+        pos.update({"symbol": sym, "current_price": price,
+                    "currency": cur_code,
+                    "avg_price": round(pos["avg_cost"], 2) if pos["qty"] else None,
+                    "qty": pos["qty"],
+                    "unrealized_pnl": round(unreal, 2),
+                    "realized_pnl": round(pos["realized"], 2)})
+        real_by_cur[cur_code] = round(real_by_cur.get(cur_code, 0.0) + pos["realized"], 2)
+        unreal_by_cur[cur_code] = round(unreal_by_cur.get(cur_code, 0.0) + unreal, 2)
+        out.append(pos)
+    return {"positions": out, "realized_by_currency": real_by_cur,
+            "unrealized_by_currency": unreal_by_cur}
+
+
 def surprise_streak(surprises):
     """Trailing run of same-sign EPS surprises (oldest->newest input):
     +n for n consecutive beats, -n for n consecutive misses, 0 if the

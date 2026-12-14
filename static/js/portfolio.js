@@ -378,6 +378,66 @@ document.querySelector("#brokerImportBtn").addEventListener("click", async () =>
   if (res.ok) { load(); loadForecast(); loadDrift(); loadSectorAllocation(); loadPortBacktest(); }
 });
 
+async function loadPaper() {
+  try {
+    const d = await (await fetch("/api/paper-trades")).json();
+    const card = (k, v) => `<div class="card"><h3>${k}</h3><div class="value">${v}</div></div>`;
+    const posCards = (d.positions || []).filter((p) => p.qty !== 0)
+      .map((p) => card(`${p.symbol} × ${p.qty}`,
+        `${fmt(p.current_price ?? p.avg_price, p.currency)} <small class="${p.unrealized_pnl >= 0 ? "up" : "down"}">(${sign(p.unrealized_pnl)})</small>`));
+    const totCards = [
+      ...Object.entries(d.realized_by_currency || {}).map(([c, v]) =>
+        card(`${c} realized P&L`, `<span class="${v >= 0 ? "up" : "down"}">${sign(v)}</span>`)),
+      ...Object.entries(d.unrealized_by_currency || {}).map(([c, v]) =>
+        card(`${c} unrealized P&L`, `<span class="${v >= 0 ? "up" : "down"}">${sign(v)}</span>`)),
+    ];
+    document.querySelector("#paperSummary").innerHTML = [...posCards, ...totCards].join("")
+      || `<p class="muted">No paper positions yet.</p>`;
+    const trades = [...(d.trades || [])].reverse();
+    document.querySelector("#paperRows").innerHTML = trades.length
+      ? trades.map((t) => `<tr><td>${t.created_at ? new Date(t.created_at).toLocaleString() : "—"}</td>
+          <td><a href="/stock/${t.symbol}">${t.symbol}</a></td>
+          <td class="${t.side === "buy" ? "up" : "down"}">${t.side}</td><td>${t.qty}</td>
+          <td>${Number(t.price).toFixed(2)}</td><td>${t.source}</td><td>${t.note || ""}</td>
+          <td><button type="button" data-paperdel="${t.id}">Delete</button></td></tr>`).join("")
+      : "<tr><td colspan='8'>No paper trades yet.</td></tr>";
+  } catch { /* paper journal is best-effort */ }
+}
+document.querySelector("#paperForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const data = Object.fromEntries(new FormData(e.target));
+  const body = { symbol: (data.symbol || "").toUpperCase(), side: data.side,
+    qty: parseFloat(data.qty), note: data.note || "" };
+  if (data.price) body.price = parseFloat(data.price);
+  const res = await fetch("/api/paper-trades", { method: "POST",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const out = await res.json();
+  document.querySelector("#paperMsg").textContent = res.ok ? "Paper trade recorded." : out.error;
+  if (res.ok) loadPaper();
+});
+document.querySelector("#paperFollowBtn").addEventListener("click", async () => {
+  const msg = document.querySelector("#paperMsg");
+  const sym = document.querySelector("#paperForm [name=symbol]").value.trim().toUpperCase();
+  const bt = Object.fromEntries(new FormData(document.querySelector("#portBacktestForm")));
+  const qtyVal = document.querySelector("#paperForm [name=qty]").value;
+  const body = { symbol: sym, strategy: bt.strategy || "sma", fast: bt.fast,
+    slow: bt.slow, fee: bt.fee, slippage: bt.slippage, qty: qtyVal || 1 };
+  const res = await fetch("/api/paper-trades/from-backtest", { method: "POST",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const out = await res.json();
+  msg.textContent = !res.ok ? out.error
+    : out.action === "none" ? `No paper trade needed (strategy stance already matched).`
+    : `Paper ${out.action} recorded following ${out.strategy} stance.`;
+  loadPaper();
+});
+document.querySelector("#paperRows").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-paperdel]");
+  if (!b) return;
+  await fetch(`/api/paper-trades/${b.dataset.paperdel}`, { method: "DELETE" });
+  loadPaper();
+});
+
+loadPaper();
 loadRisk();
 loadTax();
 loadDividendIncome();

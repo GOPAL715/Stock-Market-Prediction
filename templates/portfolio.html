@@ -59,6 +59,24 @@
 <canvas id="portBacktestChart" width="1000" height="260" role="img" aria-label="Portfolio backtest equity chart"></canvas>
 <canvas id="portBtMonthly" width="1000" height="140" hidden role="img" aria-label="Portfolio backtest monthly returns chart"></canvas>
 
+<h2>Paper trading journal</h2>
+<p class="muted">Practice trades at market prices (or your fill price). Enable auto paper trades from alerts in Settings.</p>
+<form id="paperForm" class="inline-form">
+  <input name="symbol" list="symbols" placeholder="Symbol" required>
+  <select name="side"><option value="buy">Buy</option><option value="sell">Sell</option></select>
+  <label>Qty <input name="qty" type="number" step="any" min="0" required></label>
+  <label>Price <input name="price" type="number" step="any" min="0" placeholder="market"></label>
+  <input name="note" placeholder="Note (optional)">
+  <button type="submit">Record paper trade</button>
+  <button type="button" id="paperFollowBtn">Follow backtest stance</button>
+  <span id="paperMsg" class="muted"></span>
+</form>
+<div class="cards" id="paperSummary"></div>
+<table class="stocks">
+  <thead><tr><th>When</th><th>Symbol</th><th>Side</th><th>Qty</th><th>Price</th><th>Source</th><th>Note</th><th></th></tr></thead>
+  <tbody id="paperRows"><tr><td colspan="8">Loading…</td></tr></tbody>
+</table>
+
 <h2>Dividend income (estimated)</h2>
 <div class="cards" id="divIncomeCards"></div>
 <table class="stocks">

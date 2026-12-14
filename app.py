@@ -61,7 +61,7 @@ from tracking import (compare_series, compare_snapshots, correlation_matrix,
                       log_live_predictions, market_breadth, maturing_schedule,
                       model_accuracy,
                       momentum_leaderboard, most_correlated_peers, multi_timeframe,
-                      parse_broker_csv, portfolio_backtest,
+                      paper_summary, parse_broker_csv, portfolio_backtest,
                       portfolio_health, portfolio_mean_variance, portfolio_optimize,
                       portfolio_risk,
                       prediction_history_rows,
@@ -451,6 +451,15 @@ def create_app(db_path=None, market=None, start_live=True,
                     f"Price alert triggered: {alert['symbol']}",
                     detail,
                     link=f"/stock/{alert['symbol']}")
+                try:  # optional signal-following paper trade (opt-in setting)
+                    if store.get_setting(alert["user_id"], "paper_auto_alerts", "0") == "1":
+                        _pq = float(store.get_setting(alert["user_id"], "paper_qty", "1") or 1)
+                        _side = "buy" if alert["condition"] == "above" else "sell"
+                        store.paper_trade_add(
+                            alert["user_id"], alert["symbol"], _side, _pq, price,
+                            source="alert", note=f"from price alert #{alert['id']}")
+                except Exception:
+                    pass
                 fired.append(alert["id"])
         return fired
 
@@ -3608,6 +3617,7 @@ def create_app(db_path=None, market=None, start_live=True,
         "base_currency": {"USD", "INR"},
         "digest_frequency": {"immediate", "daily", "off"},
         "default_horizon": {"1", "7", "30", "90"},
+        "paper_auto_alerts": {"0", "1"},
     }
 
     @app.get("/api/account/settings")
@@ -3628,6 +3638,14 @@ def create_app(db_path=None, market=None, start_live=True,
             if key == "webhook_secret":
                 if len(str(value)) > 128:
                     return jsonify(error="webhook_secret max 128 chars"), 400
+                continue
+            if key == "paper_qty":
+                try:
+                    _pq = float(value)
+                except (TypeError, ValueError):
+                    return jsonify(error="paper_qty must be a number"), 400
+                if not 0 < _pq <= 10000:
+                    return jsonify(error="paper_qty must be between 0 and 10000"), 400
                 continue
             if key not in SETTING_KEYS:
                 return jsonify(error=f"Unknown setting: {key}"), 400
@@ -3742,6 +3760,9 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Portfolio", "GET", "/api/portfolio", "Holdings, totals, FX-converted combined totals"),
         ("Portfolio", "POST", "/api/portfolio", "Add/average a holding"),
         ("Portfolio", "POST", "/api/portfolio/import-csv", "Import holdings from broker CSV"),
+        ("Portfolio", "GET/POST", "/api/paper-trades", "Paper-trading journal + position summary"),
+        ("Portfolio", "POST", "/api/paper-trades/from-backtest", "Open/close paper position following a backtest strategy's current stance"),
+        ("Portfolio", "DELETE", "/api/paper-trades/<int:tid>", "Delete a paper trade"),
         ("Portfolio", "DELETE", "/api/portfolio/<symbol>", "Remove holding"),
         ("Portfolio", "GET", "/api/portfolio/forecast?horizon=", "Forecast value per holding + per-currency totals"),
         ("Portfolio", "GET", "/api/portfolio/drift", "Equal-weight drift + suggested trades"),
@@ -4360,6 +4381,93 @@ def create_app(db_path=None, market=None, start_live=True,
                   "unknown": unknown, "backup": backup_name}
         audit("import_csv", str(counts))
         return jsonify(counts)
+
+    # -- API: paper trading ------------------------------------------------------------
+    def _paper_prices(symbols):
+        out = {}
+        for s in symbols:
+            q = market.get(s)
+            if q:
+                out[s] = {"price": q["price"], "currency": q["currency"]}
+        return out
+
+    @app.get("/api/paper-trades")
+    def api_paper_trades():
+        trades = store.paper_trades(current_user_id())
+        summary = paper_summary(trades, _paper_prices({t["symbol"] for t in trades}))
+        return jsonify(trades=trades, **summary)
+
+    @app.post("/api/paper-trades")
+    def api_paper_trade_add():
+        data = request.get_json(silent=True) or {}
+        sym = str(data.get("symbol", "")).upper()
+        if not market.has(sym):
+            return jsonify(error="Unknown symbol"), 400
+        side = str(data.get("side", "")).lower()
+        if side not in ("buy", "sell"):
+            return jsonify(error="side must be buy or sell"), 400
+        try:
+            qty = float(data["qty"])
+        except (KeyError, TypeError, ValueError):
+            return jsonify(error="qty (number) is required"), 400
+        if qty <= 0:
+            return jsonify(error="qty must be > 0"), 400
+        price = data.get("price")
+        if price is None:
+            price = market.get(sym)["price"]
+        try:
+            price = float(price)
+        except (TypeError, ValueError):
+            return jsonify(error="price must be a number"), 400
+        if price <= 0:
+            return jsonify(error="price must be > 0"), 400
+        row = store.paper_trade_add(current_user_id(), sym, side, qty, price,
+                                    source="manual",
+                                    note=str(data.get("note") or "")[:200])
+        audit("paper_trade", f"{side} {qty} {sym} @{price}")
+        return jsonify(row), 201
+
+    @app.post("/api/paper-trades/from-backtest")
+    def api_paper_from_backtest():
+        data = request.get_json(silent=True) or {}
+        sym = str(data.get("symbol", "")).upper()
+        if not market.has(sym):
+            return jsonify(error="Unknown symbol"), 404
+        try:
+            qty = float(data.get("qty", 1) or 1)
+        except (TypeError, ValueError):
+            return jsonify(error="qty must be a number"), 400
+        if qty <= 0:
+            return jsonify(error="qty must be > 0"), 400
+        result, err = _run_backtest(sym, lambda k, d=None: data.get(k, d))
+        if err:
+            return err
+        trades = result.get("trades") or []
+        want_long = bool(trades and trades[-1]["action"] == "buy")
+        uid = current_user_id()
+        price = market.get(sym)["price"]
+        cur_summary = paper_summary(store.paper_trades(uid), {sym: {"price": price, "currency": market.get(sym)["currency"]}})
+        cur = next((p["qty"] for p in cur_summary["positions"] if p["symbol"] == sym), 0.0)
+        source = f"backtest:{result['strategy']}"
+        action, row = "none", None
+        if want_long and cur <= 0:
+            row = store.paper_trade_add(uid, sym, "buy", qty, price, source=source)
+            action = "buy"
+        elif not want_long and cur > 0:
+            row = store.paper_trade_add(uid, sym, "sell", cur, price, source=source)
+            action = "sell"
+        if row:
+            audit("paper_trade_follow", f"{action} {sym} ({source})")
+        return jsonify(action=action, trade=row, stance_long=want_long,
+                       net_qty_before=cur, strategy=result["strategy"])
+
+    @app.delete("/api/paper-trades/<int:tid>")
+    def api_paper_trade_delete(tid):
+        uid = current_user_id()
+        if store.paper_trade(tid, uid) is None:
+            return jsonify(error="Unknown paper trade"), 404
+        store.paper_trade_delete(tid, uid)
+        return jsonify(id=tid, removed=True)
 
     # -- API: web-push subscriptions ---------------------------------------------------
     @app.get("/api/push/vapid-public-key")
