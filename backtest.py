@@ -6,7 +6,19 @@ percentage of traded value. Buy-and-hold from the first computable signal
 bar is reported for comparison.
 """
 
+import math
 import statistics
+
+
+def _pstdev(vals):
+    """Float population stdev (statistics.pstdev's exact-Fraction path is
+    far too slow on float series in hot loops)."""
+    vals = list(vals)
+    n = len(vals)
+    if n == 0:
+        return 0.0
+    mean = math.fsum(vals) / n
+    return math.sqrt(math.fsum((v - mean) * (v - mean) for v in vals) / n)
 
 
 def _sma(closes, period):
@@ -78,11 +90,11 @@ def _simulate(dated_closes, signal_at, start, fee_pct=0.1, initial=100.0,
     _rets = [_vals[i] / _vals[i - 1] - 1 for i in range(1, len(_vals)) if _vals[i - 1] > 0]
     sharpe = sortino = None
     if len(_rets) >= 20:
-        _sd = statistics.pstdev(_rets)
+        _sd = _pstdev(_rets)
         if _sd > 1e-4:  # below this, return variance is rounding noise
             sharpe = round(statistics.mean(_rets) / _sd * (252 ** 0.5), 2)
         _down = [min(r, 0.0) for r in _rets]
-        _dsd = statistics.pstdev(_down) if len(_down) >= 20 else 0.0
+        _dsd = _pstdev(_down) if len(_down) >= 20 else 0.0
         if _dsd > 1e-4:
             sortino = round(statistics.mean(_rets) / _dsd * (252 ** 0.5), 2)
     peak, peak_i, max_dd, max_dd_bars = equity[0]["value"], 0, 0.0, 0
@@ -257,7 +269,7 @@ def bollinger_breakout(dated_closes, period=20, mult=2.0, fee_pct=0.1,
     sma = _sma(closes, period)
     upper = [None] * len(closes)
     for i in range(period - 1, len(closes)):
-        upper[i] = sma[i] + mult * statistics.pstdev(closes[i - period + 1:i + 1])
+        upper[i] = sma[i] + mult * _pstdev(closes[i - period + 1:i + 1])
 
     def signal_at(i, position):
         if upper[i] is None:

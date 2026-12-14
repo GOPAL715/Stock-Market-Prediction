@@ -147,15 +147,16 @@ class TestAccuracyApi(unittest.TestCase):
             row = out["by_horizon"][h]
             self.assertGreater(row["matured"], 0)
             self.assertTrue(0 <= row["directional_accuracy_pct"] <= 100)
-        # JSWSTEEL has no peer basket (only Metals name).
-        out2 = relative_accuracy(self.market, ["JSWSTEEL"])
+        # BHARTIARTL has only one Telecom peer (<2) -> no basket score.
+        out2 = relative_accuracy(self.market, ["BHARTIARTL"])
         self.assertEqual(out2["symbols_scored"], 0)
         self.assertEqual(out2["overall"]["matured"], 0)
 
     def test_relative_accuracy_endpoint(self):
         data = self.client.get("/api/relative-accuracy?market=IN").get_json()
-        # India symbols with >=2 same-sector peers: 5 Finance + 3 Consumer + 3 Energy.
-        self.assertEqual(data["symbols_scored"], 11)
+        # Most India symbols have >=2 same-sector peers in the expanded universe.
+        self.assertGreaterEqual(data["symbols_scored"], 150)
+        self.assertLessEqual(data["symbols_scored"], 200)
         self.assertEqual(self.client.get(
             "/api/relative-accuracy?market=XX").status_code, 400)
         body = self.client.get(

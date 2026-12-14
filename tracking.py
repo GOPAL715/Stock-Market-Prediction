@@ -22,6 +22,17 @@ import statistics
 
 from prediction import HORIZONS, predict_symbol, widening_factor
 
+
+def _pstdev(vals):
+    """Float population stdev (statistics.pstdev's exact-Fraction path is
+    far too slow on float series in hot loops)."""
+    vals = list(vals)
+    n = len(vals)
+    if n == 0:
+        return 0.0
+    mean = math.fsum(vals) / n
+    return math.sqrt(math.fsum((v - mean) * (v - mean) for v in vals) / n)
+
 MIN_TRAIN = 340  # origins need this much prior history (matches predict needs)
 LOOKBACK = 360   # trading days of origins to backfill
 STEP = 30        # one origin every 30 trading days (non-overlapping 30d windows)
@@ -766,7 +777,7 @@ def portfolio_risk(engine, holdings):
         out[currency] = {
             "start": common[0], "end": common[-1], "points": len(common),
             "total_return_pct": round((values[-1] / values[0] - 1) * 100, 2),
-            "ann_vol_pct": round(_stats.pstdev(rets) * math.sqrt(252) * 100, 2) if rets else None,
+            "ann_vol_pct": round(_pstdev(rets) * math.sqrt(252) * 100, 2) if rets else None,
             "max_drawdown_pct": round(max_dd, 2),
             "beta_vs_country_basket": beta,
             "current_value": round(values[-1], 2),
@@ -940,12 +951,12 @@ def diversification_benefit(engine, holdings):
         if len(common) > 30:
             values = [sum(q * m[d] for q, m in maps) for d in common]
             rets = [values[i] / values[i - 1] - 1 for i in range(1, len(values))]
-            port_vol = round(_stats.pstdev(rets) * math.sqrt(252) * 100, 2)
+            port_vol = round(_pstdev(rets) * math.sqrt(252) * 100, 2)
             total_value = sum(r["value"] for r in rows) or 1.0
             wavg_vol = 0.0
             for r, (q, m) in zip(rows, maps):
                 cs = [m[d] for d in common]
-                indiv = [_stats.pstdev([cs[i] / cs[i - 1] - 1
+                indiv = [_pstdev([cs[i] / cs[i - 1] - 1
                                         for i in range(1, len(cs))]) * math.sqrt(252) * 100]
                 wavg_vol += (r["value"] / total_value) * indiv[0]
             wavg_vol = round(wavg_vol, 2)
@@ -1115,7 +1126,7 @@ def portfolio_mean_variance(engine, holdings, samples=4000, seed=7):
             if len(cs) >= 100:
                 r1 = [math.log(cs[i] / cs[i - 1]) for i in range(1, len(cs))]
                 mu1 = math.expm1(_stats.mean(r1) * 252) * 100
-                vol1 = _stats.pstdev(r1) * math.sqrt(252) * 100
+                vol1 = _pstdev(r1) * math.sqrt(252) * 100
                 m1 = {"weights": {symbols[0]: 1.0},
                       "expected_return_pct": round(mu1, 2),
                       "vol_pct": round(vol1, 2),
@@ -1338,7 +1349,7 @@ def realized_vol_pct(closes, window=30):
     if len(closes) <= window:
         return None
     rets = [math.log(closes[i] / closes[i - 1]) for i in range(1, len(closes))]
-    return round(statistics.pstdev(rets[-window:]) * math.sqrt(252) * 100, 1)
+    return round(_pstdev(rets[-window:]) * math.sqrt(252) * 100, 1)
 
 
 def iv_stats(history):

@@ -28,6 +28,18 @@ import math
 import statistics
 from datetime import datetime
 
+
+def _pstdev(vals):
+    """Population stdev via float math.fsum. statistics.pstdev uses exact
+    Fraction arithmetic, which is 10-50x slower on float series and was
+    the bottleneck in walk-forward backtests over large universes."""
+    vals = list(vals)
+    n = len(vals)
+    if n == 0:
+        return 0.0
+    mean = math.fsum(vals) / n
+    return math.sqrt(math.fsum((v - mean) * (v - mean) for v in vals) / n)
+
 HORIZONS = (1, 7, 30, 90)
 MAX_HORIZON = max(HORIZONS)
 MODEL_VERSION = "v6-shrinkage-horizon-weights"
@@ -97,7 +109,7 @@ def _model_paths(closes, horizon=MAX_HORIZON):
     logs = [math.log(c) for c in window]
     rets = _log_returns(window)
     last_log = logs[-1]
-    sigma = statistics.pstdev(rets) if len(rets) > 1 else 0.02
+    sigma = _pstdev(rets) if len(rets) > 1 else 0.02
     if sigma <= 0:
         sigma = 0.02
     paths = {}
@@ -239,7 +251,7 @@ def monte_carlo_fan(closes, days=90, paths=200, seed=1234):
     if len(rets) < 60:
         raise ValueError("Insufficient history for Monte Carlo fan")
     mu = _mean(rets)
-    sigma = statistics.pstdev(rets) or 0.02
+    sigma = _pstdev(rets) or 0.02
     rng = _random.Random(seed)
     last = float(closes[-1])
     sims = [[last] for _ in range(paths)]
@@ -310,8 +322,8 @@ def _predict_symbol_uncached(symbol, closes, current_price=None, quote=None):
 
     last = closes[-1]
     rets = _log_returns(closes)
-    sigma_daily = statistics.pstdev(rets[-252:]) or 0.02
-    vol30 = statistics.pstdev(rets[-30:]) if len(rets) >= 30 else sigma_daily
+    sigma_daily = _pstdev(rets[-252:]) or 0.02
+    vol30 = _pstdev(rets[-30:]) if len(rets) >= 30 else sigma_daily
     rmse30_frac = ens_rmse_pct / 100.0
 
     def _bucket(day):  # nearest modelled horizon for a given forecast day
@@ -366,7 +378,7 @@ def _predict_symbol_uncached(symbol, closes, current_price=None, quote=None):
     rsi = _rsi(closes)
     # Volatility regime: percentile of current 20d realized vol within its
     # own last-year distribution of rolling 20d vols.
-    _rv = [statistics.pstdev(rets[i - 20:i])
+    _rv = [_pstdev(rets[i - 20:i])
            for i in range(20, len(rets))][-252:]
     vol_pctile = (round(sum(1 for v in _rv if v <= _rv[-1]) / len(_rv) * 100, 1)
                   if _rv else None)
