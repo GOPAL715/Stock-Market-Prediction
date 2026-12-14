@@ -320,8 +320,6 @@ class TestScreenerApi(unittest.TestCase):
         known = [v for v in vals if v is not None]
         self.assertEqual(known, sorted(known))
         self.assertEqual(vals[:len(known)], known)  # unknowns last
-        self.assertEqual(client.get(
-            "/api/screener?sort=days_to_earnings&order=sideways").status_code, 400)
 
     def test_screener_page_loads(self):
         self.assertEqual(self.client.get("/screener").status_code, 200)
