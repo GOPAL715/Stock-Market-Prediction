@@ -3,7 +3,7 @@ const symbol = location.pathname.split("/").pop();
 const fmt = (n, cur) =>
   new Intl.NumberFormat("en", { style: "currency", currency: cur || "USD", maximumFractionDigits: 2 }).format(n);
 const sign = (n) => (n >= 0 ? "+" : "") + n.toFixed(2);
-let range = "1M", quote = null, forecastPath = [], fanData = [], earnDaysTo = null, divDaysTo = null, earnDates = [], earnTickColors = {};
+let range = "1M", quote = null, forecastPath = [], fanData = [], earnDaysTo = null, divDaysTo = null, earnDates = [], earnTickColors = {}, replayIdx = null;
 let chartType = "line";
 
 function smaValues(closes, period) {
@@ -145,7 +145,22 @@ function drawIndicator(canvas, lines, range) {
 async function loadChart() {
   // Always OHLC: line mode uses closes (+volume subplot), candles use full bars.
   const agg = range === "1D" ? "day" : document.querySelector("#aggSelect").value;
-  const { series } = await (await fetch(`/api/stocks/${symbol}/history?range=${range}&format=ohlc&agg=${agg}`)).json();
+  let { series } = await (await fetch(`/api/stocks/${symbol}/history?range=${range}&format=ohlc&agg=${agg}`)).json();
+  const replayOn = document.querySelector("#replayToggle")?.checked;
+  const fullLen = series.length;
+  let replayActive = false;
+  if (replayOn && fullLen > 1) {
+    if (replayIdx == null || replayIdx >= fullLen) replayIdx = fullLen - 1;
+    replayActive = replayIdx < fullLen - 1;
+    series = series.slice(0, replayIdx + 1);
+  } else {
+    replayIdx = null;
+  }
+  const slider = document.querySelector("#replayRange");
+  slider.max = Math.max(0, fullLen - 1);
+  slider.value = replayIdx ?? fullLen - 1;
+  document.querySelector("#replayLabel").textContent = replayOn && series.length
+    ? series[series.length - 1].date : "";
   const closes = series.map((p) => p.close);
   const smaLines = [];
   if (document.querySelector("#sma50Toggle")?.checked)
@@ -173,8 +188,8 @@ async function loadChart() {
   if (chartType === "candles") {
     drawCandles(canvas, series, hover, smaLines, pastTicks, logScale);
   } else {
-    const fc = range === "1D" ? null : forecastPath.slice(0, 30);
-    const fan = (range !== "1D" && document.querySelector("#fanToggle")?.checked)
+    const fc = (range === "1D" || replayActive) ? null : forecastPath.slice(0, 30);
+    const fan = (range !== "1D" && !replayActive && document.querySelector("#fanToggle")?.checked)
       ? fanData.slice(0, 30) : null;
     const markers = [...pastTicks];
     if (fc && earnDaysTo != null && earnDaysTo >= 0)
@@ -241,6 +256,22 @@ document.querySelector("#indRsiToggle").addEventListener("change", loadChart);
 document.querySelector("#indMacdToggle").addEventListener("change", loadChart);
 ["emaToggle", "bbToggle", "vwapToggle", "logToggle", "indStochToggle", "indAtrToggle"]
   .forEach((id) => document.querySelector("#" + id).addEventListener("change", loadChart));
+document.querySelector("#replayToggle").addEventListener("change", loadChart);
+document.querySelector("#replayRange").addEventListener("input", (e) => {
+  replayIdx = parseInt(e.target.value, 10);
+  document.querySelector("#replayToggle").checked = true;
+  loadChart();
+});
+const replayStep = (d) => {
+  const slider = document.querySelector("#replayRange");
+  const max = parseInt(slider.max, 10) || 0;
+  const cur = replayIdx ?? max;
+  replayIdx = Math.min(max, Math.max(0, cur + d));
+  document.querySelector("#replayToggle").checked = true;
+  loadChart();
+};
+document.querySelector("#replayPrev").addEventListener("click", () => replayStep(-1));
+document.querySelector("#replayNext").addEventListener("click", () => replayStep(1));
 async function loadPrediction() {
   const p = await (await fetch(`/api/stocks/${symbol}/prediction`)).json();
   forecastPath = p.forecast_path || [];
