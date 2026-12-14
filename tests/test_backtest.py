@@ -320,6 +320,29 @@ class TestBacktestApi(unittest.TestCase):
             "/api/stocks/NOPE/backtest/optimize").status_code, 404)
 
 
+class TestIntradayBacktest(unittest.TestCase):
+    def setUp(self):
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        self.client = create_app(db_path=f.name, market=MarketEngine(),
+                                 start_live=False, auth_required=False).test_client()
+
+    def test_intraday_endpoint(self):
+        data = self.client.get(
+            "/api/stocks/AAPL/backtest/intraday?interval=15m&days=3"
+            "&strategy=sma&fast=5&slow=20").get_json()
+        self.assertEqual(data["interval"], "15m")
+        self.assertEqual(data["bars"], 78)  # 26 bars/day x 3 days (simulated)
+        self.assertIn("final_value", data)
+        self.assertEqual(data["strategy"], "sma")
+        self.assertEqual(self.client.get(
+            "/api/stocks/AAPL/backtest/intraday?interval=3m").status_code, 400)
+        self.assertEqual(self.client.get(
+            "/api/stocks/AAPL/backtest/intraday?days=99").status_code, 400)
+        self.assertEqual(self.client.get(
+            "/api/stocks/NOPE/backtest/intraday").status_code, 404)
+
+
 class TestPortfolioBacktest(unittest.TestCase):
     def test_portfolio_backtest_endpoint(self):
         f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)

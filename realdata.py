@@ -200,6 +200,41 @@ def fetch_intraday(symbol_currency):
     return out
 
 
+def fetch_intraday_range(symbol_currency, interval="15m", days=5):
+    """Intraday bars over the last `days` calendar days at `interval`.
+    Returns {symbol: [{date: 'YYYY-MM-DDTHH:MM', open, high, low, close, volume}]}."""
+    import yfinance as yf  # lazy
+
+    if interval not in ("1m", "5m", "15m", "30m", "60m"):
+        interval = "15m"
+    days = max(1, min(30, int(days)))
+    out = {}
+    for symbol, currency in symbol_currency.items():
+        ticker = yahoo_symbol(symbol, currency)
+        try:
+            frame = yf.Ticker(ticker).history(period=f"{days}d", interval=interval,
+                                                auto_adjust=False, prepost=True)
+        except Exception:
+            continue
+        if frame is None or len(frame) == 0:
+            continue
+        frame = frame.dropna(subset=["Close"])
+        rows = []
+        for idx, row in frame.iterrows():
+            close = _num(row, "Close", None)
+            if close is None:
+                continue
+            rows.append({
+                "date": idx.strftime("%Y-%m-%dT%H:%M"),
+                "open": _num(row, "Open", close), "high": _num(row, "High", close),
+                "low": _num(row, "Low", close), "close": close,
+                "volume": int(_num(row, "Volume", 0) or 0),
+            })
+        if rows:
+            out[symbol.upper()] = rows
+    return out
+
+
 def fetch_all_daily(symbol_currency, period=PERIOD):
     """Batch-download daily OHLCV for {symbol: currency}.
 

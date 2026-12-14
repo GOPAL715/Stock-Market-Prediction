@@ -419,12 +419,8 @@ function drawMonthlyReturns(canvas, equity) {
   }
 }
 
-async function loadBacktest() {
-  const data = Object.fromEntries(new FormData(document.querySelector("#backtestForm")));
-  const res = await fetch(`/api/stocks/${symbol}/backtest?fast=${data.fast}&slow=${data.slow}&fee=${data.fee}&strategy=${data.strategy || "sma"}&slippage=${data.slippage ?? 0}`);
-  const bt = await res.json();
+function renderBtStats(bt) {
   const stats = document.querySelector("#backtestStats");
-  if (!res.ok) { stats.innerHTML = `<p class="down">${bt.error}</p>`; return; }
   const card = (k, v) => `<div class="card"><h3>${k}</h3><div class="value">${v}</div></div>`;
   stats.innerHTML = [
     card("Final value (from 100)", bt.final_value),
@@ -437,9 +433,28 @@ async function loadBacktest() {
     ...(bt.sharpe_ratio != null ? [card("Sharpe / Sortino",
       `${bt.sharpe_ratio}${bt.sortino_ratio != null ? ` / ${bt.sortino_ratio}` : ""}${bt.cagr_pct != null && bt.max_drawdown_pct < 0 ? ` <small>(Calmar ${(bt.cagr_pct / Math.abs(bt.max_drawdown_pct)).toFixed(2)})</small>` : ""}`)] : []),
   ].join("");
+}
+
+async function loadBacktest() {
+  const data = Object.fromEntries(new FormData(document.querySelector("#backtestForm")));
+  const res = await fetch(`/api/stocks/${symbol}/backtest?fast=${data.fast}&slow=${data.slow}&fee=${data.fee}&strategy=${data.strategy || "sma"}&slippage=${data.slippage ?? 0}`);
+  const bt = await res.json();
+  if (!res.ok) { document.querySelector("#backtestStats").innerHTML = `<p class="down">${bt.error}</p>`; return; }
+  renderBtStats(bt);
   drawEquity(document.querySelector("#btChart"), bt.equity);
   drawMonthlyReturns(document.querySelector("#btMonthly"), bt.equity);
 }
+document.querySelector("#intraBtBtn").addEventListener("click", async () => {
+  const data = Object.fromEntries(new FormData(document.querySelector("#backtestForm")));
+  const interval = document.querySelector("#intraInterval").value;
+  const res = await fetch(`/api/stocks/${symbol}/backtest/intraday?interval=${interval}&days=5&fast=${data.fast}&slow=${data.slow}&fee=${data.fee}&strategy=${data.strategy || "sma"}&slippage=${data.slippage ?? 0}`);
+  const bt = await res.json();
+  const stats = document.querySelector("#backtestStats");
+  if (!res.ok) { stats.innerHTML = `<p class="down">${bt.error}</p>`; return; }
+  renderBtStats(bt);
+  drawEquity(document.querySelector("#btChart"), bt.equity);
+  drawMonthlyReturns(document.querySelector("#btMonthly"), bt.equity);
+});
 document.querySelector("#backtestForm").addEventListener("submit", (e) => {
   e.preventDefault(); loadBacktest();
 });

@@ -649,6 +649,62 @@ class MarketEngine:
             self._intraday_at[symbol] = now
         return rows
 
+    def intraday_series(self, symbol, interval="15m", days=5):
+        """Intraday bars for the last `days` sessions at `interval`
+        (1m/5m/15m/30m/60m): real fetch when available, else a deterministic
+        simulated walk between daily closes (offline/testing)."""
+        symbol = symbol.upper()
+        if interval not in ("1m", "5m", "15m", "30m", "60m"):
+            interval = "15m"
+        try:
+            days = max(1, min(30, int(days)))
+        except (TypeError, ValueError):
+            days = 5
+        if symbol in self._real_symbols:
+            from realdata import fetch_intraday_range
+
+            fetcher = self._intraday_fetcher or fetch_intraday_range
+            try:
+                try:
+                    data = fetcher({symbol: UNIVERSE[symbol][2]},
+                                   interval=interval, days=days) or {}
+                except TypeError:
+                    data = fetcher({symbol: UNIVERSE[symbol][2]}) or {}
+            except Exception:
+                data = {}
+            rows = data.get(symbol)
+            if rows:
+                return rows
+        dated = self.dated_closes(symbol) or []
+        if not dated:
+            return []
+        steps_map = {"1m": 375, "5m": 78, "15m": 26, "30m": 13, "60m": 7}
+        mins_map = {"1m": 1, "5m": 5, "15m": 15, "30m": 30, "60m": 60}
+        steps, step_min = steps_map[interval], mins_map[interval]
+        vol = UNIVERSE[symbol][4]
+        rows = []
+        window = dated[-days:]
+        prev_close = window[0][1]
+        for date_str, close in window:
+            rng = random.Random(_seed(symbol + date_str))
+            prev_px = prev_close
+            for i in range(1, steps + 1):
+                frac = i / steps
+                px = prev_close + (close - prev_close) * frac
+                if i < steps:
+                    px *= math.exp(rng.gauss(0, vol * 0.15))
+                mins = 9 * 60 + 30 + i * step_min
+                rows.append({
+                    "date": f"{date_str}T{mins // 60:02d}:{mins % 60:02d}",
+                    "open": round(float(prev_px), 4),
+                    "high": round(float(max(px, prev_px)), 4),
+                    "low": round(float(min(px, prev_px)), 4),
+                    "close": round(float(px), 4), "volume": 0,
+                })
+                prev_px = px
+            prev_close = close
+        return rows
+
     def history(self, symbol, range_name="1M"):
         """Series of {date, close} for a range: 1D, 1W, 1M, 6M, 1Y, 5Y."""
         symbol = symbol.upper()

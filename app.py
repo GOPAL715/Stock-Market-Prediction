@@ -3215,12 +3215,13 @@ def create_app(db_path=None, market=None, start_live=True,
             return None, (jsonify(error="fee must be between 0 and 5 (%)"), 400)
         return (fast, slow, fee), None
 
-    def _run_backtest(sym_upper, get):
+    def _run_backtest(sym_upper, get, dated=None):
         """(result, error_response) — shared by GET backtest and save."""
         strategy = (get("strategy") or "sma").lower()
         if strategy not in {"sma", "rsi", "macd", "bollinger"}:
             return None, (jsonify(error="strategy must be sma, rsi, macd or bollinger"), 400)
-        dated = market.dated_closes(sym_upper)
+        if dated is None:
+            dated = market.dated_closes(sym_upper)
         try:
             slip = float(get("slippage", 0) or 0)
         except (TypeError, ValueError):
@@ -3295,6 +3296,29 @@ def create_app(db_path=None, market=None, start_live=True,
         if err:
             return err
         return jsonify(symbol=symbol.upper(), **result)
+
+    @app.get("/api/stocks/<symbol>/backtest/intraday")
+    def api_backtest_intraday(symbol):
+        if not market.has(sym := symbol.upper()):
+            return jsonify(error="Unknown symbol"), 404
+        interval = (request.args.get("interval") or "15m").lower()
+        if interval not in {"1m", "5m", "15m", "30m", "60m"}:
+            return jsonify(error="interval must be 1m, 5m, 15m, 30m or 60m"), 400
+        try:
+            days = int(request.args.get("days", 5))
+        except (TypeError, ValueError):
+            return jsonify(error="days must be a number"), 400
+        if not 1 <= days <= 30:
+            return jsonify(error="days must be between 1 and 30"), 400
+        bars = market.intraday_series(sym, interval, days)
+        if not bars:
+            return jsonify(error="Intraday data unavailable"), 502
+        dated = [(b["date"], float(b["close"])) for b in bars]
+        result, err = _run_backtest(sym, request.args.get, dated=dated)
+        if err:
+            return err
+        return jsonify(symbol=sym, interval=interval, days=days,
+                       bars=len(dated), **result)
 
     @app.post("/api/stocks/<symbol>/backtest/save")
     def api_backtest_save(symbol):
@@ -3734,7 +3758,8 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Predictions", "GET", "/api/predictions?market=&horizon=", "Forecasts for all stocks"),
         ("Predictions", "GET", "/api/stocks/<symbol>/prediction-history?horizon=", "Logged forecast history for a symbol"),
         ("Predictions", "GET", "/api/screener?...", "Filter by signal/RSI/sector/fundamentals/earnings"),
-        ("Predictions", "GET", "/api/stocks/<symbol>/backtest?fast=&slow=&fee=&strategy=", "SMA / RSI / MACD backtest strategies"),
+        ("Predictions", "GET", "/api/stocks/<symbol>/backtest?fast=&slow=&fee=&strategy=", "SMA / RSI / MACD / Bollinger backtest strategies"),
+        ("Predictions", "GET", "/api/stocks/<symbol>/backtest/intraday?interval=&days=", "Strategy backtest on intraday bars"),
         ("Predictions", "POST", "/api/stocks/<symbol>/backtest/save", "Run and save a backtest"),
         ("Predictions", "GET", "/api/backtests", "List saved backtests"),
         ("Predictions", "DELETE", "/api/backtests/<int:bid>", "Delete saved backtest"),

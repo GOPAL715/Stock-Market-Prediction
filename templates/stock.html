@@ -129,6 +129,13 @@
   <button type="button" id="saveBacktestBtn">Save run</button>
   <button type="button" id="btShareBtn">Copy share link</button>
   <span id="btShareMsg" class="muted"></span>
+  <label>Intraday <select id="intraInterval">
+    <option value="5m">5m</option>
+    <option value="15m" selected>15m</option>
+    <option value="30m">30m</option>
+    <option value="60m">60m</option>
+  </select></label>
+  <button type="button" id="intraBtBtn">Run intraday backtest</button>
 </form>
 <div id="savedBacktests" class="muted"></div>
 <div id="optResults"></div>
