@@ -52,6 +52,128 @@ function _drawVolume(ctx, series, xCenter, barW, top, bottom) {
   });
 }
 
+/* Minimal formula evaluator for custom indicators. Grammar:
+   expr := term (('+'|'-') term)*; term := factor (('*'|'/') factor)*;
+   factor := number | field | fn(args) | '(' expr ')' | '-' factor.
+   Fields: open high low close volume. Functions: sma(x,n), ema(x,n), abs(x).
+   Values are per-bar arrays; scalars broadcast. No eval() — CSP-safe. */
+function evalFormula(expr, series) {
+  const src = String(expr || "").trim();
+  if (!src || src.length > 200) throw new Error("formula too long");
+  const n = series.length;
+  const fields = {
+    open: series.map((p) => p.open ?? p.close), high: series.map((p) => p.high ?? p.close),
+    low: series.map((p) => p.low ?? p.close), close: series.map((p) => p.close),
+    volume: series.map((p) => p.volume || 0),
+  };
+  const toks = [];
+  let i = 0;
+  while (i < src.length) {
+    const ch = src[i];
+    if (ch === " " || ch === "\t") { i++; continue; }
+    if ("+-*/(),".includes(ch)) { toks.push({ t: ch }); i++; continue; }
+    if (/[0-9.]/.test(ch)) {
+      let j = i;
+      while (j < src.length && /[0-9.]/.test(src[j])) j++;
+      const v = parseFloat(src.slice(i, j));
+      if (!Number.isFinite(v)) throw new Error("bad number");
+      toks.push({ t: "num", v }); i = j; continue;
+    }
+    if (/[A-Za-z_]/.test(ch)) {
+      let j = i;
+      while (j < src.length && /[A-Za-z0-9_]/.test(src[j])) j++;
+      toks.push({ t: "id", v: src.slice(i, j).toLowerCase() }); i = j; continue;
+    }
+    throw new Error(`unexpected character: ${ch}`);
+  }
+  let pos = 0;
+  const peek = () => toks[pos];
+  const asArr = (v) => (Array.isArray(v) ? v : new Array(n).fill(v));
+  const binop = (a, b, f) => {
+    const A = asArr(a), B = asArr(b), out = new Array(n).fill(null);
+    for (let k = 0; k < n; k++) {
+      if (A[k] == null || B[k] == null) continue;
+      const r = f(A[k], B[k]);
+      out[k] = Number.isFinite(r) ? r : null;
+    }
+    return out;
+  };
+  const smaArr = (arr, period) => arr.map((_, k) => {
+    if (k + 1 < period) return null;
+    let s = 0;
+    for (let j = k - period + 1; j <= k; j++) { if (arr[j] == null) return null; s += arr[j]; }
+    return s / period;
+  });
+  const emaArr = (arr, period) => {
+    const kk = 2 / (period + 1);
+    const out = new Array(n).fill(null);
+    let seed = null, cnt = 0, sum = 0;
+    arr.forEach((v, k) => {
+      if (v == null) return;
+      if (seed === null) { sum += v; cnt++; if (cnt === period) { seed = sum / period; out[k] = seed; } }
+      else { seed = v * kk + seed * (1 - kk); out[k] = seed; }
+    });
+    return out;
+  };
+  function parseExpr() {
+    let left = parseTerm();
+    while (peek() && (peek().t === "+" || peek().t === "-")) {
+      const op = toks[pos++].t;
+      const right = parseTerm();
+      left = binop(left, right, op === "+" ? (a, b) => a + b : (a, b) => a - b);
+    }
+    return left;
+  }
+  function parseTerm() {
+    let left = parseFactor();
+    while (peek() && (peek().t === "*" || peek().t === "/")) {
+      const op = toks[pos++].t;
+      const right = parseFactor();
+      left = binop(left, right, op === "*" ? (a, b) => a * b : (a, b) => (b === 0 ? NaN : a / b));
+    }
+    return left;
+  }
+  function parseFactor() {
+    const tk = peek();
+    if (!tk) throw new Error("unexpected end of formula");
+    if (tk.t === "-") { pos++; return binop(parseFactor(), -1, (a, b) => a * b); }
+    if (tk.t === "(") {
+      pos++; const v = parseExpr();
+      if (!peek() || peek().t !== ")") throw new Error("missing )");
+      pos++; return v;
+    }
+    if (tk.t === "num") { pos++; return tk.v; }
+    if (tk.t === "id") {
+      pos++;
+      if (peek() && peek().t === "(") {
+        pos++;
+        const args = [];
+        if (!(peek() && peek().t === ")")) {
+          args.push(parseExpr());
+          while (peek() && peek().t === ",") { pos++; args.push(parseExpr()); }
+        }
+        if (!peek() || peek().t !== ")") throw new Error("missing )");
+        pos++;
+        const fn = tk.v;
+        if (!Array.isArray(args[0])) throw new Error("function needs a series");
+        if (fn === "abs") return asArr(args[0]).map((v) => (v == null ? null : Math.abs(v)));
+        const per = args[1];
+        if (typeof per !== "number" || !Number.isInteger(per) || per < 1 || per > 500)
+          throw new Error("period must be an integer 1..500");
+        if (fn === "sma") return smaArr(asArr(args[0]), per);
+        if (fn === "ema") return emaArr(asArr(args[0]), per);
+        throw new Error(`unknown function: ${fn}`);
+      }
+      if (!(tk.v in fields)) throw new Error(`unknown field: ${tk.v}`);
+      return fields[tk.v];
+    }
+    throw new Error(`unexpected token: ${tk.t}`);
+  }
+  const result = parseExpr();
+  if (pos < toks.length) throw new Error("trailing characters in formula");
+  return asArr(result);
+}
+
 function drawChart(canvas, series, onHover, forecast, smaLines, fan, markers, logScale) {
   const ctx = canvas.getContext("2d");
   const W = canvas.width, H = canvas.height;

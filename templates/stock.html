@@ -37,6 +37,9 @@
   <input type="range" id="replayRange" min="0" max="100" value="100" style="width:10rem" aria-label="Replay position">
   <button type="button" id="replayNext" title="Step forward">›</button>
   <span id="replayLabel" class="muted"></span>
+  <input id="cstmFormula" placeholder="custom: close / sma(close,50)" size="26" aria-label="Custom indicator formula">
+  <button type="button" id="cstmPlot">Plot</button>
+  <span id="cstmMsg" class="muted"></span>
 </div>
 <canvas id="chart" width="1000" height="380" role="img" aria-label="Price chart"></canvas>
 <p class="muted">Top ticks mark past earnings days (green = EPS beat, red = miss); dashed lines mark upcoming earnings / ex-dividend in the forecast.</p>

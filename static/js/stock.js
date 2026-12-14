@@ -3,7 +3,7 @@ const symbol = location.pathname.split("/").pop();
 const fmt = (n, cur) =>
   new Intl.NumberFormat("en", { style: "currency", currency: cur || "USD", maximumFractionDigits: 2 }).format(n);
 const sign = (n) => (n >= 0 ? "+" : "") + n.toFixed(2);
-let range = "1M", quote = null, forecastPath = [], fanData = [], earnDaysTo = null, divDaysTo = null, earnDates = [], earnTickColors = {}, replayIdx = null;
+let range = "1M", quote = null, forecastPath = [], fanData = [], earnDaysTo = null, divDaysTo = null, earnDates = [], earnTickColors = {}, replayIdx = null, customExpr = null;
 let chartType = "line";
 
 function smaValues(closes, period) {
@@ -176,6 +176,11 @@ async function loadChart() {
   }
   if (document.querySelector("#vwapToggle")?.checked)
     smaLines.push({ values: vwapValues(series), color: "#f778ba", label: "VWAP" });
+  if (customExpr) {
+    try {
+      smaLines.push({ values: evalFormula(customExpr, series), color: "#f778ba", label: customExpr.slice(0, 22) });
+    } catch { /* error already reported at plot time */ }
+  }
   const logScale = !!document.querySelector("#logToggle")?.checked;
   const hover = (p) => { document.querySelector("#tooltip").textContent = !p ? "" :
     p.open !== undefined
@@ -272,6 +277,21 @@ const replayStep = (d) => {
 };
 document.querySelector("#replayPrev").addEventListener("click", () => replayStep(-1));
 document.querySelector("#replayNext").addEventListener("click", () => replayStep(1));
+document.querySelector("#cstmPlot").addEventListener("click", async () => {
+  const msg = document.querySelector("#cstmMsg");
+  const expr = document.querySelector("#cstmFormula").value.trim();
+  if (!expr) { customExpr = null; msg.textContent = ""; loadChart(); return; }
+  try {
+    const { series } = await (await fetch(`/api/stocks/${symbol}/history?range=${range}&format=ohlc`)).json();
+    evalFormula(expr, series);  // validate before plotting
+    customExpr = expr;
+    msg.textContent = "";
+  } catch (err) {
+    customExpr = null;
+    msg.textContent = err.message;
+  }
+  loadChart();
+});
 async function loadPrediction() {
   const p = await (await fetch(`/api/stocks/${symbol}/prediction`)).json();
   forecastPath = p.forecast_path || [];
