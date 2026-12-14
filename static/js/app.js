@@ -28,7 +28,7 @@ async function load() {
   let rows = await (await fetch(url)).json();
   if (watchedOnly && mkt !== "ALL") rows = rows.filter((r) => r.country === mkt);
   if (groupFilter) rows = rows.filter((r) => groupFilter.has(r.symbol));
-  $("#rows").innerHTML = rows.length ? "" : "<tr><td colspan='8'>No stocks found.</td></tr>";
+  $("#rows").innerHTML = rows.length ? "" : "<tr><td colspan='9'>No stocks found.</td></tr>";
   for (const r of rows) {
     const tr = document.createElement("tr");
     tr.innerHTML = `
@@ -37,6 +37,7 @@ async function load() {
       <td>${r.name}</td><td>${r.country === "IN" ? "India" : "US"}</td><td>${fmt(r.price, r.currency)}</td>
       <td class="${cls(r.change)}">${sign(r.change)}</td>
       <td class="${cls(r.change_pct)}">${sign(r.change_pct)}%</td>
+      <td>${r.atm_iv_pct == null ? "—" : r.atm_iv_pct + "%"}</td>
       <td><canvas width="110" height="28"></canvas></td>`;
     $("#rows").appendChild(tr);
     sparkline(tr.querySelector("canvas"), r.sparkline, r.change >= 0);

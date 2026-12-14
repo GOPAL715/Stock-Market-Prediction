@@ -34,6 +34,12 @@ class TestOptions(unittest.TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.get_json()["options"]["implied_move_pct"], 3.7)
         self.assertEqual(res.get_json()["options"]["atm_iv_pct"], 42.1)
+        # Market list + single quote carry ATM IV from the options cache.
+        lst = self.client.get("/api/stocks").get_json()
+        aapl_row = next(r for r in lst if r["symbol"] == "AAPL")
+        self.assertEqual(aapl_row["atm_iv_pct"], 42.1)
+        self.assertEqual(
+            self.client.get("/api/stocks/AAPL").get_json()["atm_iv_pct"], 42.1)
         # Prediction payload now carries the implied move.
         p = self.client.get("/api/stocks/AAPL/prediction").get_json()
         self.assertEqual(p["options_implied"]["implied_move_pct"], 3.7)

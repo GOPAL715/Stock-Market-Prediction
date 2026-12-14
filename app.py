@@ -1455,6 +1455,7 @@ def create_app(db_path=None, market=None, start_live=True,
         watched = set(store.watchlist(current_user_id()))
         for row in rows:
             row["watched"] = row["symbol"] in watched
+            row["atm_iv_pct"] = (options_data.get(row["symbol"]) or {}).get("atm_iv_pct")
         return jsonify(rows)
 
     @app.get("/api/stocks/<symbol>")
@@ -1463,6 +1464,7 @@ def create_app(db_path=None, market=None, start_live=True,
         if quote is None:
             return jsonify(error="Unknown symbol"), 404
         quote["watched"] = quote["symbol"] in store.watchlist(current_user_id())
+        quote["atm_iv_pct"] = (options_data.get(quote["symbol"]) or {}).get("atm_iv_pct")
         return jsonify(quote)
 
     @app.get("/api/stocks/<symbol>/history")
@@ -1541,6 +1543,7 @@ def create_app(db_path=None, market=None, start_live=True,
                 "days_to_earnings": (p.get("earnings") or {}).get("days_to"),
                 "directional_accuracy_pct":
                     p["backtest"]["ensemble"]["directional_accuracy_pct"],
+                "atm_iv_pct": (options_data.get(quote["symbol"]) or {}).get("atm_iv_pct"),
             })
         rows.sort(key=lambda r: r["change_pct"], reverse=True)
         return rows
