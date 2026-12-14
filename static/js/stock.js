@@ -5,6 +5,7 @@ const fmt = (n, cur) =>
 const sign = (n) => (n >= 0 ? "+" : "") + n.toFixed(2);
 let range = "1M", quote = null, forecastPath = [], fanData = [], earnDaysTo = null, divDaysTo = null, earnDates = [], earnTickColors = {}, replayIdx = null, customExpr = null;
 let chartType = "line";
+let lastChain = null, sbLegs = [];
 
 function smaValues(closes, period) {
   return closes.map((_, i) => {
@@ -782,6 +783,12 @@ async function loadOptionsChain(expiry) {
       return;
     }
     const chain = d.chain;
+    lastChain = chain;
+    const sbStrikes = [...new Set([...(chain.calls || []), ...(chain.puts || [])].map((r) => r.strike))].sort((a, b) => a - b);
+    document.querySelector("#sbStrike").innerHTML = sbStrikes.map((s) => `<option>${s}</option>`).join("");
+    const atmK = sbStrikes.find((s) => s >= chain.current_price) ?? sbStrikes[sbStrikes.length - 1];
+    if (atmK != null) document.querySelector("#sbStrike").value = String(atmK);
+    drawPayoff();
     const sel = document.querySelector("#optExpiry");
     const cur = sel.value;
     sel.innerHTML = (chain.expiries || []).map((e) =>
@@ -815,6 +822,118 @@ document.querySelector("#ivRefreshBtn").addEventListener("click", async () => {
   msg.textContent = res.ok ? "IV summary refreshed." : "IV summary unavailable from provider.";
   if (res.ok) { loadPrediction(); loadIvHistory(); }
 });
+function sbMid(row) {
+  if (!row) return null;
+  if (row.bid > 0 && row.ask > 0) return (row.bid + row.ask) / 2;
+  return row.last_price || null;
+}
+
+function sbRow(type, strike) {
+  const rows = (type === "call" ? lastChain?.calls : lastChain?.puts) || [];
+  return rows.find((r) => r.strike === strike) || null;
+}
+
+function sbRenderLegs() {
+  const el = document.querySelector("#sbLegs");
+  el.innerHTML = sbLegs.length
+    ? sbLegs.map((l, i) => `${l.side > 0 ? "Buy" : "Sell"} ${l.qty} ${l.type} ${l.strike} @ ${l.premium} <button type="button" data-sbdel="${i}">×</button>`).join(" · ")
+    : "No legs yet — add from the chain above (premiums lock when a leg is added).";
+}
+
+function drawPayoff() {
+  const canvas = document.querySelector("#payoffChart");
+  const stats = document.querySelector("#sbStats");
+  sbRenderLegs();
+  if (!sbLegs.length || !lastChain) { canvas.hidden = true; stats.textContent = ""; return; }
+  const strikes = sbLegs.map((l) => l.strike);
+  const spot = lastChain.current_price;
+  const lo = Math.max(0, Math.min(...strikes, spot) * 0.7);
+  const hi = Math.max(...strikes, spot) * 1.3;
+  const N = 200;
+  const pts = [];
+  for (let i = 0; i <= N; i++) {
+    const s = lo + ((hi - lo) * i) / N;
+    pts.push([s, payoffAt(sbLegs, s)]);
+  }
+  const vals = pts.map((p) => p[1]);
+  const maxP = Math.max(...vals), minP = Math.min(...vals);
+  const slopeR = sbLegs.filter((l) => l.type === "call").reduce((sum, l) => sum + l.side * l.qty, 0);
+  const netDebit = sbLegs.reduce((sum, l) => sum + l.side * l.qty * l.premium, 0);
+  const bes = payoffBreakevens(sbLegs, lo, hi);
+  stats.innerHTML =
+    `Net ${netDebit >= 0 ? "debit" : "credit"} ${fmt(Math.abs(netDebit), quote?.currency)} · ` +
+    `Max profit ${slopeR < 0 ? "unbounded between strikes (sampled max " + fmt(maxP, quote?.currency) + ")" : fmt(maxP, quote?.currency)} · ` +
+    `Max loss ${fmt(minP, quote?.currency)} · Breakeven${bes.length === 1 ? "" : "s"}: ${bes.length ? bes.map((b) => fmt(b, quote?.currency)).join(", ") : "—"}`;
+  canvas.hidden = false;
+  const ctx = canvas.getContext("2d"), W = canvas.width, H = canvas.height;
+  const min = Math.min(0, minP), max = Math.max(0, maxP), span = max - min || 1;
+  const X = (s) => 8 + ((s - lo) / (hi - lo || 1)) * (W - 72);
+  const Y = (v) => 10 + (1 - (v - min) / span) * (H - 36);
+  ctx.clearRect(0, 0, W, H);
+  ctx.strokeStyle = "#2a343f"; ctx.fillStyle = "#8b98a5"; ctx.font = "12px system-ui";
+  ctx.beginPath(); ctx.moveTo(8, Y(0)); ctx.lineTo(W - 64, Y(0)); ctx.stroke();
+  ctx.fillText(lo.toFixed(0), 8, H - 6);
+  ctx.fillText(hi.toFixed(0), W - 64, H - 6);
+  if (spot >= lo && spot <= hi) {
+    ctx.strokeStyle = "#d29922"; ctx.setLineDash([4, 4]);
+    ctx.beginPath(); ctx.moveTo(X(spot), 10); ctx.lineTo(X(spot), H - 26); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = "#d29922"; ctx.fillText("spot", X(spot) + 4, 20);
+  }
+  ctx.beginPath();
+  pts.forEach(([s, v], i) => (i ? ctx.lineTo(X(s), Y(v)) : ctx.moveTo(X(s), Y(v))));
+  ctx.strokeStyle = "#388bfd"; ctx.lineWidth = 2; ctx.stroke();
+  ctx.fillStyle = "#f85149";
+  for (const b of bes) {
+    ctx.beginPath(); ctx.arc(X(b), Y(0), 4, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.fillStyle = "#8b98a5"; ctx.fillText("profit at expiry (per share × qty)", 12, 20);
+}
+
+function sbAddLeg(side, type, strike, qty) {
+  const row = sbRow(type, strike);
+  const premium = sbMid(row);
+  if (premium == null) return false;
+  sbLegs.push({ side, type, strike, qty, premium: Math.round(premium * 100) / 100 });
+  return true;
+}
+
+document.querySelector("#sbAdd").addEventListener("click", () => {
+  const side = parseInt(document.querySelector("#sbSide").value, 10);
+  const type = document.querySelector("#sbType").value;
+  const strike = parseFloat(document.querySelector("#sbStrike").value);
+  const qty = Math.max(1, parseInt(document.querySelector("#sbQty").value, 10) || 1);
+  if (!sbAddLeg(side, type, strike, qty))
+    document.querySelector("#sbStats").textContent = "No chain price for that strike/type.";
+  drawPayoff();
+});
+document.querySelector("#sbClear").addEventListener("click", () => { sbLegs = []; drawPayoff(); });
+document.querySelector("#sbLegs").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-sbdel]");
+  if (!b) return;
+  sbLegs.splice(parseInt(b.dataset.sbdel, 10), 1);
+  drawPayoff();
+});
+document.querySelectorAll("[data-sbpreset]").forEach((btn) =>
+  btn.addEventListener("click", () => {
+    if (!lastChain) return;
+    const strikes = [...new Set([...(lastChain.calls || []), ...(lastChain.puts || [])]
+      .map((r) => r.strike))].sort((a, b) => a - b);
+    const ai = strikes.findIndex((s) => s >= lastChain.current_price);
+    if (ai < 0) return;
+    const at = (off) => strikes[Math.min(strikes.length - 1, Math.max(0, ai + off))];
+    sbLegs = [];
+    const kind = btn.dataset.sbpreset;
+    if (kind === "longcall") sbAddLeg(1, "call", at(0), 1);
+    else if (kind === "bullspread") { sbAddLeg(1, "call", at(0), 1); sbAddLeg(-1, "call", at(2), 1); }
+    else if (kind === "straddle") { sbAddLeg(1, "call", at(0), 1); sbAddLeg(1, "put", at(0), 1); }
+    else if (kind === "ironcondor") {
+      sbAddLeg(1, "put", at(-3), 1); sbAddLeg(-1, "put", at(-1), 1);
+      sbAddLeg(-1, "call", at(1), 1); sbAddLeg(1, "call", at(3), 1);
+    }
+    drawPayoff();
+  }));
+
 document.querySelector("#optExpiry").addEventListener("change", (e) => loadOptionsChain(e.target.value));
 document.querySelector("#optRefreshBtn").addEventListener("click", async () => {
   const expiry = document.querySelector("#optExpiry").value;

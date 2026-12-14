@@ -72,6 +72,25 @@
   <canvas id="ivChart" width="1000" height="180" role="img" aria-label="Implied volatility history chart"></canvas>
 </div>
 
+<h3>Options strategy builder (payoff at expiry)</h3>
+<div class="toolbar">
+  <select id="sbSide" aria-label="Side"><option value="1">Buy</option><option value="-1">Sell</option></select>
+  <select id="sbType" aria-label="Type"><option value="call">Call</option><option value="put">Put</option></select>
+  <select id="sbStrike" aria-label="Strike"></select>
+  <input id="sbQty" type="number" value="1" min="1" max="100" style="width:4rem" aria-label="Quantity">
+  <button type="button" id="sbAdd">Add leg</button>
+  <button type="button" id="sbClear">Clear</button>
+  <span>Presets:</span>
+  <button type="button" data-sbpreset="longcall">Long call</button>
+  <button type="button" data-sbpreset="bullspread">Bull call spread</button>
+  <button type="button" data-sbpreset="straddle">Straddle</button>
+  <button type="button" data-sbpreset="ironcondor">Iron condor</button>
+</div>
+<div id="sbLegs" class="muted">No legs yet — add from the chain above (premiums lock when a leg is added).</div>
+<canvas id="payoffChart" width="1000" height="260" hidden role="img" aria-label="Strategy payoff chart"></canvas>
+<p id="sbStats" class="muted"></p>
+<p class="muted">Payoff at expiry from chain mid/last premiums; ignores fees, dividends, and early exercise. Educational, not advice.</p>
+
 <h2>Most correlated peers</h2>
 <div id="peersPanel"><p class="muted">Loading…</p></div>
 

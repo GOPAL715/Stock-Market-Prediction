@@ -174,6 +174,39 @@ function evalFormula(expr, series) {
   return asArr(result);
 }
 
+/* Options strategy payoff at expiry. Legs: {side:+1 buy/-1 sell,
+   type:'call'|'put', strike, qty, premium (per-share price paid/received)}. */
+function payoffAt(legs, spot) {
+  let p = 0;
+  for (const leg of legs || []) {
+    const intrinsic = leg.type === "call"
+      ? Math.max(spot - leg.strike, 0) : Math.max(leg.strike - spot, 0);
+    p += leg.side * leg.qty * (intrinsic - leg.premium);
+  }
+  return p;
+}
+
+function payoffBreakevens(legs, lo, hi) {
+  const roots = [];
+  const N = 400;
+  let prevS = lo, prevP = payoffAt(legs, lo);
+  for (let i = 1; i <= N; i++) {
+    const s = lo + ((hi - lo) * i) / N;
+    const p = payoffAt(legs, s);
+    if (prevP === 0) roots.push(prevS);
+    else if (p === 0 || prevP * p < 0) {
+      let a = prevS, b = s, fa = prevP;
+      for (let k = 0; k < 50; k++) {
+        const m = (a + b) / 2, fm = payoffAt(legs, m);
+        if (fa * fm <= 0) b = m; else { a = m; fa = fm; }
+      }
+      roots.push((a + b) / 2);
+    }
+    prevS = s; prevP = p;
+  }
+  return roots;
+}
+
 function drawChart(canvas, series, onHover, forecast, smaLines, fan, markers, logScale) {
   const ctx = canvas.getContext("2d");
   const W = canvas.width, H = canvas.height;
