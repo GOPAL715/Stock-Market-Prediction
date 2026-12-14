@@ -2411,7 +2411,7 @@ def create_app(db_path=None, market=None, start_live=True,
                         "iv_percentile_pct", "earnings_avg_abs_reaction_pct",
                         "earnings_avg_drift5_pct", "last_eps_surprise_pct",
                         "recommendation_mean", "eps_surprise_streak",
-                        "days_to_earnings"}:
+                        "days_to_earnings", "days_to_ex_dividend"}:
             return jsonify(error="sort must be change_pct, price, rsi_14, "
                                  "day_change_pct, market_cap, pe_ratio, "
                                  "sector_relative_change_pct, trend_strength, "
@@ -2419,8 +2419,8 @@ def create_app(db_path=None, market=None, start_live=True,
                                  "news_sentiment, atm_iv_pct, iv_percentile_pct, "
                                  "earnings_avg_abs_reaction_pct, "
                                  "earnings_avg_drift5_pct, last_eps_surprise_pct, "
-                                 "recommendation_mean, eps_surprise_streak or "
-                                 "days_to_earnings"), 400
+                                 "recommendation_mean, eps_surprise_streak, "
+                                 "days_to_earnings or days_to_ex_dividend"), 400
         if min_rsi is not None and not 0 <= min_rsi <= 100:
             return jsonify(error="min_rsi must be between 0 and 100"), 400
         if max_rsi is not None and not 0 <= max_rsi <= 100:
@@ -2613,7 +2613,8 @@ def create_app(db_path=None, market=None, start_live=True,
                     "earnings_avg_drift5_pct",
                     "last_eps_surprise_pct",
                     "recommendation_mean",
-                    "days_to_earnings"}:  # unknowns last
+                    "days_to_earnings",
+                    "days_to_ex_dividend"}:  # unknowns last
             known = [r for r in rows if r[sort] is not None]
             known.sort(key=lambda r: r[sort], reverse=(order != "asc"))
             rows = known + [r for r in rows if r[sort] is None]

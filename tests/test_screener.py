@@ -321,6 +321,31 @@ class TestScreenerApi(unittest.TestCase):
         self.assertEqual(known, sorted(known))
         self.assertEqual(vals[:len(known)], known)  # unknowns last
 
+    def test_days_to_ex_dividend_sort(self):
+        def fake_divs(sc):
+            out = {}
+            if "AAPL" in sc:
+                out["AAPL"] = {"ex_date": (date.today() + timedelta(days=10)).isoformat(),
+                               "payment_date": None, "dividend_rate": 0.26}
+            if "MSFT" in sc:
+                out["MSFT"] = {"ex_date": (date.today() + timedelta(days=2)).isoformat(),
+                               "payment_date": None, "dividend_rate": 3.0}
+            return out
+
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        client = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                            auth_required=False,
+                            dividends_fetcher=fake_divs).test_client()
+        client.post("/api/dividends/refresh?market=US")
+        data = client.get(
+            "/api/screener?sort=days_to_ex_dividend&order=asc").get_json()
+        self.assertEqual(data["results"][0]["symbol"], "MSFT")
+        vals = [r["days_to_ex_dividend"] for r in data["results"]]
+        known = [v for v in vals if v is not None]
+        self.assertEqual(known, sorted(known))
+        self.assertEqual(vals[:len(known)], known)
+
     def test_screener_page_loads(self):
         self.assertEqual(self.client.get("/screener").status_code, 200)
         js = self.client.get("/static/js/screener.js").get_data(as_text=True)
