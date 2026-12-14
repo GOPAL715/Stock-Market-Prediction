@@ -4236,6 +4236,14 @@ def create_app(db_path=None, market=None, start_live=True,
         payload = trending_news(news_data, market, days=days)
         for row in payload["trending"]:
             row["atm_iv_pct"] = (options_data.get(row["symbol"]) or {}).get("atm_iv_pct")
+            row["iv_percentile_pct"] = None
+            if row["atm_iv_pct"] is not None:
+                try:
+                    _st = iv_stats(fundamentals_cache.iv_history(row["symbol"]))
+                    if _st["count"] >= 5:
+                        row["iv_percentile_pct"] = _st["iv_percentile_pct"]
+                except Exception:
+                    pass
         return jsonify(**payload)
 
     @app.post("/api/news/refresh-all")

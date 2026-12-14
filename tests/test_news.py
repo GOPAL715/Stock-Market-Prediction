@@ -68,6 +68,7 @@ class TestNews(unittest.TestCase):
         data = self.client.get("/api/trending-news?days=30").get_json()
         self.assertTrue(any(r["symbol"] == "AAPL" for r in data["trending"]))
         self.assertTrue(all("atm_iv_pct" in r for r in data["trending"]))
+        self.assertTrue(all("iv_percentile_pct" in r for r in data["trending"]))
         self.assertEqual(self.client.get("/api/trending-news?days=99").status_code, 400)
 
 
