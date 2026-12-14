@@ -24,8 +24,8 @@ class TestCorrelationMatrix(unittest.TestCase):
         c = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
                        auth_required=False).test_client()
         d = c.get("/api/correlations?market=IN").get_json()
-        self.assertEqual(len(d["symbols"]), 19)
-        self.assertEqual(len(d["matrix"]), 19)
+        self.assertEqual(len(d["symbols"]), 200)
+        self.assertEqual(len(d["matrix"]), 200)
         self.assertEqual(c.get("/api/correlations?lookback=10").status_code, 400)
         self.assertEqual(c.get("/correlations").status_code, 200)
 
@@ -41,7 +41,7 @@ class TestBreadth(unittest.TestCase):
         c = create_app(db_path=f.name, market=m, start_live=False,
                        auth_required=False).test_client()
         d = c.get("/api/market-breadth?market=IN").get_json()
-        self.assertEqual(d["symbols"], 19)
+        self.assertEqual(d["symbols"], 200)
         self.assertIn("Finance", d["by_sector"])
         self.assertEqual(c.get("/api/market-breadth?market=XX").status_code, 400)
 
