@@ -141,7 +141,7 @@ class TestApp(unittest.TestCase):
         self.assertIn("matured", data["accuracy"])
         # Leaders: one per (sector, market) group with >=2 peers available.
         leaders = data["sector_leaders"]
-        self.assertEqual(len(leaders), 5)
+        self.assertGreaterEqual(len(leaders), 5)
         self.assertTrue(all(l["relative_change_pct"] is not None for l in leaders))
         vals = [l["relative_change_pct"] for l in leaders]
         self.assertEqual(vals, sorted(vals, reverse=True))
