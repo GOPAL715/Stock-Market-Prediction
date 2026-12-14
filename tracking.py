@@ -185,6 +185,8 @@ def compare_snapshots(prev, cur):
             "prev_signal": p.get("signal"), "curr_signal": c.get("signal"),
             "prev_iv_percentile_pct": p.get("iv_percentile_pct"),
             "curr_iv_percentile_pct": c.get("iv_percentile_pct"),
+            "prev_news_sentiment": p.get("news_sentiment"),
+            "curr_news_sentiment": c.get("news_sentiment"),
         })
     sentiment_changes = []
     for sym in sorted(set(prev_w) & set(cur_w)):

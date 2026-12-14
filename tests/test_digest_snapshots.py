@@ -50,6 +50,8 @@ class TestCompareSnapshots(unittest.TestCase):
         self.assertEqual(out["watchlist"][0]["delta_pct_points"], 1.5)
         self.assertEqual(out["watchlist"][0]["prev_iv_percentile_pct"], 20.0)
         self.assertEqual(out["watchlist"][0]["curr_iv_percentile_pct"], 85.0)
+        self.assertEqual(out["watchlist"][0]["prev_news_sentiment"], 0.1)
+        self.assertEqual(out["watchlist"][0]["curr_news_sentiment"], 0.8)
         self.assertEqual(out["portfolio_by_currency"]["USD"]["delta"], 10.0)
         self.assertEqual(out["accuracy"]["delta_pct_points"], 5.0)
         leaders = {(l["sector"], l["country"]): l for l in out["sector_leaders"]}
