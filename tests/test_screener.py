@@ -57,7 +57,7 @@ class TestScreenerApi(unittest.TestCase):
 
     def test_sector_filter(self):
         data = self.get("sector=Technology").get_json()
-        self.assertEqual(data["count"], 11)
+        self.assertEqual(data["count"], 39)
         self.assertTrue(all(r["sector"] == "Technology" for r in data["results"]))
         india_fin = self.get("sector=Finance&market=IN").get_json()
         self.assertTrue(all(r["country"] == "IN" and r["sector"] == "Finance"
@@ -84,8 +84,8 @@ class TestScreenerApi(unittest.TestCase):
                 self.assertTrue(entry["suppressed"], h)
             else:
                 self.assertNotEqual(entry["signal"], "Inconclusive", h)
-        # Single-name sector/market group -> no relative signal.
-        p2 = self.client.get("/api/stocks/JSWSTEEL/prediction").get_json()
+        # BHARTIARTL has only one Telecom peer (<2) -> no relative signal.
+        p2 = self.client.get("/api/stocks/BHARTIARTL/prediction").get_json()
         self.assertIsNone(p2["sector_relative"])
         # Filter consistency: outperform set from unfiltered == filtered set.
         all_rows = self.get().get_json()["results"]
