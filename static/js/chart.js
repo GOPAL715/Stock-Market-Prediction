@@ -131,10 +131,15 @@ function drawChart(canvas, series, onHover, forecast, smaLines, fan, markers) {
     const xx = x(m.index);
     ctx.strokeStyle = m.color || "#f85149";
     ctx.setLineDash([3, 3]);
-    ctx.beginPath(); ctx.moveTo(xx, PAD.t); ctx.lineTo(xx, mainBottom); ctx.stroke();
+    if (m.tick) {  // historical event: short tick at the top, no label
+      ctx.beginPath(); ctx.moveTo(xx, PAD.t); ctx.lineTo(xx, PAD.t + 9); ctx.stroke();
+    } else {
+      ctx.beginPath(); ctx.moveTo(xx, PAD.t); ctx.lineTo(xx, mainBottom); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = m.color || "#f85149"; ctx.font = "12px system-ui";
+      ctx.fillText(m.label || "", xx + 4, PAD.t + 12);
+    }
     ctx.setLineDash([]);
-    ctx.fillStyle = m.color || "#f85149"; ctx.font = "12px system-ui";
-    ctx.fillText(m.label || "", xx + 4, PAD.t + 12);
   });
 
   canvas.onmousemove = (e) => {
@@ -149,7 +154,7 @@ function drawChart(canvas, series, onHover, forecast, smaLines, fan, markers) {
   canvas.onmouseleave = () => { drawChart(canvas, series, null, fc, smaLines, fan, markers); onHover && onHover(null); };
 }
 
-function drawCandles(canvas, series, onHover, smaLines) {
+function drawCandles(canvas, series, onHover, smaLines, markers) {
   const ctx = canvas.getContext("2d");
   const W = canvas.width, H = canvas.height;
   const lows = series.map((p) => p.low), highs = series.map((p) => p.high);
@@ -179,6 +184,12 @@ function drawCandles(canvas, series, onHover, smaLines) {
 
   _drawSMA(ctx, x, y, smaLines);
 
+  (markers || []).forEach((m) => {
+    if (m.index == null || m.index < 0 || m.index >= series.length) return;
+    ctx.strokeStyle = m.color || "#f85149";
+    ctx.beginPath(); ctx.moveTo(x(m.index), PAD.t); ctx.lineTo(x(m.index), PAD.t + 9); ctx.stroke();
+  });
+
   if (hasVol) {
     ctx.strokeStyle = "#2a343f";
     ctx.beginPath(); ctx.moveTo(PAD.l, mainBottom + 4); ctx.lineTo(W - PAD.r, mainBottom + 4); ctx.stroke();
@@ -188,10 +199,10 @@ function drawCandles(canvas, series, onHover, smaLines) {
   canvas.onmousemove = (e) => {
     const rect = canvas.getBoundingClientRect(), sx = (e.clientX - rect.left) * (W / rect.width);
     const i = Math.max(0, Math.min(series.length - 1, Math.floor((sx - PAD.l) / slot)));
-    drawCandles(canvas, series, onHover, smaLines);
+    drawCandles(canvas, series, onHover, smaLines, markers);
     ctx.beginPath(); ctx.arc(x(i), y(series[i].close), 4, 0, Math.PI * 2);
     ctx.fillStyle = "#e6edf3"; ctx.fill();
     onHover && onHover(series[i]);
   };
-  canvas.onmouseleave = () => { drawCandles(canvas, series, null, smaLines); onHover && onHover(null); };
+  canvas.onmouseleave = () => { drawCandles(canvas, series, null, smaLines, markers); onHover && onHover(null); };
 }

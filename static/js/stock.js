@@ -3,7 +3,7 @@ const symbol = location.pathname.split("/").pop();
 const fmt = (n, cur) =>
   new Intl.NumberFormat("en", { style: "currency", currency: cur || "USD", maximumFractionDigits: 2 }).format(n);
 const sign = (n) => (n >= 0 ? "+" : "") + n.toFixed(2);
-let range = "1M", quote = null, forecastPath = [], fanData = [], earnDaysTo = null, divDaysTo = null;
+let range = "1M", quote = null, forecastPath = [], fanData = [], earnDaysTo = null, divDaysTo = null, earnDates = [];
 let chartType = "line";
 
 function smaValues(closes, period) {
@@ -103,13 +103,16 @@ async function loadChart() {
       ? `${p.date} — O ${fmt(p.open, quote.currency)} H ${fmt(p.high, quote.currency)} L ${fmt(p.low, quote.currency)} C ${fmt(p.close, quote.currency)}`
       : `${p.date} — ${fmt(p.close, quote.currency)}`; };
   const canvas = document.querySelector("#chart");
+  const dateIdx = new Map(series.map((p, i) => [p.date, i]));
+  const pastTicks = earnDates.filter((d) => dateIdx.has(d))
+    .map((d) => ({ index: dateIdx.get(d), tick: true, color: "#f85149" }));
   if (chartType === "candles") {
-    drawCandles(canvas, series, hover, smaLines);
+    drawCandles(canvas, series, hover, smaLines, pastTicks);
   } else {
     const fc = range === "1D" ? null : forecastPath.slice(0, 30);
     const fan = (range !== "1D" && document.querySelector("#fanToggle")?.checked)
       ? fanData.slice(0, 30) : null;
-    const markers = [];
+    const markers = [...pastTicks];
     if (fc && earnDaysTo != null && earnDaysTo >= 0)
       markers.push({ index: series.length + Math.min(earnDaysTo, fc.length), label: `earnings ${earnDaysTo}d`, color: "#f85149" });
     if (fc && divDaysTo != null && divDaysTo >= 0)
@@ -633,6 +636,7 @@ document.querySelector("#optRefreshBtn").addEventListener("click", async () => {
 async function loadEarnEvents() {
   try {
     const d = await (await fetch(`/api/stocks/${symbol}/earnings-events`)).json();
+    earnDates = (d.events || []).map((e) => e.trading_date || e.date).filter(Boolean);
     const surMap = {};
     let streakTxt = "";
     try {
