@@ -91,6 +91,35 @@ async function loadEarnCov() {
       .join("") || "<tr><td colspan='4'>No data.</td></tr>";
   } catch { /* best-effort */ }
 }
+function drawCalChart(canvas, byHorizon) {
+  const entries = Object.entries(byHorizon || {})
+    .filter(([, a]) => a.coverage_pct != null)
+    .sort((a, b) => parseInt(a[0], 10) - parseInt(b[0], 10));
+  canvas.hidden = !entries.length;
+  if (!entries.length) return;
+  const ctx = canvas.getContext("2d"), W = canvas.width, H = canvas.height;
+  const slot = (W - 72) / entries.length;
+  const Y = (v) => 14 + (1 - v / 100) * (H - 44);
+  ctx.clearRect(0, 0, W, H);
+  ctx.strokeStyle = "#2a343f"; ctx.fillStyle = "#8b98a5"; ctx.font = "12px system-ui";
+  [0, 50, 80, 100].forEach((v) => {
+    ctx.beginPath(); ctx.moveTo(8, Y(v)); ctx.lineTo(W - 64, Y(v)); ctx.stroke();
+    ctx.fillText(v + "%", W - 56, Y(v) + 4);
+  });
+  ctx.strokeStyle = "#d29922"; ctx.setLineDash([5, 4]);
+  ctx.beginPath(); ctx.moveTo(8, Y(80)); ctx.lineTo(W - 64, Y(80)); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = "#d29922"; ctx.fillText("target 80%", 12, Y(80) - 6);
+  entries.forEach(([h, a], i) => {
+    const x = 8 + i * slot;
+    ctx.fillStyle = a.coverage_pct >= 70 && a.coverage_pct <= 90
+      ? "rgba(46,160,67,.8)" : "rgba(248,81,73,.8)";
+    ctx.fillRect(x + 2, Y(a.coverage_pct), Math.max(1, slot - 4), Y(0) - Y(a.coverage_pct));
+    ctx.fillStyle = "#8b98a5";
+    ctx.fillText(`${h}d`, x + 2, H - 4);
+  });
+}
+
 async function loadCal() {
   const m = document.querySelector("#marketFilter").value;
   try {
@@ -98,6 +127,7 @@ async function loadCal() {
     document.querySelector("#calRows").innerHTML = Object.entries(d.by_horizon || {})
       .map(([h, a]) => `<tr><td>${h}d</td><td>${a.n}</td><td>${pct(a.coverage_pct)}</td></tr>`)
       .join("") || "<tr><td colspan='3'>No data.</td></tr>";
+    drawCalChart(document.querySelector("#calChart"), d.by_horizon || {});
     const conf = d.by_confidence || {};
     document.querySelector("#calConf").textContent = Object.entries(conf)
       .map(([k, a]) => `${k}: ${pct(a.coverage_pct)} (n=${a.n})`).join(" · ");

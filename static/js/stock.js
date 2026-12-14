@@ -443,6 +443,32 @@ async function loadBacktest() {
 document.querySelector("#backtestForm").addEventListener("submit", (e) => {
   e.preventDefault(); loadBacktest();
 });
+{  // Initialize backtest form from share-link URL params (bt_strategy etc.)
+  const sp = new URLSearchParams(location.search);
+  const form = document.querySelector("#backtestForm");
+  for (const [param, field] of [["bt_strategy", "strategy"], ["bt_fast", "fast"],
+                                ["bt_slow", "slow"], ["bt_fee", "fee"],
+                                ["bt_slippage", "slippage"], ["bt_sort", "optSort"]]) {
+    const v = sp.get(param);
+    if (v != null && form.elements[field]) form.elements[field].value = v;
+  }
+}
+document.querySelector("#btShareBtn").addEventListener("click", async () => {
+  const data = Object.fromEntries(new FormData(document.querySelector("#backtestForm")));
+  const params = new URLSearchParams({
+    bt_strategy: data.strategy || "sma", bt_fast: data.fast, bt_slow: data.slow,
+    bt_fee: data.fee, bt_slippage: data.slippage ?? 0, bt_sort: data.optSort || "return",
+  });
+  const url = `${location.pathname}?${params}`;
+  history.replaceState(null, "", url);
+  const msg = document.querySelector("#btShareMsg");
+  try {
+    await navigator.clipboard.writeText(new URL(url, location.origin).href);
+    msg.textContent = "Share link copied.";
+  } catch {
+    msg.textContent = "Link in address bar — copy it from there.";
+  }
+});
 async function loadSavedBacktests() {
   try {
     const rows = await (await fetch("/api/backtests")).json();
