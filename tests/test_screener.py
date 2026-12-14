@@ -392,6 +392,14 @@ class TestScreenerApi(unittest.TestCase):
         self.assertEqual(aapl["pe_percentile"], 33.3)  # 1 of 3 history values <= 10
         self.assertEqual(data["results"][0]["symbol"], "AAPL")  # only known first
 
+    def test_beta_vol_analyst_sorts(self):
+        for key in ("beta_vs_country", "volatility_percentile", "analyst_count"):
+            data = self.get(f"sort={key}").get_json()
+            vals = [r[key] for r in data["results"]]
+            known = [v for v in vals if v is not None]
+            self.assertEqual(known, sorted(known, reverse=True), key)
+            self.assertEqual(vals[:len(known)], known, key)  # unknowns last
+
     def test_screener_page_loads(self):
         self.assertEqual(self.client.get("/screener").status_code, 200)
         js = self.client.get("/static/js/screener.js").get_data(as_text=True)

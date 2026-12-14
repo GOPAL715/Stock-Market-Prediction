@@ -2414,7 +2414,8 @@ def create_app(db_path=None, market=None, start_live=True,
                         "earnings_avg_drift5_pct", "last_eps_surprise_pct",
                         "recommendation_mean", "eps_surprise_streak",
                         "days_to_earnings", "days_to_ex_dividend",
-                        "dividend_yield", "pe_percentile"}:
+                        "dividend_yield", "pe_percentile", "beta_vs_country",
+                        "volatility_percentile", "analyst_count"}:
             return jsonify(error="sort must be change_pct, price, rsi_14, "
                                  "day_change_pct, market_cap, pe_ratio, "
                                  "sector_relative_change_pct, trend_strength, "
@@ -2424,7 +2425,8 @@ def create_app(db_path=None, market=None, start_live=True,
                                  "earnings_avg_drift5_pct, last_eps_surprise_pct, "
                                  "recommendation_mean, eps_surprise_streak, "
                                  "days_to_earnings, days_to_ex_dividend, "
-                                 "dividend_yield or pe_percentile"), 400
+                                 "dividend_yield, pe_percentile, beta_vs_country, "
+                                 "volatility_percentile or analyst_count"), 400
         if min_rsi is not None and not 0 <= min_rsi <= 100:
             return jsonify(error="min_rsi must be between 0 and 100"), 400
         if max_rsi is not None and not 0 <= max_rsi <= 100:
@@ -2620,7 +2622,8 @@ def create_app(db_path=None, market=None, start_live=True,
                     "days_to_earnings",
                     "days_to_ex_dividend",
                     "dividend_yield",
-                    "pe_percentile"}:  # unknowns last
+                    "pe_percentile", "beta_vs_country",
+                    "volatility_percentile", "analyst_count"}:  # unknowns last
             known = [r for r in rows if r[sort] is not None]
             known.sort(key=lambda r: r[sort], reverse=(order != "asc"))
             rows = known + [r for r in rows if r[sort] is None]
