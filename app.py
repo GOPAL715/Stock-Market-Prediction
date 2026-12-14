@@ -1616,6 +1616,7 @@ def create_app(db_path=None, market=None, start_live=True,
                 "analyst_count": (fund_data.get(sym) or {}).get("analyst_count"),
                 "target_upside_pct": None,
                 "dividend_yield": (fund_data.get(sym) or {}).get("dividend_yield"),
+                "pe_ratio": (fund_data.get(sym) or {}).get("pe_ratio"),
                 "eps_surprise_streak": 0,
                 "nearest_alert": alerts_by_symbol.get(sym),
             }
@@ -2413,7 +2414,7 @@ def create_app(db_path=None, market=None, start_live=True,
                         "earnings_avg_drift5_pct", "last_eps_surprise_pct",
                         "recommendation_mean", "eps_surprise_streak",
                         "days_to_earnings", "days_to_ex_dividend",
-                        "dividend_yield"}:
+                        "dividend_yield", "pe_percentile"}:
             return jsonify(error="sort must be change_pct, price, rsi_14, "
                                  "day_change_pct, market_cap, pe_ratio, "
                                  "sector_relative_change_pct, trend_strength, "
@@ -2422,8 +2423,8 @@ def create_app(db_path=None, market=None, start_live=True,
                                  "earnings_avg_abs_reaction_pct, "
                                  "earnings_avg_drift5_pct, last_eps_surprise_pct, "
                                  "recommendation_mean, eps_surprise_streak, "
-                                 "days_to_earnings, days_to_ex_dividend or "
-                                 "dividend_yield"), 400
+                                 "days_to_earnings, days_to_ex_dividend, "
+                                 "dividend_yield or pe_percentile"), 400
         if min_rsi is not None and not 0 <= min_rsi <= 100:
             return jsonify(error="min_rsi must be between 0 and 100"), 400
         if max_rsi is not None and not 0 <= max_rsi <= 100:
@@ -2618,7 +2619,8 @@ def create_app(db_path=None, market=None, start_live=True,
                     "recommendation_mean",
                     "days_to_earnings",
                     "days_to_ex_dividend",
-                    "dividend_yield"}:  # unknowns last
+                    "dividend_yield",
+                    "pe_percentile"}:  # unknowns last
             known = [r for r in rows if r[sort] is not None]
             known.sort(key=lambda r: r[sort], reverse=(order != "asc"))
             rows = known + [r for r in rows if r[sort] is None]

@@ -366,6 +366,32 @@ class TestScreenerApi(unittest.TestCase):
         known = [v for v in vals if v is not None]
         self.assertEqual(vals[:len(known)], known)
 
+    def test_pe_percentile_sort(self):
+        holder = {"pe": 30.0}
+
+        def fake_fund(sc):
+            out = {}
+            if "AAPL" in sc:
+                out["AAPL"] = {"market_cap": 1e11, "pe_ratio": holder["pe"],
+                               "dividend_yield": 0.5}
+            if "MSFT" in sc:
+                out["MSFT"] = {"market_cap": 1e11, "pe_ratio": 15.0,
+                               "dividend_yield": 0.5}
+            return out
+
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        client = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                            auth_required=False,
+                            fundamentals_fetcher=fake_fund).test_client()
+        for pe in (30.0, 20.0, 10.0):  # build AAPL PE history (3 points)
+            holder["pe"] = pe
+            client.post("/api/fundamentals/refresh?market=US")
+        data = client.get("/api/screener?sort=pe_percentile&order=asc").get_json()
+        aapl = next(r for r in data["results"] if r["symbol"] == "AAPL")
+        self.assertEqual(aapl["pe_percentile"], 33.3)  # 1 of 3 history values <= 10
+        self.assertEqual(data["results"][0]["symbol"], "AAPL")  # only known first
+
     def test_screener_page_loads(self):
         self.assertEqual(self.client.get("/screener").status_code, 200)
         js = self.client.get("/static/js/screener.js").get_data(as_text=True)

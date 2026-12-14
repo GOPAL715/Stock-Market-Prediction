@@ -119,6 +119,7 @@ class TestApp(unittest.TestCase):
             self.assertIn("analyst_count", r)
             self.assertIn("target_upside_pct", r)
             self.assertIn("dividend_yield", r)
+            self.assertIn("pe_ratio", r)
             self.assertIn("eps_surprise_streak", r)
             if r["atm_iv_pct"] is not None:
                 self.assertGreater(r["atm_iv_pct"], 0)
