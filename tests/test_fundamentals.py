@@ -47,6 +47,33 @@ class TestFundamentals(unittest.TestCase):
         self.assertEqual(self.client.get(
             "/api/stocks/NOPE/fundamentals").status_code, 404)
 
+    def test_extended_fields_roundtrip(self):
+        def fake_ext(sc):
+            return {"RELIANCE": {"market_cap": 1.7e13, "pe_ratio": 20.0,
+                                 "dividend_yield": 0.4,
+                                 "return_on_equity_pct": 14.5,
+                                 "debt_to_equity": 44.1,
+                                 "revenue_growth_pct": 8.2,
+                                 "profit_growth_pct": 11.0,
+                                 "gross_margin_pct": 35.0,
+                                 "operating_margin_pct": 12.0,
+                                 "profit_margin_pct": 8.5,
+                                 "industry": "Oil & Gas"}}
+
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        client = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                            auth_required=False,
+                            fundamentals_fetcher=fake_ext).test_client()
+        res = client.post("/api/stocks/RELIANCE/fundamentals/refresh")
+        self.assertEqual(res.status_code, 200, res.get_json())
+        self.assertEqual(res.get_json()["return_on_equity_pct"], 14.5)
+        self.assertEqual(res.get_json()["debt_to_equity"], 44.1)
+        self.assertEqual(res.get_json()["industry"], "Oil & Gas")
+        again = client.get("/api/stocks/RELIANCE/fundamentals").get_json()
+        self.assertEqual(again["revenue_growth_pct"], 8.2)
+        self.assertEqual(again["gross_margin_pct"], 35.0)
+
     def test_bulk_refresh_and_screener_filters(self):
         res = self.client.post("/api/fundamentals/refresh?market=ALL").get_json()
         self.assertEqual(res["updated"], 3)

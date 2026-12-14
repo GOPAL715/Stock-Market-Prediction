@@ -36,6 +36,11 @@ def fetch_fundamentals(symbol_currency):
             v = info.get(key)
             return float(v) if v is not None else None
 
+        def _pct(key):
+            v = _f(key)
+            return round(v * 100, 2) if v is not None else None
+
+        _debt = _f("debtToEquity")
         row = {
             "market_cap": float(market_cap) if market_cap else None,
             "pe_ratio": _f("trailingPE"),
@@ -46,6 +51,14 @@ def fetch_fundamentals(symbol_currency):
             "recommendation_mean": _f("recommendationMean"),
             "analyst_count": int(info["numberOfAnalystOpinions"])
             if info.get("numberOfAnalystOpinions") else None,
+            "return_on_equity_pct": _pct("returnOnEquity"),
+            "debt_to_equity": round(_debt, 2) if _debt is not None else None,
+            "revenue_growth_pct": _pct("revenueGrowth"),
+            "profit_growth_pct": _pct("earningsGrowth"),
+            "gross_margin_pct": _pct("grossMargins"),
+            "operating_margin_pct": _pct("operatingMargins"),
+            "profit_margin_pct": _pct("profitMargins"),
+            "industry": info.get("industry"),
         }
         if any(v is not None for v in row.values()):
             out[symbol.upper()] = row
@@ -465,7 +478,11 @@ class FundamentalsCache:
             fcols = [r[1] for r in conn.execute("PRAGMA table_info(fundamentals)")]
             for col, typ in (("target_mean", "REAL"), ("target_high", "REAL"),
                              ("target_low", "REAL"), ("recommendation_mean", "REAL"),
-                             ("analyst_count", "INTEGER")):
+                             ("analyst_count", "INTEGER"),
+                             ("return_on_equity_pct", "REAL"), ("debt_to_equity", "REAL"),
+                             ("revenue_growth_pct", "REAL"), ("profit_growth_pct", "REAL"),
+                             ("gross_margin_pct", "REAL"), ("operating_margin_pct", "REAL"),
+                             ("profit_margin_pct", "REAL"), ("industry", "TEXT")):
                 if col not in fcols:
                     conn.execute(f"ALTER TABLE fundamentals ADD COLUMN {col} {typ}")
             conn.executescript(
@@ -517,6 +534,9 @@ class FundamentalsCache:
 
     _FUND_COLS = ("symbol, market_cap, pe_ratio, dividend_yield, target_mean, "
                   "target_high, target_low, recommendation_mean, analyst_count, "
+                  "return_on_equity_pct, debt_to_equity, revenue_growth_pct, "
+                  "profit_growth_pct, gross_margin_pct, operating_margin_pct, "
+                  "profit_margin_pct, industry, "
                   "fetched_at")
 
     def load_all(self):
@@ -729,7 +749,10 @@ class FundamentalsCache:
     def save(self, symbol, row):
         now = datetime.now().isoformat(timespec="seconds")
         cols = ("market_cap", "pe_ratio", "dividend_yield", "target_mean",
-                "target_high", "target_low", "recommendation_mean", "analyst_count")
+                "target_high", "target_low", "recommendation_mean", "analyst_count",
+                "return_on_equity_pct", "debt_to_equity", "revenue_growth_pct",
+                "profit_growth_pct", "gross_margin_pct", "operating_margin_pct",
+                "profit_margin_pct", "industry")
         with self._connect() as conn:
             conn.execute(
                 f"INSERT OR REPLACE INTO fundamentals "
