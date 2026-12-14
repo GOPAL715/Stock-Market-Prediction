@@ -173,6 +173,8 @@ function drawMonthlyReturns(canvas, equity) {
   if (months.length < 2 || !equity.length) return;
   const vals = months.map((m) => byMonth.get(m));
   const rets = vals.map((v, i) => (v / (i ? vals[i - 1] : equity[0].value) - 1) * 100);
+  const bi = rets.indexOf(Math.max(...rets)), wi = rets.indexOf(Math.min(...rets));
+  canvas.title = `Best ${months[bi]} ${rets[bi].toFixed(1)}% · Worst ${months[wi]} ${rets[wi].toFixed(1)}%`;
   const ctx = canvas.getContext("2d"), W = canvas.width, H = canvas.height;
   const maxAbs = Math.max(...rets.map(Math.abs), 0.01);
   const slot = (W - 72) / rets.length;
@@ -248,7 +250,10 @@ async function loadRisk() {
       ? groups.map(([cur, g]) => card(`${cur} risk`,
           `${g.ann_vol_pct}% vol · ${g.max_drawdown_pct}% DD · β ${g.beta_vs_country_basket ?? "—"}`)).join("")
       : `<p class="muted">No holdings to analyse.</p>`;
-    if (groups.length) drawRiskCurve(document.querySelector("#riskChart"), groups[0][1].curve);
+    if (groups.length) {
+      drawRiskCurve(document.querySelector("#riskChart"), groups[0][1].curve);
+      drawMonthlyReturns(document.querySelector("#riskMonthly"), groups[0][1].curve);
+    }
   } catch { /* risk is best-effort */ }
 }
 

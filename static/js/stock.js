@@ -247,6 +247,8 @@ function drawMonthlyReturns(canvas, equity) {
   if (months.length < 2) return;
   const vals = months.map((m) => byMonth.get(m));
   const rets = vals.map((v, i) => (v / (i ? vals[i - 1] : 100) - 1) * 100);
+  const bi = rets.indexOf(Math.max(...rets)), wi = rets.indexOf(Math.min(...rets));
+  canvas.title = `Best ${months[bi]} ${rets[bi].toFixed(1)}% · Worst ${months[wi]} ${rets[wi].toFixed(1)}%`;
   const ctx = canvas.getContext("2d"), W = canvas.width, H = canvas.height;
   const maxAbs = Math.max(...rets.map(Math.abs), 0.01);
   const slot = (W - 72) / rets.length;
