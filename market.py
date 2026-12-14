@@ -67,6 +67,177 @@ def _seed(symbol):
     return int(hashlib.md5(symbol.encode()).hexdigest()[:8], 16)
 
 
+# --- Expanded universe (Phase 1): NIFTY-200-scale India + US-100 -----------
+# Tickers beyond the curated core above get a deterministic simulated base
+# price (real mode uses Yahoo prices, so this only affects offline sims).
+_IN_EXTRA = [
+    "ADANIGREEN", "ADANIGAS", "APOLLOHOSP", "ASIANPAINT", "AUBANK",
+    "BAJAJ-AUTO", "BAJAJFINSV", "BALKRISIND", "BANDHANBNK", "BANKBARODA",
+    "BEL", "BHARTIARTL", "BIOCON", "BOSCHLTD", "BPCL", "BRITANNIA",
+    "CANBK", "CIPLA", "COALINDIA", "COFORGE", "COLPAL", "CONCOR",
+    "COROMANDEL", "DABUR", "DIVISLAB", "DLF", "DRREDDY", "EICHERMOT",
+    "ESCORTS", "GAIL", "GLENMARK", "GODREJCP", "GRASIM", "HAL",
+    "HAVELLS", "HCLTECH", "HDFCLIFE", "HEROMOTOCO", "HINDALCO",
+    "HINDPETRO", "ICICIBANK", "ICICIPRULI", "IDFCFIRSTB", "INDIGO",
+    "INDUSINDBK", "IOC", "JINDALSTEL", "JIOFIN", "JSWENERGY", "LIC",
+    "LT", "LTF", "LTIM", "LTTS", "M&M", "MAXHEALTH", "MCDOWELL-N", "MCX",
+    "MOTHERSON", "MUTHOOTFIN", "NALCO", "NESTLEIND", "OFSS", "OIL",
+    "ONGC", "PAGEIND", "PETRONET", "PIDILITE", "PNB", "PVRINOX", "RECLTD",
+    "SBILIFE", "SHRIRAMFIN", "SIEMENS", "TATACHEM", "TATACOMM",
+    "TATACONSUM", "TATAELXSI", "TATAPOWER", "TATASTEEL", "TECHM",
+    "TORNTPHARM", "TRENT", "TVSMOTOR", "ULTRACEMCO", "UPL", "VEDL",
+    "VOLTAS", "WIPRO", "ZYDUSLIFE", "ABCAPITAL", "ABFRL", "ALKEM",
+    "AMBER", "ANGELONE", "APOLLOTYRE", "ASHOKLEY", "ASTRAL",
+    "AUROPHARMA", "BALRAMCHIN", "BATAINDIA", "BDL", "BERGEPAINT",
+    "BHEL", "BSE", "CAMS", "CANFINHOME", "CDSL", "CHOLAFIN", "CUMMINSIND",
+    "EXIDEIND", "FEDERALBNK", "FINPIPE", "GUJGASLTD", "HINDCOPPER",
+    "HONAUT", "HUDCO", "IDEA", "IDBI", "IEX", "INDHOTEL", "IPCALAB",
+    "IRCTC", "IRFC", "JKCEMENT", "KRBL", "LAURUSLABS", "LICHSGFIN",
+    "LODHA", "MANAPPURAM", "MARICO", "MFSL", "MOIL", "MOTILALOFS",
+    "MRF", "NAVINFLUOR", "NCC", "NHPC", "NIACL", "NLCINDIA", "NMDC",
+    "OBEROIRLTY", "PGHH", "PHOENIXLTD", "PNBHOUSING", "POLYCAB",
+    "POONAWALLA", "PRAJIND", "PRESTIGE", "PTCINDIA", "RBLBANK", "RVNL",
+    "SAIL", "SUNTV", "SUPREMEIND", "SUZLON", "SYNGENE", "TRIDENT",
+    "TTKPRESTIG", "UNIONBANK", "UNOMINDA", "VGUARD", "WELCORP",
+    "WHIRLPOOL", "ZENSARTECH", "ZYDUSWELL", "CESC", "CGPOWER",
+    "AARTIIND", "AWL", "BAJAJHLDG", "CREDITACC", "DEEPAKNTR", "FSL",
+    "GLAXO", "GMRINFRA", "HAPPSTMNDS", "INOXWIND", "JUBLFOOD", "KAYNES",
+    "ZEEL",
+]
+_IN_META = {
+    "ADANIGREEN": ("Adani Green Energy", "Energy"), "ADANIGAS": ("Adani Total Gas", "Energy"),
+    "APOLLOHOSP": ("Apollo Hospitals", "Healthcare"), "ASIANPAINT": ("Asian Paints", "Consumer"),
+    "AUBANK": ("AU Small Finance Bank", "Finance"), "BAJAJ-AUTO": ("Bajaj Auto", "Automotive"),
+    "BAJAJFINSV": ("Bajaj Finserv", "Finance"), "BALKRISIND": ("Balkrishna Industries", "Automotive"),
+    "BANDHANBNK": ("Bandhan Bank", "Finance"), "BANKBARODA": ("Bank of Baroda", "Finance"),
+    "BEL": ("Bharat Electronics", "Industrials"), "BHARTIARTL": ("Bharti Airtel", "Telecom"),
+    "BIOCON": ("Biocon", "Healthcare"), "BOSCHLTD": ("Bosch Ltd.", "Automotive"),
+    "BPCL": ("Bharat Petroleum", "Energy"), "BRITANNIA": ("Britannia Industries", "Consumer"),
+    "CANBK": ("Canara Bank", "Finance"), "CIPLA": ("Cipla Ltd.", "Healthcare"),
+    "COALINDIA": ("Coal India", "Energy"), "COFORGE": ("Coforge Ltd.", "Technology"),
+    "COLPAL": ("Colgate-Palmolive India", "Consumer"), "CONCOR": ("Container Corp.", "Logistics"),
+    "COROMANDEL": ("Coromandel Intl.", "Chemicals"), "DABUR": ("Dabur India", "Consumer"),
+    "DIVISLAB": ("Divi's Laboratories", "Healthcare"), "DLF": ("DLF Ltd.", "Realty"),
+    "DRREDDY": ("Dr Reddy's Labs", "Healthcare"), "EICHERMOT": ("Eicher Motors", "Automotive"),
+    "ESCORTS": ("Escorts Kubota", "Automotive"), "GAIL": ("GAIL India", "Energy"),
+    "GLENMARK": ("Glenmark Pharma", "Healthcare"), "GODREJCP": ("Godrej Consumer", "Consumer"),
+    "GRASIM": ("Grasim Industries", "Conglomerate"), "HAL": ("Hindustan Aeronautics", "Industrials"),
+    "HAVELLS": ("Havells India", "Consumer"), "HCLTECH": ("HCLTech Ltd.", "Technology"),
+    "HDFCLIFE": ("HDFC Life Insurance", "Finance"), "HEROMOTOCO": ("Hero MotoCorp", "Automotive"),
+    "HINDALCO": ("Hindalco Industries", "Metals"), "HINDPETRO": ("Hindustan Petroleum", "Energy"),
+    "ICICIBANK": ("ICICI Bank", "Finance"), "ICICIPRULI": ("ICICI Prudential Life", "Finance"),
+    "IDFCFIRSTB": ("IDFC First Bank", "Finance"), "INDIGO": ("InterGlobe Aviation (IndiGo)", "Logistics"),
+    "INDUSINDBK": ("IndusInd Bank", "Finance"), "IOC": ("Indian Oil Corp.", "Energy"),
+    "JINDALSTEL": ("Jindal Steel & Power", "Metals"), "JIOFIN": ("Jio Financial Svcs", "Finance"),
+    "JSWENERGY": ("JSW Energy", "Energy"), "LIC": ("Life Insurance Corp.", "Finance"),
+    "LT": ("Larsen & Toubro", "Infrastructure"), "LTF": ("L&T Finance", "Finance"),
+    "LTIM": ("LTIMindtree", "Technology"), "LTTS": ("L&T Technology Svcs", "Technology"),
+    "M&M": ("Mahindra & Mahindra", "Automotive"), "MAXHEALTH": ("Max Healthcare", "Healthcare"),
+    "MCDOWELL-N": ("United Spirits", "Consumer"), "MCX": ("MCX India", "Finance"),
+    "MOTHERSON": ("Samvardhana Motherson", "Automotive"), "MUTHOOTFIN": ("Muthoot Finance", "Finance"),
+    "NALCO": ("National Aluminium Co.", "Metals"), "NESTLEIND": ("Nestlé India", "Consumer"),
+    "OFSS": ("Oracle Financial Svcs", "Technology"), "OIL": ("Oil India", "Energy"),
+    "ONGC": ("Oil & Natural Gas Corp.", "Energy"), "PAGEIND": ("Page Industries", "Consumer"),
+    "PETRONET": ("Petronet LNG", "Energy"), "PIDILITE": ("Pidilite Industries", "Chemicals"),
+    "PNB": ("Punjab National Bank", "Finance"), "PVRINOX": ("PVR INOX", "Media"),
+    "RECLTD": ("REC Ltd.", "Finance"), "SBILIFE": ("SBI Life Insurance", "Finance"),
+    "SHRIRAMFIN": ("Shriram Finance", "Finance"), "SIEMENS": ("Siemens Ltd.", "Industrials"),
+    "TATACHEM": ("Tata Chemicals", "Chemicals"), "TATACOMM": ("Tata Communications", "Telecom"),
+    "TATACONSUM": ("Tata Consumer Products", "Consumer"), "TATAELXSI": ("Tata Elxsi", "Technology"),
+    "TATAPOWER": ("Tata Power", "Energy"), "TATASTEEL": ("Tata Steel", "Metals"),
+    "TECHM": ("Tech Mahindra", "Technology"), "TORNTPHARM": ("Torrent Pharma", "Healthcare"),
+    "TRENT": ("Trent Ltd.", "Consumer"), "TVSMOTOR": ("TVS Motor Co.", "Automotive"),
+    "ULTRACEMCO": ("UltraTech Cement", "Infrastructure"), "UPL": ("UPL Ltd.", "Chemicals"),
+    "VEDL": ("Vedanta Ltd.", "Metals"), "VOLTAS": ("Voltas Ltd.", "Consumer"),
+    "WIPRO": ("Wipro Ltd.", "Technology"), "ZYDUSLIFE": ("Zydus Lifesciences", "Healthcare"),
+}
+_US_EXTRA = [
+    "ADBE", "CRM", "ORCL", "ACN", "CSCO", "INTC", "QCOM", "TXN", "AMGN",
+    "AMAT", "ISRG", "BKNG", "ADI", "LRCX", "KLAC", "MRVL", "PANW", "SNPS",
+    "CDNS", "REGN", "VRTX", "GILD", "NOW", "INTU", "ADP", "SHOP", "XYZ",
+    "PYPL", "COIN", "HOOD", "GS", "MS", "BAC", "C", "WFC", "BLK", "SCHW",
+    "PGR", "CB", "MET", "AXP", "GE", "CAT", "DE", "HON", "UNP", "UPS",
+    "FDX", "LMT", "RTX", "BA", "MMM", "EMR", "ETN", "ITW", "LLY", "ABBV",
+    "MRK", "PFE", "TMO", "ABT", "DHR", "BMY", "MDT", "CVX", "COP", "SLB",
+    "EOG", "MPC", "OXY", "MCD", "SBUX", "NKE", "LOW", "TJX", "ABNB",
+    "MAR", "RCL", "DAL",
+]
+_US_META = {
+    "ADBE": ("Adobe Inc.", "Technology"), "CRM": ("Salesforce Inc.", "Technology"),
+    "ORCL": ("Oracle Corp.", "Technology"), "ACN": ("Accenture plc", "Technology"),
+    "CSCO": ("Cisco Systems", "Technology"), "INTC": ("Intel Corp.", "Technology"),
+    "QCOM": ("Qualcomm Inc.", "Technology"), "TXN": ("Texas Instruments", "Technology"),
+    "AMGN": ("Amgen Inc.", "Healthcare"), "AMAT": ("Applied Materials", "Technology"),
+    "ISRG": ("Intuitive Surgical", "Healthcare"), "BKNG": ("Booking Holdings", "Consumer"),
+    "ADI": ("Analog Devices", "Technology"), "LRCX": ("Lam Research", "Technology"),
+    "KLAC": ("KLA Corp.", "Technology"), "MRVL": ("Marvell Technology", "Technology"),
+    "PANW": ("Palo Alto Networks", "Technology"), "SNPS": ("Synopsys Inc.", "Technology"),
+    "CDNS": ("Cadence Design", "Technology"), "REGN": ("Regeneron Pharma", "Healthcare"),
+    "VRTX": ("Vertex Pharma", "Healthcare"), "GILD": ("Gilead Sciences", "Healthcare"),
+    "NOW": ("ServiceNow Inc.", "Technology"), "INTU": ("Intuit Inc.", "Technology"),
+    "ADP": ("Automatic Data Processing", "Technology"), "SHOP": ("Shopify Inc.", "Technology"),
+    "XYZ": ("Block Inc.", "Finance"), "PYPL": ("PayPal Holdings", "Finance"),
+    "COIN": ("Coinbase Global", "Finance"), "HOOD": ("Robinhood Markets", "Finance"),
+    "GS": ("Goldman Sachs", "Finance"), "MS": ("Morgan Stanley", "Finance"),
+    "BAC": ("Bank of America", "Finance"), "C": ("Citigroup Inc.", "Finance"),
+    "WFC": ("Wells Fargo & Co.", "Finance"), "BLK": ("BlackRock Inc.", "Finance"),
+    "SCHW": ("Charles Schwab", "Finance"), "PGR": ("Progressive Corp.", "Finance"),
+    "CB": ("Chubb Ltd.", "Finance"), "MET": ("MetLife Inc.", "Finance"),
+    "AXP": ("American Express", "Finance"), "GE": ("GE Aerospace", "Industrials"),
+    "CAT": ("Caterpillar Inc.", "Industrials"), "DE": ("Deere & Co.", "Industrials"),
+    "HON": ("Honeywell Intl.", "Industrials"), "UNP": ("Union Pacific", "Logistics"),
+    "UPS": ("United Parcel Service", "Logistics"), "FDX": ("FedEx Corp.", "Logistics"),
+    "LMT": ("Lockheed Martin", "Industrials"), "RTX": ("RTX Corp.", "Industrials"),
+    "BA": ("Boeing Co.", "Industrials"), "MMM": ("3M Co.", "Industrials"),
+    "EMR": ("Emerson Electric", "Industrials"), "ETN": ("Eaton Corp.", "Industrials"),
+    "ITW": ("Illinois Tool Works", "Industrials"), "LLY": ("Eli Lilly & Co.", "Healthcare"),
+    "ABBV": ("AbbVie Inc.", "Healthcare"), "MRK": ("Merck & Co.", "Healthcare"),
+    "PFE": ("Pfizer Inc.", "Healthcare"), "TMO": ("Thermo Fisher Scientific", "Healthcare"),
+    "ABT": ("Abbott Laboratories", "Healthcare"), "DHR": ("Danaher Corp.", "Healthcare"),
+    "BMY": ("Bristol Myers Squibb", "Healthcare"), "MDT": ("Medtronic plc", "Healthcare"),
+    "CVX": ("Chevron Corp.", "Energy"), "COP": ("ConocoPhillips", "Energy"),
+    "SLB": ("SLB Ltd.", "Energy"), "EOG": ("EOG Resources", "Energy"),
+    "MPC": ("Marathon Petroleum", "Energy"), "OXY": ("Occidental Petroleum", "Energy"),
+    "MCD": ("McDonald's Corp.", "Consumer"), "SBUX": ("Starbucks Corp.", "Consumer"),
+    "NKE": ("Nike Inc.", "Consumer"), "LOW": ("Lowe's Cos.", "Consumer"),
+    "TJX": ("TJX Companies", "Consumer"), "ABNB": ("Airbnb Inc.", "Consumer"),
+    "MAR": ("Marriott Intl.", "Consumer"), "RCL": ("Royal Caribbean", "Consumer"),
+    "DAL": ("Delta Air Lines", "Logistics"), "DIS": ("Walt Disney Co.", "Media"),
+    "CMCSA": ("Comcast Corp.", "Media"), "PM": ("Philip Morris Intl.", "Consumer"),
+    "MO": ("Altria Group", "Consumer"), "PEP": ("PepsiCo Inc.", "Consumer"),
+    "PG": ("Procter & Gamble", "Consumer"), "PLD": ("Prologis Inc.", "Realty"),
+    "AMT": ("American Tower", "Realty"), "EQIX": ("Equinix Inc.", "Realty"),
+    "SPGI": ("S&P Global Inc.", "Finance"), "ICE": ("Intercontinental Exchange", "Finance"),
+    "CME": ("CME Group Inc.", "Finance"), "MSCI": ("MSCI Inc.", "Finance"),
+    "WDAY": ("Workday Inc.", "Technology"), "DDOG": ("Datadog Inc.", "Technology"),
+    "CRWD": ("CrowdStrike Holdings", "Technology"), "SMCI": ("Super Micro Computer", "Technology"),
+    "ARM": ("Arm Holdings", "Technology"), "ASML": ("ASML Holding", "Technology"),
+    "DUK": ("Duke Energy", "Energy"), "SO": ("Southern Co.", "Energy"),
+    "NEE": ("NextEra Energy", "Energy"), "AEP": ("American Electric Power", "Energy"),
+    "EXC": ("Exelon Corp.", "Energy"), "SRE": ("Sempra", "Energy"),
+}
+
+
+def _expand_universe():
+    for ticker in _IN_EXTRA:
+        if ticker in UNIVERSE:
+            continue
+        name, sector = _IN_META.get(ticker, (ticker, "Other"))
+        base = float(50 + (_seed(ticker) % 4000))
+        vol = round(0.011 + (_seed(ticker + ":v") % 12) * 0.0012, 4)
+        UNIVERSE[ticker] = (name, sector, "INR", base, vol)
+    for ticker in _US_EXTRA:
+        if ticker in UNIVERSE:
+            continue
+        name, sector = _US_META.get(ticker, (ticker, "Other"))
+        base = float(20 + (_seed(ticker) % 900))
+        vol = round(0.010 + (_seed(ticker + ":v") % 12) * 0.0013, 4)
+        UNIVERSE[ticker] = (name, sector, "USD", base, vol)
+
+
+_expand_universe()
+
+
 def _daily_closes(symbol, days=HISTORY_DAYS):
     """Deterministic daily closes, generated backwards from today's price."""
     _, _, _, base, vol = UNIVERSE[symbol]

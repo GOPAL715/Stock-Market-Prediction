@@ -31,7 +31,9 @@ class TestMarketEngine(unittest.TestCase):
 
     def test_list_search_and_sort(self):
         rows = self.market.list_all(query="tata")
-        self.assertEqual({r["symbol"] for r in rows}, {"TCS", "TATAMOTORS"})
+        self.assertEqual({r["symbol"] for r in rows},
+                         {"TCS", "TATAMOTORS", "TATACHEM", "TATACOMM",
+                          "TATACONSUM", "TATAELXSI", "TATAPOWER", "TATASTEEL"})
         rows = self.market.list_all(sort="price", order="asc")
         prices = [r["price"] for r in rows]
         self.assertEqual(prices, sorted(prices))
@@ -44,19 +46,29 @@ class TestMarketEngine(unittest.TestCase):
 
     def test_peer_basket(self):
         closes, peers = self.market.peer_basket_closes("AAPL")
-        self.assertEqual(len(peers), 8)  # other US Technology names
+        self.assertGreaterEqual(len(peers), 8)  # other US Technology names
         self.assertNotIn("AAPL", peers)
+        for p in peers:
+            q = self.market.get(p)
+            self.assertEqual((q["country"], q["sector"]), ("US", "Technology"))
         self.assertEqual(len(closes), 1835)
         self.assertAlmostEqual(closes[0], 100.0, places=3)
         self.assertTrue(all(c > 0 for c in closes[:50]))
-        # RELIANCE now has India Energy peers (NTPC, POWERGRID).
+        # RELIANCE has many India Energy peers (NTPC, POWERGRID, ...).
         closes, peers = self.market.peer_basket_closes("RELIANCE")
-        self.assertEqual(peers, ["NTPC", "POWERGRID"])
+        self.assertIn("NTPC", peers)
+        self.assertIn("POWERGRID", peers)
+        for p in peers:
+            q = self.market.get(p)
+            self.assertEqual((q["country"], q["sector"]), ("IN", "Energy"))
         self.assertIsNotNone(closes)
-        # JSWSTEEL is the only Metals name -> no peer basket.
+        # JSWSTEEL now has India Metals peers in the expanded universe.
         closes, peers = self.market.peer_basket_closes("JSWSTEEL")
-        self.assertIsNone(closes)
-        self.assertEqual(peers, [])
+        self.assertIsNotNone(closes)
+        self.assertTrue(peers)
+        for p in peers:
+            q = self.market.get(p)
+            self.assertEqual((q["country"], q["sector"]), ("IN", "Metals"))
 
     def test_ohlc_aggregation(self):
         daily = self.market.ohlc("AAPL", "1Y")
