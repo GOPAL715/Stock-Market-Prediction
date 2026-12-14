@@ -64,12 +64,12 @@ async function loadCompare() {
     const summary = document.querySelector("#compareSummary");
     if (!d.current) {
       summary.innerHTML = "<p class='muted'>No snapshots yet — take one above; the next snapshot will enable week-over-week comparison.</p>";
-      rows.innerHTML = "<tr><td colspan='5'>No snapshots yet.</td></tr>";
+      rows.innerHTML = "<tr><td colspan='6'>No snapshots yet.</td></tr>";
       return;
     }
     if (!d.previous) {
       summary.innerHTML = card("Snapshots", "1 — take another next week to compare");
-      rows.innerHTML = "<tr><td colspan='5'>Only one snapshot so far.</td></tr>";
+      rows.innerHTML = "<tr><td colspan='6'>Only one snapshot so far.</td></tr>";
       return;
     }
     const c = d.comparison, a = c.accuracy;
@@ -96,8 +96,8 @@ async function loadCompare() {
           <td>${r.prev_change_pct_30d == null ? "—" : sign(r.prev_change_pct_30d) + "%"}</td>
           <td>${r.curr_change_pct_30d == null ? "—" : sign(r.curr_change_pct_30d) + "%"}</td>
           <td class="${r.delta_pct_points >= 0 ? "up" : "down"}">${r.delta_pct_points == null ? "—" : sign(r.delta_pct_points)}</td>
-          <td>${r.prev_signal ?? "—"} → ${r.curr_signal ?? "—"}</td></tr>`).join("")
-      : "<tr><td colspan='5'>No common watchlist symbols between snapshots.</td></tr>";
+          <td>${r.prev_signal ?? "—"} → ${r.curr_signal ?? "—"}</td><td>${r.prev_iv_percentile_pct == null && r.curr_iv_percentile_pct == null ? "—" : `${r.prev_iv_percentile_pct ?? "—"} → ${r.curr_iv_percentile_pct ?? "—"}`}</td></tr>`).join("")
+      : "<tr><td colspan='6'>No common watchlist symbols between snapshots.</td></tr>";
   } catch { /* comparison is best-effort on the digest page */ }
 }
 document.querySelector("#snapshotBtn").addEventListener("click", async () => {

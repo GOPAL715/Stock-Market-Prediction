@@ -183,6 +183,8 @@ def compare_snapshots(prev, cur):
             "symbol": sym, "prev_change_pct_30d": p.get("change_pct_30d"),
             "curr_change_pct_30d": c.get("change_pct_30d"), "delta_pct_points": delta,
             "prev_signal": p.get("signal"), "curr_signal": c.get("signal"),
+            "prev_iv_percentile_pct": p.get("iv_percentile_pct"),
+            "curr_iv_percentile_pct": c.get("iv_percentile_pct"),
         })
     sentiment_changes = []
     for sym in sorted(set(prev_w) & set(cur_w)):
