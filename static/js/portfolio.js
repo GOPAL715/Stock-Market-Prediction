@@ -164,26 +164,32 @@ function drawRiskCurve(canvas, curve) {
 }
 
 function drawMonthlyReturns(canvas, equity) {
-  const byMonth = new Map();
+  const byMonth = new Map(), byMonthBh = new Map();
   for (const p of equity || []) {
     if (p.date && p.value != null) byMonth.set(p.date.slice(0, 7), p.value);
+    if (p.date && p.buyhold != null) byMonthBh.set(p.date.slice(0, 7), p.buyhold);
   }
   const months = [...byMonth.keys()];
   canvas.hidden = months.length < 2;
   if (months.length < 2 || !equity.length) return;
   const vals = months.map((m) => byMonth.get(m));
   const rets = vals.map((v, i) => (v / (i ? vals[i - 1] : equity[0].value) - 1) * 100);
+  const bhVals = months.map((m) => byMonthBh.get(m));
+  const bhBase = bhVals.find((v) => v != null) ?? equity[0].value;
+  const bhRets = bhVals.map((v, i) => (v == null || (i && bhVals[i - 1] == null)) ? null
+    : (v / (i ? bhVals[i - 1] : bhBase) - 1) * 100);
+  const hasBh = bhRets.some((v) => v != null);
   const bi = rets.indexOf(Math.max(...rets)), wi = rets.indexOf(Math.min(...rets));
   canvas.title = `Best ${months[bi]} ${rets[bi].toFixed(1)}% · Worst ${months[wi]} ${rets[wi].toFixed(1)}%`;
   const ctx = canvas.getContext("2d"), W = canvas.width, H = canvas.height;
-  const maxAbs = Math.max(...rets.map(Math.abs), 0.01);
+  const maxAbs = Math.max(...rets.map(Math.abs), ...bhRets.filter((v) => v != null).map(Math.abs), 0.01);
   const slot = (W - 72) / rets.length;
   const y0 = 14 + (H - 44) / 2;
   const Y = (v) => y0 - (v / maxAbs) * ((H - 44) / 2);
   ctx.clearRect(0, 0, W, H);
   ctx.strokeStyle = "#2a343f"; ctx.fillStyle = "#8b98a5"; ctx.font = "12px system-ui";
   ctx.beginPath(); ctx.moveTo(8, y0); ctx.lineTo(W - 64, y0); ctx.stroke();
-  ctx.fillText("monthly returns %", 8, 12);
+  ctx.fillText(hasBh ? "monthly returns % (dots = buy & hold)" : "monthly returns %", 8, 12);
   rets.forEach((v, i) => {
     const x = 8 + i * slot;
     ctx.fillStyle = v >= 0 ? "rgba(46,160,67,.8)" : "rgba(248,81,73,.8)";
@@ -193,6 +199,13 @@ function drawMonthlyReturns(canvas, equity) {
       ctx.fillText(months[i], x + 1, H - 6);
     }
   });
+  if (hasBh) {
+    ctx.fillStyle = "#e6edf3";
+    bhRets.forEach((v, i) => {
+      if (v == null) return;
+      ctx.beginPath(); ctx.arc(8 + i * slot + slot / 2, Y(v), 2.5, 0, Math.PI * 2); ctx.fill();
+    });
+  }
 }
 
 async function loadPortBacktest() {
