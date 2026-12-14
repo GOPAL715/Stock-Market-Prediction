@@ -2952,7 +2952,7 @@ def create_app(db_path=None, market=None, start_live=True,
                             ["symbol", "name", "country", "currency", "price",
                              "predicted_price", "change_pct", "low", "high",
                              "signal", "confidence", "directional_accuracy_pct",
-                             "sector_relative_change_pct",
+                             "atm_iv_pct", "sector_relative_change_pct",
                              "sector_relative_signal", "next_earnings_date",
                              "days_to_earnings", "data_source"], rows)
 
