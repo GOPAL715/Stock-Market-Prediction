@@ -603,6 +603,8 @@ async function loadOptionsChain(expiry) {
     const strikes = [...new Set([...calls.keys(), ...puts.keys()])].sort((a, b) => a - b);
     const atmIdx = strikes.findIndex((s) => s >= chain.current_price);
     const shown = strikes.slice(Math.max(0, atmIdx - 8), atmIdx + 8);
+    const daysToExpiry = Math.round((new Date(chain.expiry) - new Date()) / 864e5);
+    const earnInside = earnDaysTo != null && earnDaysTo >= 0 && daysToExpiry >= earnDaysTo;
     panel.innerHTML = `<table class="stocks"><thead><tr>
       <th>Put OI</th><th>Put Bid/Ask</th><th>Put Δ</th><th>Strike</th><th>Call Bid/Ask</th><th>Call OI</th><th>Call Δ</th></tr></thead>
       <tbody>${shown.map((s) => {
@@ -612,7 +614,7 @@ async function loadOptionsChain(expiry) {
           <td>${p ? `${p.bid}/${p.ask}` : "—"}</td><td title="${gt(p)}">${p?.delta ?? "—"}</td><td><strong>${s}</strong></td>
           <td>${c ? `${c.bid}/${c.ask}` : "—"}</td><td>${c ? c.open_interest : "—"}</td><td title="${gt(c)}">${c?.delta ?? "—"}</td></tr>`;
       }).join("")}</tbody></table>
-      <p class="muted">Spot ${chain.current_price} · expiry ${chain.expiry}${chain.max_pain_strike != null ? ` · max pain ${chain.max_pain_strike}` : ""} · OI calls ${(chain.calls || []).reduce((s, r) => s + (r.open_interest || 0), 0).toLocaleString()} / puts ${(chain.puts || []).reduce((s, r) => s + (r.open_interest || 0), 0).toLocaleString()}${(chain.calls || []).reduce((s, r) => s + (r.open_interest || 0), 0) ? ` (P/C ${((chain.puts || []).reduce((s, r) => s + (r.open_interest || 0), 0) / (chain.calls || []).reduce((s, r) => s + (r.open_interest || 0), 0)).toFixed(2)})` : ""} · Δ at r=0 from each contract's IV — hover a Δ for γ/θ/vega/IV</p>
+      <p class="muted">Spot ${chain.current_price} · expiry ${chain.expiry}${chain.max_pain_strike != null ? ` · max pain ${chain.max_pain_strike}` : ""}${earnInside ? ` · <strong>earnings inside this expiry</strong>` : ""} · OI calls ${(chain.calls || []).reduce((s, r) => s + (r.open_interest || 0), 0).toLocaleString()} / puts ${(chain.puts || []).reduce((s, r) => s + (r.open_interest || 0), 0).toLocaleString()}${(chain.calls || []).reduce((s, r) => s + (r.open_interest || 0), 0) ? ` (P/C ${((chain.puts || []).reduce((s, r) => s + (r.open_interest || 0), 0) / (chain.calls || []).reduce((s, r) => s + (r.open_interest || 0), 0)).toFixed(2)})` : ""} · Δ at r=0 from each contract's IV — hover a Δ for γ/θ/vega/IV</p>
       <canvas id="ivSkew" width="1000" height="160" role="img" aria-label="IV skew chart" hidden></canvas>`;
     drawIvSkew(chain);
   } catch { panel.innerHTML = `<p class="muted">Options chain unavailable.</p>`; }
