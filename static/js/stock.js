@@ -3,7 +3,7 @@ const symbol = location.pathname.split("/").pop();
 const fmt = (n, cur) =>
   new Intl.NumberFormat("en", { style: "currency", currency: cur || "USD", maximumFractionDigits: 2 }).format(n);
 const sign = (n) => (n >= 0 ? "+" : "") + n.toFixed(2);
-let range = "1M", quote = null, forecastPath = [], fanData = [], earnDaysTo = null, divDaysTo = null, earnDates = [];
+let range = "1M", quote = null, forecastPath = [], fanData = [], earnDaysTo = null, divDaysTo = null, earnDates = [], earnTickColors = {};
 let chartType = "line";
 
 function smaValues(closes, period) {
@@ -105,7 +105,7 @@ async function loadChart() {
   const canvas = document.querySelector("#chart");
   const dateIdx = new Map(series.map((p, i) => [p.date, i]));
   const pastTicks = earnDates.filter((d) => dateIdx.has(d))
-    .map((d) => ({ index: dateIdx.get(d), tick: true, color: "#f85149" }));
+    .map((d) => ({ index: dateIdx.get(d), tick: true, color: earnTickColors[d] || "#f85149" }));
   if (chartType === "candles") {
     drawCandles(canvas, series, hover, smaLines, pastTicks);
   } else {
@@ -653,6 +653,12 @@ async function loadEarnEvents() {
         if (n >= 2) streakTxt = ` · ${lastSign > 0 ? "beat" : "miss"} streak ×${n}`;
       }
     } catch { /* surprises are best-effort */ }
+    earnTickColors = {};
+    for (const e of d.events || []) {
+      const td = e.trading_date || e.date;
+      if (td) earnTickColors[td] = surMap[e.date] == null ? "#f85149"
+        : surMap[e.date] >= 0 ? "#2ea043" : "#f85149";
+    }
     const rows = (d.events || []).slice(-8).reverse();
     const st = d.stats;
     const pairs = (d.events || []).filter((e) => surMap[e.date] != null)
