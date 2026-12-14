@@ -4233,7 +4233,10 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error="days must be a number"), 400
         if not 1 <= days <= 30:
             return jsonify(error="days must be between 1 and 30"), 400
-        return jsonify(**trending_news(news_data, market, days=days))
+        payload = trending_news(news_data, market, days=days)
+        for row in payload["trending"]:
+            row["atm_iv_pct"] = (options_data.get(row["symbol"]) or {}).get("atm_iv_pct")
+        return jsonify(**payload)
 
     @app.post("/api/news/refresh-all")
     def api_news_refresh_all():

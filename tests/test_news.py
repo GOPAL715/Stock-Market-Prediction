@@ -63,10 +63,11 @@ class TestNews(unittest.TestCase):
                             else MarketEngine(), days=7)
         self.assertEqual(out["trending"][0]["symbol"], "AAPL")
         self.assertEqual(out["trending"][0]["mentions"], 2)
-        # Endpoint after a refresh surfaces the same symbol.
+        # Endpoint after a refresh surfaces the same symbol (+ atm_iv_pct key).
         self.client.post("/api/stocks/AAPL/news/refresh")
         data = self.client.get("/api/trending-news?days=30").get_json()
         self.assertTrue(any(r["symbol"] == "AAPL" for r in data["trending"]))
+        self.assertTrue(all("atm_iv_pct" in r for r in data["trending"]))
         self.assertEqual(self.client.get("/api/trending-news?days=99").status_code, 400)
 
 

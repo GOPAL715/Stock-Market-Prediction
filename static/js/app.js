@@ -79,7 +79,7 @@ async function loadTrending() {
     $("#trendingStrip").innerHTML = rows.length
       ? rows.slice(0, 6).map((r) => `<div class="card">
           <h3>${esc(r.symbol)} · ${r.mentions} headline${r.mentions === 1 ? "" : "s"}</h3>
-          <div class="${r.avg_sentiment > 0.2 ? "up" : r.avg_sentiment < -0.2 ? "down" : "muted"}">sentiment ${r.avg_sentiment ?? "—"}</div>
+          <div class="${r.avg_sentiment > 0.2 ? "up" : r.avg_sentiment < -0.2 ? "down" : "muted"}">sentiment ${r.avg_sentiment ?? "—"}${r.atm_iv_pct != null ? ` · IV ${r.atm_iv_pct}%` : ""}</div>
           <div class="muted">${esc(r.latest_title)}</div></div>`).join("")
       : `<p class="muted">No recent headlines cached yet.</p>`;
   } catch { /* trending is best-effort */ }
