@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from datetime import date, timedelta
 
 from app import create_app
 from market import MarketEngine
@@ -298,6 +299,29 @@ class TestScreenerApi(unittest.TestCase):
         self.assertEqual([r["symbol"] for r in filt["results"]], ["AAPL"])
         self.assertEqual(client.get(
             "/api/screener?min_surprise_streak=99").status_code, 400)
+
+    def test_days_to_earnings_sort(self):
+        def fake_earnings(sc):
+            return {"AAPL": {"next_earnings_date": (date.today() + timedelta(days=10)).isoformat(),
+                             "eps_estimate": 1.5},
+                    "MSFT": {"next_earnings_date": (date.today() + timedelta(days=3)).isoformat(),
+                             "eps_estimate": 3.0}}
+
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        client = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                            auth_required=False,
+                            earnings_fetcher=fake_earnings).test_client()
+        client.post("/api/earnings/refresh?market=US")
+        data = client.get("/api/screener?sort=days_to_earnings&order=asc").get_json()
+        self.assertEqual(data["results"][0]["symbol"], "MSFT")  # soonest first
+        self.assertEqual(data["results"][0]["days_to_earnings"], 3)
+        vals = [r["days_to_earnings"] for r in data["results"]]
+        known = [v for v in vals if v is not None]
+        self.assertEqual(known, sorted(known))
+        self.assertEqual(vals[:len(known)], known)  # unknowns last
+        self.assertEqual(client.get(
+            "/api/screener?sort=days_to_earnings&order=sideways").status_code, 400)
 
     def test_screener_page_loads(self):
         self.assertEqual(self.client.get("/screener").status_code, 200)
