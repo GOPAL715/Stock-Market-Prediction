@@ -147,6 +147,37 @@ class TestOptions(unittest.TestCase):
         self.assertEqual(client.get("/api/stocks/TCS/options/chain").status_code, 502)
 
 
+    def test_oi_changes_between_fetches(self):
+        import time as _time
+
+        state = {"oi": 1000}
+
+        def fake_chain2(sc, expiry=None):
+            return {"AAPL": {"expiry": "2026-12-18", "expiries": ["2026-12-18"],
+                             "current_price": 340.0, "max_pain_strike": 340.0,
+                             "calls": [{"strike": 340.0, "open_interest": state["oi"],
+                                        "implied_volatility_pct": 30.0}],
+                             "puts": [{"strike": 340.0, "open_interest": 500,
+                                       "implied_volatility_pct": 31.0}]}}
+
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        client = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                            auth_required=False,
+                            options_chain_fetcher=fake_chain2).test_client()
+        client.post("/api/stocks/AAPL/options/chain/refresh")
+        _time.sleep(1.2)  # batches are timestamped to the second
+        state["oi"] = 1750
+        client.post("/api/stocks/AAPL/options/chain/refresh")
+        data = client.get("/api/stocks/AAPL/options/oi-changes").get_json()
+        self.assertEqual(data["expiry"], "2026-12-18")
+        call_change = next(c for c in data["changes"] if c["kind"] == "call")
+        self.assertEqual(call_change["open_interest"], 1750)
+        self.assertEqual(call_change["prev_open_interest"], 1000)
+        self.assertEqual(call_change["change"], 750)
+        self.assertEqual(client.get(
+            "/api/stocks/NOPE/options/oi-changes").status_code, 404)
+
     def test_black_scholes_greeks_atm(self):
         from fundamentals import black_scholes_greeks
 

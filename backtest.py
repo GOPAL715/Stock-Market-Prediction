@@ -7,6 +7,7 @@ bar is reported for comparison.
 """
 
 import math
+import re
 import statistics
 
 
@@ -654,6 +655,36 @@ def eval_strategy_expr(expr, fields):
             return [None] * len(vals)
         return [None] * period + list(vals[:len(vals) - period])
 
+    def _stoch_arr(k_period):
+        highs, lows, closes_ = fields.get("high"), fields.get("low"), fields.get("close")
+        if highs is None or lows is None or closes_ is None:
+            raise ValueError("stoch needs high/low/close fields")
+        out = [None] * n
+        for i in range(k_period - 1, n):
+            window_h = highs[i - k_period + 1:i + 1]
+            window_l = lows[i - k_period + 1:i + 1]
+            if closes_[i] is None or any(v is None for v in window_h + window_l):
+                continue
+            hh, ll = max(window_h), min(window_l)
+            out[i] = 50.0 if hh == ll else (closes_[i] - ll) / (hh - ll) * 100
+        return out
+
+    def _atr_arr(period):
+        highs, lows, closes_ = fields.get("high"), fields.get("low"), fields.get("close")
+        if highs is None or lows is None or closes_ is None:
+            raise ValueError("atr needs high/low/close fields")
+        trs = []
+        for i in range(n):
+            if highs[i] is None or lows[i] is None:
+                trs.append(None)
+            elif i == 0 or closes_[i - 1] is None:
+                trs.append(highs[i] - lows[i])
+            else:
+                trs.append(max(highs[i] - lows[i],
+                               abs(highs[i] - closes_[i - 1]),
+                               abs(lows[i] - closes_[i - 1])))
+        return _ema_arr(trs, period)
+
     def parse_expr():
         return parse_or()
 
@@ -757,6 +788,15 @@ def eval_strategy_expr(expr, fields):
                 else:
                     out.append(A[i] < B[i] and A[i - 1] >= B[i - 1])
             return out
+        if name == "stoch":
+            k_period = 14
+            if args and isinstance(args[0], (int, float)) and not isinstance(args[0], bool):
+                if not float(args[0]).is_integer() or not 1 <= args[0] <= 500:
+                    raise ValueError("stoch period must be an integer 1..500")
+                k_period = int(args[0])
+            elif args and isinstance(args[0], list):
+                raise ValueError("stoch takes periods, not a series (uses high/low/close fields)")
+            return _stoch_arr(k_period)
         if not args or not isinstance(args[0], list):
             raise ValueError(f"{name} needs a series argument")
         arr = args[0]
@@ -784,12 +824,56 @@ def eval_strategy_expr(expr, fields):
             return _stdev_arr(arr, period)
         if name == "delay":
             return _delay_arr(arr, period)
+        if name == "macd":
+            if len(args) < 3 or not isinstance(args[2], (int, float)) or isinstance(args[2], bool):
+                raise ValueError("macd needs fast and slow periods")
+            if not float(args[2]).is_integer() or not 1 <= args[2] <= 500:
+                raise ValueError("macd slow period must be an integer 1..500")
+            fast_e, slow_e = _ema_arr(arr, period), _ema_arr(arr, int(args[2]))
+            return [None if a is None or b is None else a - b
+                    for a, b in zip(fast_e, slow_e)]
+        if name == "atr":
+            return _atr_arr(period)
         raise ValueError(f"unknown function: {name}")
 
     result = parse_expr()
     if state["i"] != len(toks):
         raise ValueError("trailing characters in expression")
     return result
+
+
+_ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*=(?![=<>])\s*(.+)$")
+
+
+def eval_strategy_script(script, fields):
+    """Multi-statement strategy script (Pine-lite): lines separated by
+    newlines or ';' — `name = expr` assignments into a variable env,
+    plus `entry: expr` and optional `exit: expr` lines. Returns
+    (entry, exit_or_None, env) with series/scalar values.
+    Example:
+        fast = sma(close, 5)
+        slow = sma(close, 20)
+        entry: crossover(fast, slow)
+        exit: crossunder(fast, slow)"""
+    env = dict(fields)
+    entry = exit_ = None
+    for raw in re.split(r"[;\n]", script or ""):
+        line = raw.strip()
+        if not line:
+            continue
+        low = line.lower()
+        if low.startswith("entry:"):
+            entry = eval_strategy_expr(line[6:].strip(), env)
+        elif low.startswith("exit:"):
+            exit_ = eval_strategy_expr(line[5:].strip(), env)
+        else:
+            m = _ASSIGN_RE.match(line)
+            if not m:
+                raise ValueError(f"Unsupported script line: {line[:40]}")
+            env[m.group(1).lower()] = eval_strategy_expr(m.group(2).strip(), env)
+    if entry is None:
+        raise ValueError("script needs an 'entry:' line")
+    return entry, exit_, env
 
 
 def _to_bool_series(value, n):
@@ -805,6 +889,27 @@ def _to_bool_series(value, n):
         else:
             out.append(bool(v))
     return out
+
+
+def _entry_exit_series(entry_expr, exit_expr, fields, n):
+    """(entry, exit) bool series from a single expression pair, or from a
+    multi-statement script when entry_expr contains 'entry:' lines."""
+    if "entry:" in (entry_expr or "").lower():
+        entry_raw, exit_raw, env = eval_strategy_script(entry_expr, fields)
+        entry = _to_bool_series(entry_raw, n)
+        if exit_raw is not None:
+            exit_ = _to_bool_series(exit_raw, n)
+        elif (exit_expr or "").strip():
+            exit_ = _to_bool_series(eval_strategy_expr(exit_expr, env), n)
+        else:
+            exit_ = [not e for e in entry]
+        return entry, exit_
+    entry = _to_bool_series(eval_strategy_expr(entry_expr, fields), n)
+    if (exit_expr or "").strip():
+        exit_ = _to_bool_series(eval_strategy_expr(exit_expr, fields), n)
+    else:
+        exit_ = [not e for e in entry]
+    return entry, exit_
 
 
 def _custom_signal(entry, exit_, allow_short=False, pyramiding=False):
@@ -833,11 +938,7 @@ def custom_strategy(dated_closes, entry_expr, exit_expr="", fee_pct=0.1,
     closes = [float(c) for _, c in dated_closes]
     fields = {"close": closes, "open": list(closes), "high": list(closes),
               "low": list(closes), "volume": [0.0] * len(closes)}
-    entry = _to_bool_series(eval_strategy_expr(entry_expr, fields), len(closes))
-    if (exit_expr or "").strip():
-        exit_ = _to_bool_series(eval_strategy_expr(exit_expr, fields), len(closes))
-    else:
-        exit_ = [not e for e in entry]
+    entry, exit_ = _entry_exit_series(entry_expr, exit_expr, fields, len(closes))
 
     signal_at = _custom_signal(entry, exit_, allow_short, pyramiding)
 
@@ -868,11 +969,7 @@ def custom_strategy_ohlc(dated_ohlc, entry_expr, exit_expr="", fee_pct=0.1,
         "volume": [0.0] * len(dated_ohlc),
     }
     n = len(dated_ohlc)
-    entry = _to_bool_series(eval_strategy_expr(entry_expr, fields), n)
-    if (exit_expr or "").strip():
-        exit_ = _to_bool_series(eval_strategy_expr(exit_expr, fields), n)
-    else:
-        exit_ = [not e for e in entry]
+    entry, exit_ = _entry_exit_series(entry_expr, exit_expr, fields, n)
     signal_at = _custom_signal(entry, exit_, allow_short, pyramiding)
     result = _simulate_ohlc(
         dated_ohlc, signal_at, 1, fee_pct, initial, max_points,

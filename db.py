@@ -144,6 +144,18 @@ CREATE TABLE IF NOT EXISTS formula_alerts (
     triggered_at TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS strategy_alerts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL DEFAULT 0,
+    symbol TEXT NOT NULL,
+    entry_expr TEXT NOT NULL,
+    exit_expr TEXT NOT NULL DEFAULT '',
+    active INTEGER NOT NULL DEFAULT 1,
+    last_signal TEXT,
+    last_trade_date TEXT,
+    triggered_at TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 CREATE TABLE IF NOT EXISTS saved_backtests (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL DEFAULT 0,
@@ -1102,6 +1114,72 @@ class Store:
             conn.execute(
                 "DELETE FROM formula_alerts WHERE id = ? AND user_id = ?",
                 (fid, user_id))
+
+    # -- strategy alerts (custom-DSL signal alerts) -----------------------------
+    def strategy_alerts(self, user_id, active_only=False):
+        sql = ("SELECT id, symbol, entry_expr, exit_expr, active, last_signal, "
+               "last_trade_date, triggered_at, created_at FROM strategy_alerts "
+               "WHERE user_id = ?")
+        if active_only:
+            sql += " AND active = 1"
+        sql += " ORDER BY id DESC"
+        with self._connect() as conn:
+            rows = [dict(r) for r in conn.execute(sql, (user_id,))]
+        for r in rows:
+            r["active"] = bool(r["active"])
+        return rows
+
+    def all_active_strategy_alerts(self):
+        with self._connect() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT id, user_id, symbol, entry_expr, exit_expr, last_signal, "
+                "last_trade_date FROM strategy_alerts WHERE active = 1 ORDER BY id")]
+
+    def strategy_alert(self, sid):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT id, user_id, symbol, entry_expr, exit_expr, active, "
+                "last_signal, last_trade_date, triggered_at, created_at "
+                "FROM strategy_alerts WHERE id = ?", (sid,)).fetchone()
+        if row is None:
+            return None
+        out = dict(row)
+        out["active"] = bool(out["active"])
+        return out
+
+    def create_strategy_alert(self, user_id, symbol, entry_expr, exit_expr="",
+                              last_signal=None, last_trade_date=None):
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO strategy_alerts "
+                "(user_id, symbol, entry_expr, exit_expr, last_signal, last_trade_date) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (user_id, symbol, entry_expr, exit_expr or "",
+                 last_signal, last_trade_date))
+            sid = cur.lastrowid
+        return self.strategy_alert(sid)
+
+    def strategy_alert_update(self, sid, last_signal=None, last_trade_date=None,
+                              triggered=False):
+        sets, vals = [], []
+        if last_signal is not None:
+            sets.append("last_signal = ?"); vals.append(last_signal)
+        if last_trade_date is not None:
+            sets.append("last_trade_date = ?"); vals.append(last_trade_date)
+        if triggered:
+            sets.append("triggered_at = CURRENT_TIMESTAMP")
+        if not sets:
+            return
+        vals.append(sid)
+        with self._connect() as conn:
+            conn.execute(
+                f"UPDATE strategy_alerts SET {', '.join(sets)} WHERE id = ?", vals)
+
+    def delete_strategy_alert(self, sid, user_id):
+        with self._connect() as conn:
+            conn.execute(
+                "DELETE FROM strategy_alerts WHERE id = ? AND user_id = ?",
+                (sid, user_id))
 
     # -- saved backtests ---------------------------------------------------------
     def save_backtest(self, user_id, symbol, fast, slow, fee, result, strategy="sma"):

@@ -729,6 +729,21 @@ document.querySelector("#alertForm").addEventListener("submit", async (e) => {
     ? `Alert created: ${body.condition} ${fmt(body.target_price, body.currency)} — now ${body.status}.`
     : body.error;
 });
+document.querySelector("#stratAlertFormStock")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const data = Object.fromEntries(new FormData(e.target));
+  if (!data.entry) {
+    const bt = Object.fromEntries(new FormData(document.querySelector("#backtestForm")));
+    data.entry = bt.entry || ""; data.exit = data.exit || bt.exit || "";
+  }
+  const res = await fetch("/api/strategy-alerts", { method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ symbol, entry: data.entry, exit: data.exit || "" }) });
+  const body = await res.json();
+  document.querySelector("#stratAlertMsgStock").textContent = res.ok
+    ? `Strategy alert watching ${symbol} (last signal: ${body.last_signal ?? "none"}${body.last_trade_date ? ` on ${body.last_trade_date}` : ""}).`
+    : body.error;
+});
 document.querySelector("#holdingForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const data = Object.fromEntries(new FormData(e.target));
@@ -1242,7 +1257,20 @@ function drawPayoff() {
     const s = lo + ((hi - lo) * i) / N;
     pts.push([s, payoffAt(sbLegs, s)]);
   }
-  const vals = pts.map((p) => p[1]);
+  // Time-decay curves: BS-reprice the same legs at today's marks.
+  const expiryMs = Date.parse(lastChain.expiry || "");
+  const daysLeft = Number.isFinite(expiryMs)
+    ? Math.max(0, Math.round((expiryMs - Date.now()) / 86400000)) : 30;
+  let atmIv = null;
+  for (const c of lastChain.calls || []) {
+    if (c.implied_volatility_pct != null &&
+        (atmIv == null || Math.abs(c.strike - spot) < Math.abs(atmIv.strike - spot)))
+      atmIv = c;
+  }
+  const iv = atmIv ? atmIv.implied_volatility_pct : 20;
+  const ptsNow = pts.map(([s]) => [s, payoffAtTime(sbLegs, s, daysLeft, iv)]);
+  const ptsMid = pts.map(([s]) => [s, payoffAtTime(sbLegs, s, Math.round(daysLeft / 2), iv)]);
+  const vals = [...pts, ...ptsNow, ...ptsMid].map((p) => p[1]);
   const maxP = Math.max(...vals), minP = Math.min(...vals);
   const slopeR = sbLegs.filter((l) => l.type === "call").reduce((sum, l) => sum + l.side * l.qty, 0);
   const netDebit = sbLegs.reduce((sum, l) => sum + l.side * l.qty * l.premium, 0);
@@ -1250,7 +1278,8 @@ function drawPayoff() {
   stats.innerHTML =
     `Net ${netDebit >= 0 ? "debit" : "credit"} ${fmt(Math.abs(netDebit), quote?.currency)} · ` +
     `Max profit ${slopeR < 0 ? "unbounded between strikes (sampled max " + fmt(maxP, quote?.currency) + ")" : fmt(maxP, quote?.currency)} · ` +
-    `Max loss ${fmt(minP, quote?.currency)} · Breakeven${bes.length === 1 ? "" : "s"}: ${bes.length ? bes.map((b) => fmt(b, quote?.currency)).join(", ") : "—"}`;
+    `Max loss ${fmt(minP, quote?.currency)} · Breakeven${bes.length === 1 ? "" : "s"}: ${bes.length ? bes.map((b) => fmt(b, quote?.currency)).join(", ") : "—"} · ` +
+    `Now at spot (BS, ${daysLeft}d left): ${fmt(payoffAtTime(sbLegs, spot, daysLeft, iv), quote?.currency)}`;
   canvas.hidden = false;
   const ctx = canvas.getContext("2d"), W = canvas.width, H = canvas.height;
   const min = Math.min(0, minP), max = Math.max(0, maxP), span = max - min || 1;
@@ -1267,14 +1296,21 @@ function drawPayoff() {
     ctx.setLineDash([]);
     ctx.fillStyle = "#d29922"; ctx.fillText("spot", X(spot) + 4, 20);
   }
-  ctx.beginPath();
-  pts.forEach(([s, v], i) => (i ? ctx.lineTo(X(s), Y(v)) : ctx.moveTo(X(s), Y(v))));
-  ctx.strokeStyle = "#388bfd"; ctx.lineWidth = 2; ctx.stroke();
+  const drawCurve = (arr, color, dash) => {
+    ctx.beginPath();
+    arr.forEach(([s, v], i) => (i ? ctx.lineTo(X(s), Y(v)) : ctx.moveTo(X(s), Y(v))));
+    ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.setLineDash(dash || []); ctx.stroke();
+    ctx.setLineDash([]);
+  };
+  drawCurve(ptsMid, "#f778ba", [2, 3]);
+  drawCurve(ptsNow, "#bc8cff", [6, 4]);
+  drawCurve(pts, "#388bfd", []);
   ctx.fillStyle = "#f85149";
   for (const b of bes) {
     ctx.beginPath(); ctx.arc(X(b), Y(0), 4, 0, Math.PI * 2); ctx.fill();
   }
-  ctx.fillStyle = "#8b98a5"; ctx.fillText("profit at expiry (per share × qty)", 12, 20);
+  ctx.fillStyle = "#8b98a5";
+  ctx.fillText("— at expiry   - - now (BS)   · · mid-life (BS, spot held, decay only)", 12, 20);
 }
 
 function sbAddLeg(side, type, strike, qty) {

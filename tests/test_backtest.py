@@ -279,6 +279,41 @@ class TestCustomStrategy(unittest.TestCase):
                               "roc(close, 5) < 0", fee_pct=0.0)
         self.assertEqual(out["strategy"], "custom")
 
+    def test_dsl_stoch_macd_atr(self):
+        closes = [float(c) for c in range(100, 130)]
+        fields = {"close": closes,
+                  "high": [c + 1 for c in closes], "low": [c - 1 for c in closes],
+                  "open": closes, "volume": [0.0] * len(closes)}
+        stoch = eval_strategy_expr("stoch(14)", fields)
+        self.assertIsNone(stoch[12])
+        self.assertAlmostEqual(stoch[13], (113 - 99) / 15 * 100, places=4)
+        macd = eval_strategy_expr("macd(close, 12, 26)",
+                                  {"close": [float(c) for c in range(100, 200)]})
+        self.assertIsNone(macd[24])
+        self.assertGreater(macd[-1], 0)  # steady uptrend -> MACD positive
+        atr = eval_strategy_expr("atr(close, 14)", fields)
+        self.assertIsNone(atr[12])
+        self.assertGreater(atr[-1], 0)
+        # Usable in strategies.
+        prices = series(range(100, 300))
+        out = custom_strategy(prices, "stoch(14) > 80", "stoch(14) < 50",
+                              fee_pct=0.0)
+        self.assertEqual(out["strategy"], "custom")
+
+    def test_script_mode(self):
+        prices = series(list(range(100, 200)) + list(range(199, 120, -1)))
+        script = ("fast = sma(close, 5)\nslow = sma(close, 20)\n"
+                  "entry: crossover(fast, slow)\nexit: crossunder(fast, slow)")
+        out = custom_strategy(prices, script, "", fee_pct=0.0)
+        self.assertEqual(out["strategy"], "custom")
+        self.assertGreaterEqual(out["closed_trades"], 1)
+        # Single-line assignment form + semicolons.
+        out2 = custom_strategy(prices, "x = sma(close, 5); entry: close > x; exit: close < x",
+                               "", fee_pct=0.0)
+        self.assertIn("final_value", out2)
+        with self.assertRaises(ValueError):
+            custom_strategy(prices, "fast = sma(close, 5)", "", fee_pct=0.0)
+
     def test_invalid_expressions_raise(self):
         prices = series(range(100, 200))
         for bad in ("", "bogus > 1", "sma(close, 0) > 1", "close >>", "foo(close) > 1"):

@@ -67,6 +67,14 @@ def main():
     check("quarterly/insider/holders unknown 404",
           all(c.get(f"/api/stocks/NOPE/{p}").status_code == 404
               for p in ("quarterly", "insider", "holders")))
+    sa = c.post("/api/strategy-alerts", json={
+        "symbol": "AAPL", "entry": "close > sma(close, 5)",
+        "exit": "close < sma(close, 5)"})
+    check("strategy alert create", sa.status_code == 201)
+    check("strategy alert delete",
+          c.delete(f"/api/strategy-alerts/{sa.get_json()['id']}").status_code == 200)
+    check("oi-changes unknown 404",
+          c.get("/api/stocks/NOPE/options/oi-changes").status_code == 404)
     wf = c.get("/api/stocks/AAPL/backtest/walkforward?strategy=sma&windows=3").get_json()
     check("walk-forward endpoint", "adaptive_summary" in wf
           and len(wf["adaptive_windows"]) == 3)

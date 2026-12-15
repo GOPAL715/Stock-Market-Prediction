@@ -166,9 +166,39 @@ document.querySelector("#formulaAlertRows").addEventListener("click", async (e) 
   loadFormulaAlerts();
 });
 
+async function loadStratAlerts() {
+  try {
+    const rows = await (await fetch("/api/strategy-alerts")).json();
+    document.querySelector("#stratAlertRows").innerHTML = Array.isArray(rows) && rows.length
+      ? rows.map((a) => `<tr><td><a href="/stock/${a.symbol}">${a.symbol}</a></td>
+          <td><code>${a.entry_expr}</code>${a.exit_expr ? `<br><code>exit: ${a.exit_expr}</code>` : ""}</td>
+          <td>${a.last_signal ?? "—"}${a.last_trade_date ? ` (${a.last_trade_date})` : ""}</td>
+          <td>${a.triggered_at ? `Fired ${a.triggered_at}` : a.active ? "Watching" : "Inactive"}</td>
+          <td><button data-stratdel="${a.id}">Delete</button></td></tr>`).join("")
+      : "<tr><td colspan='5'>No strategy alerts.</td></tr>";
+  } catch { /* best-effort */ }
+}
+document.querySelector("#stratAlertForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const data = Object.fromEntries(new FormData(e.target));
+  data.symbol = (data.symbol || "").toUpperCase();
+  const res = await fetch("/api/strategy-alerts", { method: "POST",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+  document.querySelector("#stratAlertMsg").textContent =
+    res.ok ? "Strategy alert created (seeded with the latest historical trade)." : (await res.json()).error;
+  if (res.ok) loadStratAlerts();
+});
+document.querySelector("#stratAlertRows").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-stratdel]");
+  if (!b) return;
+  await fetch(`/api/strategy-alerts/${b.dataset.stratdel}`, { method: "DELETE" });
+  loadStratAlerts();
+});
+
 loadSymbols();
 loadTemplates();
 loadFundAlerts();
 loadFormulaAlerts();
+loadStratAlerts();
 load();
 setInterval(load, 10000);

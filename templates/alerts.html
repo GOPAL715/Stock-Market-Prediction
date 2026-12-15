@@ -75,5 +75,20 @@ Example: <code>rsi(close, 14) - 70</code> or <code>close - sma(close, 50)</code>
   <thead><tr><th>Symbol</th><th>Formula</th><th>Last value</th><th>Status</th><th></th></tr></thead>
   <tbody id="formulaAlertRows"><tr><td colspan="5">Loading…</td></tr></tbody>
 </table>
+<h2>Strategy alerts</h2>
+<p class="muted">Runs your custom-DSL strategy (same expressions as the backtester, or a
+multi-line script with <code>entry:</code>/<code>exit:</code> lines) and notifies you when it produces a
+new buy/sell trade. Functions: sma/ema/rsi/macd/atr/stoch(x,n), highest/lowest, roc, stdev, delay, abs, crossover/crossunder.</p>
+<form id="stratAlertForm" class="inline-form">
+  <input name="symbol" list="symbols" placeholder="Symbol" required>
+  <input name="entry" type="text" size="34" placeholder="entry: crossover(sma(close,5), sma(close,20))" required>
+  <input name="exit" type="text" size="28" placeholder="exit (optional)">
+  <button type="submit">Create strategy alert</button>
+</form>
+<p id="stratAlertMsg" class="muted"></p>
+<table class="stocks">
+  <thead><tr><th>Symbol</th><th>Entry</th><th>Last signal</th><th>Status</th><th></th></tr></thead>
+  <tbody id="stratAlertRows"><tr><td colspan="5">Loading…</td></tr></tbody>
+</table>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='js/alerts.js') }}"></script>{% endblock %}
