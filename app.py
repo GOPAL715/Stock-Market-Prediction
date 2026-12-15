@@ -28,7 +28,8 @@ from flask import (Flask, Response, g, jsonify, redirect, render_template,
                    request, session, url_for)
 
 from alerts import CONDITIONS, condition_met, enrich as enrich_alert
-from backtest import (bollinger_breakout, custom_strategy, eval_strategy_expr,
+from backtest import (bollinger_breakout, custom_strategy,
+                      custom_strategy_ohlc, eval_strategy_expr,
                       macd_strategy,
                       optimize_bollinger,
                       optimize_macd, optimize_rsi, optimize_sma,
@@ -49,6 +50,7 @@ from fundamentals import (FundamentalsCache, fetch_dividends as _fetch_dividends
                           fetch_news as _fetch_news_yahoo,
                           fetch_options_chain as _fetch_options_chain_yahoo,
                           fetch_index_options_chain as _fetch_index_options_chain_yahoo,
+                          fetch_corporate_actions as _fetch_corp_actions_yahoo,
                           fetch_options_summary as _fetch_options_yahoo)
 from market import MarketEngine
 from realdata import INDEX_OPTIONS
@@ -182,6 +184,7 @@ def create_app(db_path=None, market=None, start_live=True,
                dividends_fetcher=None,
                indices_fetcher=None, intraday_fetcher=None, news_fetcher=None,
                options_fetcher=None, options_chain_fetcher=None,
+               corp_actions_fetcher=None,
                webpush_sender=None):
     db_path = db_path or os.environ.get("STOCK_DB_PATH", "stock.db")
     app = Flask(__name__)
@@ -273,6 +276,21 @@ def create_app(db_path=None, market=None, start_live=True,
         return {"financials": fundamentals_cache.financials(sym),
                 "shareholding": fundamentals_cache.shareholding(sym),
                 "ratios": ratios}
+
+    def refresh_corp_actions(symbol):
+        """Fetch+cache full dividend/split history; returns the payload."""
+        sym = symbol.upper()
+        currency = market.get(sym)["currency"]
+        fetcher = corp_actions_fetcher or _fetch_corp_actions_yahoo
+        try:
+            data = fetcher({sym: currency}) or {}
+        except Exception:
+            data = {}
+        row = data.get(sym)
+        if row:
+            fundamentals_cache.save_corp_actions(sym, row)
+        cached = fundamentals_cache.corp_actions(sym)
+        return cached or {"dividends": [], "splits": [], "fetched_at": None}
 
     def refresh_fundamentals(symbol):
         fetcher = fundamentals_fetcher or _fetch_fundamentals_yahoo
@@ -2407,6 +2425,21 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error="Unknown symbol"), 404
         return jsonify(symbol=sym, **refresh_financials(sym))
 
+    @app.get("/api/stocks/<symbol>/corporate-actions")
+    def api_corp_actions(symbol):
+        if not market.has(sym := symbol.upper()):
+            return jsonify(error="Unknown symbol"), 404
+        payload = fundamentals_cache.corp_actions(sym)
+        if payload is None:
+            payload = refresh_corp_actions(sym)
+        return jsonify(symbol=sym, **payload)
+
+    @app.post("/api/stocks/<symbol>/corporate-actions/refresh")
+    def api_corp_actions_refresh(symbol):
+        if not market.has(sym := symbol.upper()):
+            return jsonify(error="Unknown symbol"), 404
+        return jsonify(symbol=sym, **refresh_corp_actions(sym))
+
     _flows_cache = {"at": 0.0, "data": []}
 
     @app.get("/api/market-flows")
@@ -2580,6 +2613,10 @@ def create_app(db_path=None, market=None, start_live=True,
     def index_options_page():
         return render_template("index_options.html",
                                selected=request.args.get("name", "NIFTY").upper())
+
+    @app.get("/layouts")
+    def layouts_page():
+        return render_template("layouts.html")
 
     # -- API: screener ---------------------------------------------------------
     @app.get("/api/screener")
@@ -3130,11 +3167,20 @@ def create_app(db_path=None, market=None, start_live=True,
 
     _earn_cov_cache = {}
 
+    _NO_EARNINGS_SECTORS = {"Crypto", "Forex", "Futures", "Indices"}
+
     def ensure_earnings_histories(symbols):
         histories = earnings_histories_data
         # Cap each fetch batch: at 3k+ symbols a full-history Yahoo sweep
         # takes hours; histories accumulate in cache across calls instead.
-        missing = [s for s in symbols if s not in histories][:200]
+        # Priority is deterministic UNIVERSE order (not the caller's sort),
+        # and asset classes without earnings never consume fetch slots.
+        _order = {s: i for i, s in enumerate(market.symbols())}
+        missing = [s for s in symbols if s not in histories]
+        missing = [s for s in missing
+                   if (market.get(s) or {}).get("sector") not in _NO_EARNINGS_SECTORS]
+        missing.sort(key=lambda s: _order.get(s, 10 ** 9))
+        missing = missing[:200]
         if missing:
             fetcher = earnings_history_fetcher or _fetch_earnings_history_yahoo
             try:
@@ -3530,12 +3576,24 @@ def create_app(db_path=None, market=None, start_live=True,
             def _flag(v):
                 return v is True or str(v).lower() in ("1", "true", "on")
 
+            def _pct_param(name):
+                return float(get(name, 0) or 0)
+
             try:
+                if str(get("exec") or "").lower() == "open":
+                    return custom_strategy_ohlc(
+                        market.dated_ohlc(sym_upper), entry_expr, exit_expr,
+                        fee_pct=c_fee, slippage_pct=slip,
+                        allow_short=_flag(get("short")),
+                        pyramiding=_flag(get("pyramid")),
+                        stop_loss_pct=_pct_param("sl"),
+                        take_profit_pct=_pct_param("tp"),
+                        trailing_pct=_pct_param("trail")), None
                 return custom_strategy(
                     dated, entry_expr, exit_expr, fee_pct=c_fee,
                     slippage_pct=slip, allow_short=_flag(get("short")),
                     pyramiding=_flag(get("pyramid"))), None
-            except ValueError as exc:
+            except (TypeError, ValueError) as exc:
                 return None, (jsonify(error=str(exc)), 400)
         if strategy == "bollinger":
             try:
@@ -4179,6 +4237,8 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Fundamentals", "GET", "/api/stocks/<symbol>/fundamentals", "Market cap/P/E/yield/analyst targets (cached)"),
         ("Fundamentals", "GET", "/api/stocks/<symbol>/financials", "Annual statements history + shareholding + statement ratios"),
         ("Fundamentals", "POST", "/api/stocks/<symbol>/financials/refresh", "Refresh statements/shareholding from providers"),
+        ("Fundamentals", "GET", "/api/stocks/<symbol>/corporate-actions", "Full dividend + split history (cached)"),
+        ("Fundamentals", "POST", "/api/stocks/<symbol>/corporate-actions/refresh", "Refresh dividend/split history"),
         ("Fundamentals", "POST", "/api/stocks/<symbol>/fundamentals/refresh", "Refresh from Yahoo"),
         ("Fundamentals", "POST", "/api/fundamentals/refresh?market=", "Bulk refresh"),
         ("Earnings", "GET", "/api/stocks/<symbol>/earnings", "Next/last earnings, surprise stats (cached)"),

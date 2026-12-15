@@ -7,7 +7,7 @@ SENSEX, S&amp;P 500, Nasdaq) via Yahoo — best-effort, delayed. Strikes shown
 within ±15% of spot with model Greeks.</p>
 <div class="toolbar">
   <select id="idxSelect" aria-label="Index">
-    {% for n in ["NIFTY","BANKNIFTY","FINNIFTY","SENSEX","SPX","NDX"] %}
+    {% for n in ["NIFTY","BANKNIFTY","FINNIFTY","SENSEX","SPX","NDX","DJI","VIX"] %}
     <option value="{{ n }}" {% if n == selected %}selected{% endif %}>{{ n }}</option>
     {% endfor %}
   </select>

@@ -71,6 +71,7 @@
 <h2>Fundamentals</h2>
 <div id="fundamentals"><p class="muted">Loading fundamentals…</p></div>
 <div id="financialsPanel"><p class="muted">Loading statements…</p></div>
+<div id="corpActionsPanel"><p class="muted">Loading dividend/split history…</p></div>
 
 <h2>Options chain</h2>
 <div class="toolbar">
@@ -139,6 +140,10 @@
   <label>Exit <input name="exit" type="text" size="26" placeholder="crossunder(sma(close,5), sma(close,20))"></label>
   <label><input type="checkbox" name="short"> Allow short (custom)</label>
   <label><input type="checkbox" name="pyramid"> Pyramid (custom)</label>
+  <label>Exec <select name="exec"><option value="close">Next close</option><option value="open">Next open (OHLC)</option></select></label>
+  <label>Stop-loss % <input name="sl" type="number" step="any" min="0" max="99" placeholder="OHLC only"></label>
+  <label>Take-profit % <input name="tp" type="number" step="any" min="0" max="99" placeholder="OHLC only"></label>
+  <label>Trailing % <input name="trail" type="number" step="any" min="0" max="99" placeholder="OHLC only"></label>
   <label>Optimizer ranks by <select name="optSort">
     <option value="return">Train return</option>
     <option value="sharpe">Train Sharpe</option>

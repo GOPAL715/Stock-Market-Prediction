@@ -120,6 +120,30 @@ class TestFundamentals(unittest.TestCase):
         self.assertEqual(len(again["financials"]), 2)
         self.assertEqual(client.get("/api/stocks/NOPE/financials").status_code, 404)
 
+    def test_corporate_actions_history(self):
+        def fake_corp(sc):
+            return {"AAPL": {
+                "dividends": [{"date": "2025-11-07", "amount": 0.26},
+                              {"date": "2026-02-06", "amount": 0.26}],
+                "splits": [{"date": "2020-08-28", "ratio": 4.0}]}}
+
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        client = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                            auth_required=False,
+                            corp_actions_fetcher=fake_corp).test_client()
+        data = client.get("/api/stocks/AAPL/corporate-actions").get_json()
+        self.assertEqual(len(data["dividends"]), 2)
+        self.assertEqual(data["dividends"][0]["amount"], 0.26)
+        self.assertEqual(data["splits"][0]["ratio"], 4.0)
+        self.assertIsNotNone(data["fetched_at"])
+        # Cached on second read; refresh works; unknown symbol 404.
+        again = client.post(
+            "/api/stocks/AAPL/corporate-actions/refresh").get_json()
+        self.assertEqual(len(again["dividends"]), 2)
+        self.assertEqual(
+            client.get("/api/stocks/NOPE/corporate-actions").status_code, 404)
+
     def test_market_flows_endpoint(self):
         def fake_flows(days=90):
             return [{"date": "2026-12-10", "fii_net": 100.0, "dii_net": -40.0},

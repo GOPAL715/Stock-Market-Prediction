@@ -58,6 +58,10 @@ def main():
     health = c.get("/api/portfolio/health").get_json()
     check("portfolio health shape", "by_currency" in health)
     check("index options page", c.get("/indices/options").status_code == 200)
+    check("layouts page", c.get("/layouts").status_code == 200)
+    check("btc quote", c.get("/api/stocks/BTCUSD").status_code == 200)
+    check("corp actions unknown 404",
+          c.get("/api/stocks/NOPE/corporate-actions").status_code == 404)
     check("unknown index 404",
           c.get("/api/indices/FOO/options/chain").status_code == 404)
     scr_csv = c.get("/api/screener?sector=Technology&format=csv")

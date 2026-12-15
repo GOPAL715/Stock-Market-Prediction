@@ -18,6 +18,15 @@ class TestApiDocs(unittest.TestCase):
         self.assertIn("/api/portfolio/tax-buckets", paths)
         self.assertEqual(c.get("/api-docs").status_code, 200)
 
+    def test_layouts_page_loads(self):
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        c = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                       auth_required=False).test_client()
+        res = c.get("/layouts")
+        self.assertEqual(res.status_code, 200)
+        self.assertIn("Chart layouts", res.get_data(as_text=True))
+
 
 class TestRouteAudit(unittest.TestCase):
     # Page routes intentionally not in the JSON API inventory.
@@ -26,7 +35,7 @@ class TestRouteAudit(unittest.TestCase):
                    "/data-quality", "/correlations", "/leaderboards",
                    "/dividends", "/notifications", "/account", "/settings",
                    "/api-docs", "/planner", "/compare", "/earnings-calendar",
-                   "/indices/options",
+                   "/indices/options", "/layouts",
                    "/offline", "/sw.js",
                    "/login", "/register", "/logout"}
 

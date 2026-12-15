@@ -129,7 +129,19 @@ class PriceCache:
 
 
 # Post-demerger renames on Yahoo (app symbol stays the familiar one).
-YAHOO_OVERRIDES = {"TATAMOTORS": "TMPV.NS"}  # Tata Motors Passenger Vehicles
+YAHOO_OVERRIDES = {
+    "TATAMOTORS": "TMPV.NS",  # Tata Motors Passenger Vehicles
+    # Crypto / forex (app symbol -> Yahoo ticker)
+    "BTCUSD": "BTC-USD", "ETHUSD": "ETH-USD", "SOLUSD": "SOL-USD",
+    "XRPUSD": "XRP-USD", "ADAUSD": "ADA-USD", "DOGEUSD": "DOGE-USD",
+    "BNBUSD": "BNB-USD", "LINKUSD": "LINK-USD",
+    "EURUSD": "EURUSD=X", "GBPUSD": "GBPUSD=X", "USDJPY": "USDJPY=X",
+    "AUDUSD": "AUDUSD=X", "USDCHF": "USDCHF=X", "USDCAD": "USDCAD=X",
+    "USDINR": "USDINR=X",
+    # Futures front-month (app symbol -> Yahoo =F ticker)
+    "ES1": "ES=F", "NQ1": "NQ=F", "YM1": "YM=F", "GC1": "GC=F", "SI1": "SI=F",
+    "CL1": "CL=F", "BZ1": "BZ=F", "NG1": "NG=F", "HG1": "HG=F", "ZC1": "ZC=F",
+}
 
 # Index -> Yahoo ticker (index options where Yahoo lists them; best-effort).
 INDEX_OPTIONS = {
@@ -140,6 +152,8 @@ INDEX_OPTIONS = {
     "SENSEX": {"yahoo": "^BSESN", "currency": "INR", "name": "BSE SENSEX"},
     "SPX": {"yahoo": "^GSPC", "currency": "USD", "name": "S&P 500"},
     "NDX": {"yahoo": "^IXIC", "currency": "USD", "name": "Nasdaq Composite"},
+    "DJI": {"yahoo": "^DJI", "currency": "USD", "name": "Dow Jones"},
+    "VIX": {"yahoo": "^VIX", "currency": "USD", "name": "CBOE VIX"},
 }
 
 
