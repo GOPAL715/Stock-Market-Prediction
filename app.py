@@ -3700,7 +3700,7 @@ def create_app(db_path=None, market=None, start_live=True,
             try:
                 if str(get("exec") or "").lower() == "open":
                     return custom_strategy_ohlc(
-                        market.dated_ohlc(sym_upper), entry_expr, exit_expr,
+                        market.dated_ohlcv(sym_upper), entry_expr, exit_expr,
                         fee_pct=c_fee, slippage_pct=slip,
                         allow_short=_flag(get("short")),
                         pyramiding=_flag(get("pyramid")),
@@ -4390,6 +4390,8 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Fundamentals", "POST", "/api/stocks/<symbol>/financials/refresh", "Refresh statements/shareholding from providers"),
         ("Fundamentals", "GET", "/api/stocks/<symbol>/corporate-actions", "Full dividend + split history (cached)"),
         ("Fundamentals", "POST", "/api/stocks/<symbol>/corporate-actions/refresh", "Refresh dividend/split history"),
+        ("Layouts", "GET/POST", "/api/layouts", "Saved chart layouts (per user)"),
+        ("Layouts", "DELETE", "/api/layouts/<int:lid>", "Delete saved layout"),
         ("Fundamentals", "GET", "/api/stocks/<symbol>/quarterly", "Quarterly statements history (cached)"),
         ("Fundamentals", "POST", "/api/stocks/<symbol>/quarterly/refresh", "Refresh quarterly statements"),
         ("Fundamentals", "GET", "/api/stocks/<symbol>/insider", "Insider transactions (cached, best-effort)"),
@@ -4414,6 +4416,8 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Earnings", "GET", "/api/stocks/<symbol>/options/chain?expiry=", "Full options chain (near-ATM)"),
         ("Earnings", "POST", "/api/stocks/<symbol>/options/chain/refresh", "Refresh options chain"),
         ("Earnings", "GET", "/api/stocks/<symbol>/options/oi-changes?expiry=", "Open-interest changes between last two chain fetches"),
+        ("Alerts", "GET/POST", "/api/oi-alerts", "Notify when a strike's OI moves >= threshold % between chain fetches"),
+        ("Alerts", "DELETE", "/api/oi-alerts/<int:oid>", "Delete OI alert"),
         ("Earnings", "GET", "/api/indices/<name>/options/chain?expiry=", "Index options chain (NIFTY/BANKNIFTY/FINNIFTY/SENSEX/SPX/NDX)"),
         ("Earnings", "POST", "/api/indices/<name>/options/chain/refresh", "Refresh index options chain"),
         ("Dividends", "GET", "/api/stocks/<symbol>/dividend", "Next ex-dividend date (cached)"),
@@ -4882,6 +4886,30 @@ def create_app(db_path=None, market=None, start_live=True,
         store.delete_strategy_alert(sid, current_user_id())
         return jsonify(id=sid, removed=True)
 
+    # -- API: saved chart layouts -----------------------------------------------------
+    @app.get("/api/layouts")
+    def api_layouts():
+        return jsonify(store.layouts(current_user_id()))
+
+    @app.post("/api/layouts")
+    def api_layout_create():
+        data = request.get_json(silent=True) or {}
+        name = str(data.get("name", "")).strip()
+        params = data.get("params")
+        if not name or len(name) > 80:
+            return jsonify(error="name (1..80 chars) is required"), 400
+        if not isinstance(params, dict):
+            return jsonify(error="params (object) is required"), 400
+        return jsonify(store.save_layout(current_user_id(), name, params)), 201
+
+    @app.delete("/api/layouts/<int:lid>")
+    def api_layout_delete(lid):
+        row = store.layout(lid)
+        if row is None or row["user_id"] != current_user_id():
+            return jsonify(error="Unknown layout"), 404
+        store.delete_layout(lid, current_user_id())
+        return jsonify(id=lid, removed=True)
+
     # -- API: options-implied move ---------------------------------------------------------
     @app.get("/api/stocks/<symbol>/options")
     def api_options(symbol):
@@ -5064,6 +5092,97 @@ def create_app(db_path=None, market=None, start_live=True,
         return jsonify(symbol=sym, expiry=expiry, changes=changes,
                        note=None if changes else
                        "Fetch the chain twice (refresh) to compare OI batches.")
+
+    def evaluate_oi_alerts(uid):
+        """Fire once per new OI batch when a strike's OI change crosses
+        the alert threshold (evaluated on list read, like price alerts)."""
+        fired = []
+        for row in store.oi_alerts(uid, active_only=True):
+            expiry, ts = fundamentals_cache.latest_oi_batch(row["symbol"])
+            if not ts:
+                continue
+            batch = f"{expiry}@{ts}"
+            if row.get("last_batch") == batch:
+                continue
+            _, changes = fundamentals_cache.oi_changes(row["symbol"], expiry)
+            hit = None
+            for c in changes:
+                if row["kind"] != "any" and c["kind"] != row["kind"]:
+                    continue
+                if row["strike"] is not None and float(c["strike"]) != float(row["strike"]):
+                    continue
+                pct = c["change_pct"]
+                if pct is None:  # new strike appearing from zero base
+                    if row["direction"] == "above" and c["change"] > 0:
+                        hit = c
+                        break
+                    continue
+                if row["direction"] == "above" and pct >= row["threshold_pct"]:
+                    hit = c
+                    break
+                if row["direction"] == "below" and pct <= -row["threshold_pct"]:
+                    hit = c
+                    break
+            if hit:
+                store.add_notification(
+                    uid, "oi_alert",
+                    f"{row['symbol']} OI {hit['kind']} {hit['strike']} "
+                    f"{'+' if hit['change'] >= 0 else ''}{hit['change']}",
+                    body=f"Open interest for {hit['kind']} strike "
+                         f"{hit['strike']} moved {hit['change']} "
+                         f"({hit['change_pct']}%) in the latest chain fetch.",
+                    link=f"/stock/{row['symbol']}")
+                store.oi_alert_update(row["id"], triggered=True)
+                fired.append(row["id"])
+            store.oi_alert_update(row["id"], last_batch=batch)
+        return fired
+
+    @app.get("/api/oi-alerts")
+    def api_oi_alerts():
+        evaluate_oi_alerts(current_user_id())
+        return jsonify(store.oi_alerts(current_user_id()))
+
+    @app.post("/api/oi-alerts")
+    def api_oi_alert_create():
+        data = request.get_json(silent=True) or {}
+        symbol = str(data.get("symbol", "")).upper()
+        kind = str(data.get("kind", "any")).lower()
+        direction = str(data.get("direction", "above")).lower()
+        if not market.has(symbol):
+            return jsonify(error="Unknown symbol"), 400
+        if kind not in {"call", "put", "any"}:
+            return jsonify(error="kind must be call, put or any"), 400
+        if direction not in {"above", "below"}:
+            return jsonify(error="direction must be above or below"), 400
+        try:
+            threshold = float(data["threshold_pct"])
+        except (KeyError, TypeError, ValueError):
+            return jsonify(error="threshold_pct (number) is required"), 400
+        if not 0 < threshold <= 1000:
+            return jsonify(error="threshold_pct must be between 0 and 1000"), 400
+        strike = data.get("strike")
+        if strike not in (None, ""):
+            try:
+                strike = float(strike)
+            except (TypeError, ValueError):
+                return jsonify(error="strike must be a number"), 400
+            if strike <= 0:
+                return jsonify(error="strike must be positive"), 400
+        else:
+            strike = None
+        expiry, ts = fundamentals_cache.latest_oi_batch(symbol)
+        row = store.create_oi_alert(
+            current_user_id(), symbol, strike, kind, threshold, direction,
+            last_batch=f"{expiry}@{ts}" if ts else None)
+        return jsonify(row), 201
+
+    @app.delete("/api/oi-alerts/<int:oid>")
+    def api_oi_alert_delete(oid):
+        row = store.oi_alert(oid)
+        if row is None or row["user_id"] != current_user_id():
+            return jsonify(error="Unknown OI alert"), 404
+        store.delete_oi_alert(oid, current_user_id())
+        return jsonify(id=oid, removed=True)
 
     @app.post("/api/stocks/<symbol>/options/chain/refresh")
     def api_options_chain_refresh(symbol):

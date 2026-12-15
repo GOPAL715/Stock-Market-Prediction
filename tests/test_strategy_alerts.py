@@ -63,5 +63,50 @@ class TestStrategyAlerts(unittest.TestCase):
         self.assertEqual(len(fired), 1)
 
 
+class TestOIAlerts(unittest.TestCase):
+    def test_oi_alert_fires_on_batch_change(self):
+        import time as _time
+
+        state = {"oi": 1000}
+
+        def fake_chain2(sc, expiry=None):
+            return {"AAPL": {"expiry": "2026-12-18", "expiries": ["2026-12-18"],
+                             "current_price": 340.0, "max_pain_strike": 340.0,
+                             "calls": [{"strike": 340.0, "open_interest": state["oi"],
+                                        "implied_volatility_pct": 30.0}],
+                             "puts": [{"strike": 340.0, "open_interest": 500,
+                                       "implied_volatility_pct": 31.0}]}}
+
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        client = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                            auth_required=False,
+                            options_chain_fetcher=fake_chain2).test_client()
+        client.post("/api/stocks/AAPL/options/chain/refresh")  # batch 1: OI 1000
+        res = client.post("/api/oi-alerts", json={
+            "symbol": "AAPL", "strike": 340, "kind": "call",
+            "direction": "above", "threshold_pct": 20})
+        self.assertEqual(res.status_code, 201, res.get_data(as_text=True)[:200])
+        self.assertEqual(client.post("/api/oi-alerts", json={
+            "symbol": "NOPE", "threshold_pct": 10}).status_code, 400)
+        self.assertEqual(client.post("/api/oi-alerts", json={
+            "symbol": "AAPL", "threshold_pct": -5}).status_code, 400)
+        _time.sleep(1.2)
+        state["oi"] = 1600  # +60% on the watched strike
+        client.post("/api/stocks/AAPL/options/chain/refresh")  # batch 2
+        rows = client.get("/api/oi-alerts").get_json()  # evaluates + fires
+        self.assertEqual(len(rows), 1)
+        self.assertIsNotNone(rows[0]["triggered_at"])
+        notes = client.get("/api/notifications").get_json()
+        self.assertIn("oi_alert", [n["kind"] for n in notes["notifications"]])
+        # No re-fire for the same batch.
+        client.get("/api/oi-alerts")
+        notes2 = client.get("/api/notifications").get_json()
+        fired = [n for n in notes2["notifications"] if n["kind"] == "oi_alert"]
+        self.assertEqual(len(fired), 1)
+        self.assertEqual(client.delete(
+            f"/api/oi-alerts/{rows[0]['id']}").status_code, 200)
+
+
 if __name__ == "__main__":
     unittest.main()

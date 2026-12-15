@@ -5,7 +5,9 @@
 <p class="muted">Up to four synced charts (TradingView-style). Pick a symbol per
 panel; range, chart type and replay apply to all panels. Hovering one chart
 moves the crosshair and OHLC legend on every panel (matched by date), and
-drawings you created on a stock page appear here. Symbols can be stocks,
+drawings appear here (create them with the Draw tools — they save per symbol
+and show on the stock page too). Save named layouts to reload them later.
+Symbols can be stocks,
 crypto (BTCUSD), forex (EURUSD), futures (ES1, GC1) or indices (NIFTY, SPX).</p>
 <div class="toolbar">
   <span>Range:</span>
@@ -20,7 +22,20 @@ crypto (BTCUSD), forex (EURUSD), futures (ES1, GC1) or indices (NIFTY, SPX).</p>
   <input type="range" id="replayRange" min="25" max="1000" value="1000" style="width:10rem" aria-label="Replay position">
   <span id="replayLabel" class="muted"></span>
   <button type="button" id="layoutShare">Copy share link</button>
+  <input id="layoutName" placeholder="Layout name" size="14" aria-label="Layout name">
+  <button type="button" id="layoutSave">Save layout</button>
+  <select id="layoutSelect" aria-label="Saved layouts"><option value="">Saved layouts…</option></select>
+  <button type="button" id="layoutDelete">Delete selected</button>
   <span id="layoutMsg" class="muted"></span>
+  <span>Draw:</span>
+  <button type="button" data-ldraw="trend">Trend</button>
+  <button type="button" data-ldraw="hline">Horizontal</button>
+  <button type="button" data-ldraw="fib">Fibonacci</button>
+  <button type="button" data-ldraw="rect">Box</button>
+  <button type="button" data-ldraw="measure">Measure</button>
+  <button type="button" data-ldraw="text">Text</button>
+  <label><input type="checkbox" id="layoutMagnet"> Magnet</label>
+  <button type="button" id="layoutDrawUndo">Undo draw</button>
 </div>
 <div id="layoutGrid" style="display:grid;grid-template-columns:1fr 1fr;gap:1rem"></div>
 {% endblock %}

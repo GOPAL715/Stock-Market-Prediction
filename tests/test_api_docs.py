@@ -18,6 +18,27 @@ class TestApiDocs(unittest.TestCase):
         self.assertIn("/api/portfolio/tax-buckets", paths)
         self.assertEqual(c.get("/api-docs").status_code, 200)
 
+    def test_saved_layouts_crud(self):
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        c = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                       auth_required=False).test_client()
+        res = c.post("/api/layouts", json={
+            "name": "Morning watch", "params": {"s1": "AAPL", "s2": "NIFTY",
+                                                 "range": "1M", "type": "candles"}})
+        self.assertEqual(res.status_code, 201, res.get_data(as_text=True)[:200])
+        lid = res.get_json()["id"]
+        rows = c.get("/api/layouts").get_json()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["params"]["s2"], "NIFTY")
+        self.assertEqual(c.post("/api/layouts", json={
+            "name": "", "params": {}}).status_code, 400)
+        self.assertEqual(c.post("/api/layouts", json={
+            "name": "x", "params": [1]}).status_code, 400)
+        self.assertEqual(c.delete(f"/api/layouts/{lid}").status_code, 200)
+        self.assertEqual(c.get("/api/layouts").get_json(), [])
+        self.assertEqual(c.delete(f"/api/layouts/{lid}").status_code, 404)
+
     def test_layouts_page_loads(self):
         f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
         f.close()

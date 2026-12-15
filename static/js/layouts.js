@@ -114,6 +114,7 @@ async function drawPanel(i, focusDate = null) {
   const draws = resolvedDrawingsFor(sym, series);
   canvas._drawings = draws;
   const focusIdx = focusDate && dateIdx.has(focusDate) ? dateIdx.get(focusDate) : null;
+  panelState[i].drawArgs = { series, smaLines, hover, focusIdx };
   if (layoutType === "candles") drawCandles(canvas, series, hover, smaLines, [], false, draws, focusIdx);
   else drawChart(canvas, series, hover, null, smaLines, null, [], false, draws, focusIdx);
   const replayOn = document.querySelector("#replayToggle")?.checked;
@@ -136,6 +137,152 @@ function layoutParams() {
   return p;
 }
 
+/* ---- drawing creation inside layouts (saved per symbol, shared with
+   the stock page) ---- */
+let layoutDrawTool = null;
+const drawPending = {}; // panel -> {i, v, date}
+
+function layoutEventPoint(i, e) {
+  const { canvas } = panelEls(i);
+  const st = panelState[i];
+  const sc = canvas._chartScale;
+  if (!sc || !st || !st.series || !st.series.length) return null;
+  const r = canvas.getBoundingClientRect();
+  const sx = (e.clientX - r.left) * (canvas.width / r.width);
+  const sy = (e.clientY - r.top) * (canvas.height / r.height);
+  const idx = Math.max(0, Math.min(st.series.length - 1, Math.round(sc.invertX(sx))));
+  let v = sc.invertY(sy);
+  if (document.querySelector("#layoutMagnet")?.checked) {
+    const bar = st.series[idx];
+    const cands = [bar.open ?? bar.close, bar.high ?? bar.close, bar.low ?? bar.close, bar.close];
+    v = cands.reduce((best, c) => (Math.abs(c - v) < Math.abs(best - v) ? c : best), cands[0]);
+  }
+  return { i: idx, date: st.series[idx].date, v };
+}
+
+function loadStoredDrawings(sym) {
+  try { return JSON.parse(localStorage.getItem(`drawings:${sym}`) || "[]"); } catch { return []; }
+}
+
+function saveStoredDrawings(sym, arr) {
+  try { localStorage.setItem(`drawings:${sym}`, JSON.stringify(arr)); } catch { /* private mode */ }
+}
+
+function redrawPanelWithPreview(i, preview) {
+  const st = panelState[i];
+  const { canvas } = panelEls(i);
+  if (!st || !st.drawArgs) { drawPanel(i); return; }
+  const a = st.drawArgs;
+  const draws = resolvedDrawingsFor(st.sym, a.series);
+  if (preview) draws.push(preview);
+  canvas._drawings = draws;
+  if (layoutType === "candles") drawCandles(canvas, a.series, a.hover, a.smaLines, [], false, draws, a.focusIdx);
+  else drawChart(canvas, a.series, a.hover, null, a.smaLines, null, [], false, draws, a.focusIdx);
+}
+
+function layoutDrawDown(i, e) {
+  if (!layoutDrawTool) return;
+  const st = panelState[i];
+  const pt = layoutEventPoint(i, e);
+  if (!pt || !st) return;
+  const stored = loadStoredDrawings(st.sym);
+  if (layoutDrawTool === "hline") {
+    stored.push({ type: "hline", d1: pt.date, v1: pt.v });
+    saveStoredDrawings(st.sym, stored); drawPanel(i);
+  } else if (layoutDrawTool === "text") {
+    const label = prompt("Label text:");
+    if (label) { stored.push({ type: "text", d1: pt.date, v1: pt.v, label }); saveStoredDrawings(st.sym, stored); }
+    drawPanel(i);
+  } else if (!drawPending[i]) {
+    drawPending[i] = pt;
+    redrawPanelWithPreview(i, { type: "pending", i1: pt.i, v1: pt.v });
+  } else {
+    const p1 = drawPending[i];
+    stored.push({ type: layoutDrawTool, d1: p1.date, v1: p1.v, d2: pt.date, v2: pt.v });
+    saveStoredDrawings(st.sym, stored);
+    drawPending[i] = null;
+    drawPanel(i);
+  }
+}
+
+function layoutDrawMove(i, e) {
+  if (!drawPending[i]) return;
+  const pt = layoutEventPoint(i, e);
+  if (!pt) return;
+  const p1 = drawPending[i];
+  redrawPanelWithPreview(i, { type: layoutDrawTool, i1: p1.i, v1: p1.v, i2: pt.i, v2: pt.v });
+}
+
+document.querySelectorAll("[data-ldraw]").forEach((b) => b.addEventListener("click", () => {
+  layoutDrawTool = layoutDrawTool === b.dataset.ldraw ? null : b.dataset.ldraw;
+  for (const k of Object.keys(drawPending)) drawPending[k] = null;
+  document.querySelectorAll("[data-ldraw]").forEach((x) =>
+    x.classList.toggle("active", x.dataset.ldraw === layoutDrawTool));
+  document.querySelector("#layoutMsg").textContent = layoutDrawTool
+    ? `${layoutDrawTool}: click panel(s) on the chart.`
+    : "";
+}));
+document.querySelector("#layoutDrawUndo").addEventListener("click", () => {
+  for (const k of Object.keys(drawPending)) drawPending[k] = null;
+  drawAll();
+});
+
+/* ---- server-saved layouts ---- */
+let savedLayoutRows = [];
+async function loadSavedLayouts() {
+  try {
+    savedLayoutRows = await (await fetch("/api/layouts")).json();
+  } catch { savedLayoutRows = []; }
+  const sel = document.querySelector("#layoutSelect");
+  sel.innerHTML = `<option value="">Saved layouts…</option>` + (Array.isArray(savedLayoutRows)
+    ? savedLayoutRows.map((l) => `<option value="${l.id}">${l.name}</option>`).join("") : "");
+}
+
+function applyLayoutParams(params) {
+  if (!params) return;
+  for (let i = 0; i < PANELS; i++) {
+    const v = params[`s${i + 1}`];
+    if (v) panelEls(i).input.value = v;
+  }
+  const r = params.range;
+  if (r && panelState !== undefined) {
+    layoutRange = r;
+    document.querySelectorAll("[data-range]").forEach((x) =>
+      x.classList.toggle("active", x.dataset.range === r));
+  }
+  const t = params.type;
+  if (t === "candles" || t === "line") {
+    layoutType = t;
+    document.querySelectorAll("[data-chart]").forEach((x) =>
+      x.classList.toggle("active", x.dataset.chart === t));
+  }
+  syncUrl(false);
+  drawAll();
+}
+
+document.querySelector("#layoutSave").addEventListener("click", async () => {
+  const name = document.querySelector("#layoutName").value.trim();
+  const msg = document.querySelector("#layoutMsg");
+  if (!name) { msg.textContent = "Name the layout first."; return; }
+  const params = Object.fromEntries(layoutParams());
+  const res = await fetch("/api/layouts", { method: "POST",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, params }) });
+  msg.textContent = res.ok ? `Saved layout “${name}”.` : (await res.json()).error;
+  if (res.ok) loadSavedLayouts();
+});
+document.querySelector("#layoutSelect").addEventListener("change", (e) => {
+  const row = savedLayoutRows.find((l) => String(l.id) === e.target.value);
+  if (row) applyLayoutParams(row.params);
+});
+document.querySelector("#layoutDelete").addEventListener("click", async () => {
+  const sel = document.querySelector("#layoutSelect");
+  const msg = document.querySelector("#layoutMsg");
+  if (!sel.value) { msg.textContent = "Select a saved layout first."; return; }
+  await fetch(`/api/layouts/${sel.value}`, { method: "DELETE" });
+  msg.textContent = "Layout deleted.";
+  loadSavedLayouts();
+});
+
 function buildPanels(defaults) {
   const grid = document.querySelector("#layoutGrid");
   grid.innerHTML = "";
@@ -156,6 +303,8 @@ function buildPanels(defaults) {
     const { input } = panelEls(i);
     input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); drawPanel(i); syncUrl(false); } });
     input.addEventListener("change", () => syncUrl(false));
+    panelEls(i).canvas.addEventListener("pointerdown", (e) => layoutDrawDown(i, e));
+    panelEls(i).canvas.addEventListener("pointermove", (e) => layoutDrawMove(i, e));
     panelEls(i).canvas.parentElement.addEventListener("click", (e) => {
       if (e.target.closest(`[data-load="${i}"]`)) { drawPanel(i); syncUrl(false); }
       const link = e.target.closest(`[data-stock="${i}"]`);
@@ -216,4 +365,5 @@ document.querySelector("#layoutShare").addEventListener("click", async () => {
   }
   buildPanels(defaults);
   drawAll();
+  loadSavedLayouts();
 }
