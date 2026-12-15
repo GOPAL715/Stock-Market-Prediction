@@ -7,7 +7,7 @@ falling back to simulated prices per symbol if a fetch fails. Set
 `STOCK_MARKET_MODE=simulated` for fully offline simulated data, or
 `STOCK_MARKET_MODE=real` to require live data.
 
-## Release v1.40
+## Release v1.41
 
 Complete stock platform: real US/India market data (Yahoo Finance, cached
 with simulated fallback), calibrated ensemble forecasts (v6: per-horizon
@@ -31,7 +31,12 @@ structure/skew/max-pain, per-symbol model accuracy and interval
 calibration, historical EPS surprises vs reactions, sentiment-swing
 and IV-jump digest notifications, and backtest slippage + win/loss
 trade statistics.
-Verified by 278 automated tests and `scripts/smoke.py`. v1.40 completes
+Verified by 292 automated tests and `scripts/smoke.py`. v1.41 adds the
+TradingView-breakout sprints: 3,100+ symbol universe with lazy engine
+histories, screener DSL, custom strategy DSL, Monte-Carlo trade stats,
+equal-weight rebalance backtests, analyst revision momentum, IV surface,
+formula alerts, FIFO paper P&L, RRG sector rotation, backtest/chart
+sharing, and the in-app Learn section. v1.40 completes
 the TradingView-breakout program: 300-symbol universe (200 IN / 100 US),
 extended fundamentals (ROE/debt/growth/margins) + NSE industry supplement,
 charting parity (EMA/Bollinger/VWAP/log/Stochastic/ATR/replay/custom
