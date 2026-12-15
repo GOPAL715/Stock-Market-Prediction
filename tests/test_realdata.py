@@ -44,6 +44,26 @@ class TestRealMode(unittest.TestCase):
         # TATAMOTORS.NS was delisted in the demerger; PV arm trades as TMPV.NS
         self.assertEqual(yahoo_symbol("TATAMOTORS", "INR"), "TMPV.NS")
 
+    def test_rows_from_frame_adjusts_ohlc(self):
+        import pandas as pd
+
+        from realdata import _rows_from_frame
+
+        idx = pd.to_datetime(["2024-01-02", "2024-01-03"])
+        frame = pd.DataFrame(
+            {"Open": [99.0, 50.0], "High": [101.0, 52.0], "Low": [98.0, 49.0],
+             "Close": [100.0, 51.0], "Adj Close": [50.0, 51.0],
+             "Volume": [1000, 2000]}, index=idx)
+        rows = _rows_from_frame(frame)
+        # Pre-split bar scaled by 0.5 so the series is continuous.
+        self.assertEqual(rows[0]["close"], 50.0)
+        self.assertEqual(rows[0]["open"], 49.5)
+        self.assertEqual(rows[0]["high"], 50.5)
+        self.assertEqual(rows[1]["close"], 51.0)
+        # Without 'Adj Close' the frame passes through unscaled.
+        rows2 = _rows_from_frame(frame.drop(columns=["Adj Close"]))
+        self.assertEqual(rows2[0]["close"], 100.0)
+
     def test_real_symbols_replace_simulated(self):
         self.assertEqual(self.market.real_symbols, ["AAPL", "RELIANCE"])
         q = self.market.get("RELIANCE")

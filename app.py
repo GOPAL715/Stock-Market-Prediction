@@ -30,6 +30,8 @@ from flask import (Flask, Response, g, jsonify, redirect, render_template,
 from alerts import CONDITIONS, condition_met, enrich as enrich_alert
 from backtest import (bollinger_breakout, custom_strategy,
                       custom_strategy_ohlc, eval_strategy_expr,
+                      walk_forward_bollinger, walk_forward_macd,
+                      walk_forward_rsi, walk_forward_sma,
                       macd_strategy,
                       optimize_bollinger,
                       optimize_macd, optimize_rsi, optimize_sma,
@@ -3588,7 +3590,9 @@ def create_app(db_path=None, market=None, start_live=True,
                         pyramiding=_flag(get("pyramid")),
                         stop_loss_pct=_pct_param("sl"),
                         take_profit_pct=_pct_param("tp"),
-                        trailing_pct=_pct_param("trail")), None
+                        trailing_pct=_pct_param("trail"),
+                        limit_entry_pct=_pct_param("limit"),
+                        commission_per_share=_pct_param("cps")), None
                 return custom_strategy(
                     dated, entry_expr, exit_expr, fee_pct=c_fee,
                     slippage_pct=slip, allow_short=_flag(get("short")),
@@ -3941,6 +3945,34 @@ def create_app(db_path=None, market=None, start_live=True,
                        **optimizers[strategy](market.dated_closes(sym), fee_pct=fee,
                                               slippage_pct=slip, sort_by=sort_by))
 
+    @app.get("/api/stocks/<symbol>/backtest/walkforward")
+    def api_backtest_walkforward(symbol):
+        if not market.has(sym := symbol.upper()):
+            return jsonify(error="Unknown symbol"), 404
+        try:
+            fee = float(request.args.get("fee", 0.1))
+            slip = float(request.args.get("slippage", 0) or 0)
+            windows = int(request.args.get("windows", 5))
+        except (TypeError, ValueError):
+            return jsonify(error="fee/slippage/windows must be numbers"), 400
+        if not 0 <= fee <= 5:
+            return jsonify(error="fee must be between 0 and 5 (%)"), 400
+        if not 0 <= slip <= 5:
+            return jsonify(error="slippage must be between 0 and 5 (%)"), 400
+        if not 2 <= windows <= 10:
+            return jsonify(error="windows must be between 2 and 10"), 400
+        strategy = (request.args.get("strategy") or "sma").lower()
+        runners = {"sma": walk_forward_sma, "rsi": walk_forward_rsi,
+                   "macd": walk_forward_macd, "bollinger": walk_forward_bollinger}
+        if strategy not in runners:
+            return jsonify(error="strategy must be sma, rsi, macd or bollinger"), 400
+        try:
+            result = runners[strategy](market.dated_closes(sym), fee_pct=fee,
+                                       slippage_pct=slip, windows=windows)
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        return jsonify(symbol=sym, strategy=strategy, **result)
+
     @app.get("/api/relative-buckets")
     def api_relative_buckets():
         market_filter = request.args.get("market", "ALL").upper()
@@ -4176,6 +4208,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Predictions", "POST", "/api/backtests/import", "Import backtest parameters (run + save)"),
         ("Predictions", "DELETE", "/api/backtests/<int:bid>", "Delete saved backtest"),
         ("Predictions", "GET", "/api/stocks/<symbol>/backtest/optimize?strategy=&sort=", "Split-half parameter search; rank by return/sharpe/sortino/calmar/robust"),
+        ("Predictions", "GET", "/api/stocks/<symbol>/backtest/walkforward?strategy=&windows=", "Expanding-window walk-forward: adaptive + fixed-param out-of-sample ranking"),
         ("Accuracy", "GET", "/api/prediction-accuracy?market=&source=&horizon=", "Score logged forecasts vs actuals"),
         ("Accuracy", "GET", "/api/prediction-accuracy/maturing?days=", "Pending live predictions by estimated maturity date"),
         ("Accuracy", "GET", "/api/model-accuracy?market=", "Per-model accuracy at backfill origins"),

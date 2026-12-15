@@ -174,17 +174,30 @@ def _num(row, field, fallback):
 
 
 def _rows_from_frame(frame):
+    """Daily bars from a Yahoo frame (assumes auto_adjust=False so an
+    'Adj Close' column exists). Prices are scaled by adj/close per bar so
+    history is split/dividend-adjusted (consistent OHLC), which keeps
+    returns/indicators/backtests correct across corporate actions.
+    Frames without 'Adj Close' pass through unscaled."""
     rows = []
     for idx, row in frame.iterrows():
         close = _num(row, "Close", None)
         if close is None:
             continue
+        adj = _num(row, "Adj Close", close)
+        factor = adj / close if close > 0 else 1.0
+        o = _num(row, "Open", close) * factor
+        h = _num(row, "High", close) * factor
+        l = _num(row, "Low", close) * factor
+        c = close * factor
+        if factor != 1.0:
+            o, h, l, c = round(o, 4), round(h, 4), round(l, 4), round(c, 4)
         rows.append({
             "date": idx.date().isoformat() if hasattr(idx, "date") else str(idx)[:10],
-            "open": _num(row, "Open", close),
-            "high": _num(row, "High", close),
-            "low": _num(row, "Low", close),
-            "close": close,
+            "open": o,
+            "high": h,
+            "low": l,
+            "close": c,
             "volume": int(_num(row, "Volume", 0) or 0),
         })
     return rows

@@ -144,6 +144,8 @@
   <label>Stop-loss % <input name="sl" type="number" step="any" min="0" max="99" placeholder="OHLC only"></label>
   <label>Take-profit % <input name="tp" type="number" step="any" min="0" max="99" placeholder="OHLC only"></label>
   <label>Trailing % <input name="trail" type="number" step="any" min="0" max="99" placeholder="OHLC only"></label>
+  <label>Limit entry % <input name="limit" type="number" step="any" min="0" max="99" placeholder="OHLC only"></label>
+  <label>Comm/share <input name="cps" type="number" step="any" min="0" placeholder="OHLC only"></label>
   <label>Optimizer ranks by <select name="optSort">
     <option value="return">Train return</option>
     <option value="sharpe">Train Sharpe</option>
@@ -153,6 +155,7 @@
   </select></label>
   <button type="submit">Run backtest</button>
   <button type="button" id="optimizeBtn">Optimize grid (split-half)</button>
+  <button type="button" id="wfBtn">Walk-forward check</button>
   <button type="button" id="saveBacktestBtn">Save run</button>
   <button type="button" id="btShareBtn">Copy share link</button>
   <span id="btShareMsg" class="muted"></span>
@@ -168,6 +171,7 @@
 </form>
 <div id="savedBacktests" class="muted"></div>
 <div id="optResults"></div>
+<div id="wfResults"></div>
 <div id="backtestStats" class="cards"></div>
 <canvas id="btChart" width="1000" height="260" role="img" aria-label="Backtest equity chart"></canvas>
 <canvas id="btMonthly" width="1000" height="140" hidden role="img" aria-label="Backtest monthly returns chart"></canvas>
