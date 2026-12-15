@@ -134,6 +134,16 @@ CREATE TABLE IF NOT EXISTS fundamental_alerts (
     triggered_at TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS formula_alerts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL DEFAULT 0,
+    symbol TEXT NOT NULL,
+    formula TEXT NOT NULL,
+    active INTEGER NOT NULL DEFAULT 1,
+    last_value REAL,
+    triggered_at TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 CREATE TABLE IF NOT EXISTS saved_backtests (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL DEFAULT 0,
@@ -421,7 +431,7 @@ class Store:
                           "notifications", "pending_digest", "screener_presets",
                           "user_settings", "signal_state", "api_keys",
                           "analyst_target_state", "prediction_state",
-                          "fundamental_alerts", "saved_backtests",
+                          "fundamental_alerts", "formula_alerts", "saved_backtests",
                           "push_subscriptions", "paper_trades",
                           "prediction_log", "digest_snapshots", "audit_log"):
                 conn.execute(f"DELETE FROM {table} WHERE user_id = ?", (user_id,))
@@ -1033,6 +1043,64 @@ class Store:
         with self._connect() as conn:
             conn.execute(
                 "DELETE FROM fundamental_alerts WHERE id = ? AND user_id = ?",
+                (fid, user_id))
+
+    # -- formula alerts -------------------------------------------------------
+    def formula_alerts(self, user_id, active_only=False):
+        sql = ("SELECT id, symbol, formula, active, last_value, triggered_at, "
+               "created_at FROM formula_alerts WHERE user_id = ?")
+        if active_only:
+            sql += " AND active = 1"
+        sql += " ORDER BY id DESC"
+        with self._connect() as conn:
+            rows = [dict(r) for r in conn.execute(sql, (user_id,))]
+        for r in rows:
+            r["active"] = bool(r["active"])
+        return rows
+
+    def all_active_formula_alerts(self):
+        with self._connect() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT id, user_id, symbol, formula, last_value "
+                "FROM formula_alerts WHERE active = 1 ORDER BY id")]
+
+    def formula_alert(self, fid):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT id, user_id, symbol, formula, active, last_value, "
+                "triggered_at, created_at FROM formula_alerts WHERE id = ?",
+                (fid,)).fetchone()
+        if row is None:
+            return None
+        out = dict(row)
+        out["active"] = bool(out["active"])
+        return out
+
+    def create_formula_alert(self, user_id, symbol, formula, last_value=None):
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO formula_alerts (user_id, symbol, formula, last_value) "
+                "VALUES (?, ?, ?, ?)",
+                (user_id, symbol, formula, last_value))
+            fid = cur.lastrowid
+        return self.formula_alert(fid)
+
+    def formula_alert_update(self, fid, last_value, triggered=False):
+        with self._connect() as conn:
+            if triggered:
+                conn.execute(
+                    "UPDATE formula_alerts SET last_value = ?, active = 0, "
+                    "triggered_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (last_value, fid))
+            else:
+                conn.execute(
+                    "UPDATE formula_alerts SET last_value = ? WHERE id = ?",
+                    (last_value, fid))
+
+    def delete_formula_alert(self, fid, user_id):
+        with self._connect() as conn:
+            conn.execute(
+                "DELETE FROM formula_alerts WHERE id = ? AND user_id = ?",
                 (fid, user_id))
 
     # -- saved backtests ---------------------------------------------------------

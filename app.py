@@ -28,7 +28,9 @@ from flask import (Flask, Response, g, jsonify, redirect, render_template,
                    request, session, url_for)
 
 from alerts import CONDITIONS, condition_met, enrich as enrich_alert
-from backtest import (bollinger_breakout, macd_strategy, optimize_bollinger,
+from backtest import (bollinger_breakout, custom_strategy, eval_strategy_expr,
+                      macd_strategy,
+                      optimize_bollinger,
                       optimize_macd, optimize_rsi, optimize_sma,
                       rsi_mean_reversion, sma_crossover)
 from auth import (LoginThrottle, generate_api_key, generate_vapid_keypair,
@@ -57,7 +59,8 @@ from tracking import (compare_series, compare_snapshots, correlation_matrix,
                       dividend_income, diversification_benefit, earnings_coverage,
                       surprise_streak, trending_news, earnings_events,
                       earnings_event_stats, iv_stats,
-                      realized_vol_pct,
+                      realized_vol_pct, rebalance_backtest, sector_rotation,
+                      target_revision_pct,
                       earnings_move,
                       portfolio_optimize,
                       earnings_reactions,
@@ -65,7 +68,8 @@ from tracking import (compare_series, compare_snapshots, correlation_matrix,
                       log_live_predictions, market_breadth, maturing_schedule,
                       model_accuracy,
                       momentum_leaderboard, most_correlated_peers, multi_timeframe,
-                      paper_summary, parse_broker_csv, portfolio_backtest,
+                      eval_screener_dsl, paper_summary, parse_broker_csv,
+                      parse_screener_dsl, portfolio_backtest,
                       portfolio_health, portfolio_mean_variance, portfolio_optimize,
                       portfolio_risk,
                       prediction_history_rows,
@@ -605,6 +609,66 @@ def create_app(db_path=None, market=None, start_live=True,
 
         if threaded:
             _fund_alert_state["running"] = True
+            threading.Thread(target=work, daemon=True).start()
+        else:
+            work()
+        return True
+
+    _formula_alert_state = {"running": False, "at": 0.0}
+
+    def formula_metric(symbol, formula):
+        """Latest formula value over daily closes (booleans -> 1.0/0.0)."""
+        closes = market.closes(symbol.upper())
+        if not closes or len(closes) < 2:
+            return None
+        fields = {"close": closes, "open": list(closes), "high": list(closes),
+                  "low": list(closes), "volume": [0.0] * len(closes)}
+        values = eval_strategy_expr(formula, fields)
+        arr = values if isinstance(values, list) else [values] * len(closes)
+        for v in reversed(arr):
+            if v is None:
+                continue
+            if isinstance(v, bool):
+                return 1.0 if v else 0.0
+            return float(v)
+        return None
+
+    def maybe_check_formula_alerts(force=False, threaded=False):
+        """Hourly: fire formula alerts when their expression crosses above
+        zero (one-shot, then inactive)."""
+        if _formula_alert_state["running"]:
+            return False
+        now = time.time()
+        if not force and now - _formula_alert_state["at"] < 3600:
+            return False
+        _formula_alert_state["at"] = now
+
+        def work():
+            try:
+                for alert in store.all_active_formula_alerts():
+                    value = formula_metric(alert["symbol"], alert["formula"])
+                    if value is None:
+                        continue
+                    prev = alert.get("last_value")
+                    if prev is None:
+                        store.formula_alert_update(alert["id"], value)
+                        continue
+                    if prev <= 0 < value:
+                        notify_user(
+                            alert["user_id"], "formula_alert",
+                            f"Formula alert: {alert['symbol']}",
+                            f"{alert['formula']} crossed above 0 — now {round(value, 4)}.",
+                            link=f"/stock/{alert['symbol']}")
+                        store.formula_alert_update(alert["id"], value, triggered=True)
+                    else:
+                        store.formula_alert_update(alert["id"], value)
+            except Exception:
+                pass
+            finally:
+                _formula_alert_state["running"] = False
+
+        if threaded:
+            _formula_alert_state["running"] = True
             threading.Thread(target=work, daemon=True).start()
         else:
             work()
@@ -1179,6 +1243,7 @@ def create_app(db_path=None, market=None, start_live=True,
         maybe_check_signal_flips(threaded=True)
         maybe_daily_digest()
         maybe_check_fundamental_alerts(threaded=True)
+        maybe_check_formula_alerts(threaded=True)
         _publish_event({"type": "tick"})
         maybe_daily_backup(threaded=True)
         maybe_check_target_alerts(threaded=True)
@@ -1427,6 +1492,10 @@ def create_app(db_path=None, market=None, start_live=True,
     @app.get("/digest")
     def digest_page():
         return render_template("digest.html")
+
+    @app.get("/learn")
+    def learn_page():
+        return render_template("learn.html")
 
     @app.get("/data-quality")
     def data_quality_page():
@@ -2072,11 +2141,32 @@ def create_app(db_path=None, market=None, start_live=True,
         return jsonify(by_currency=groups, holdings=rows,
                        disclaimer="Holding-period buckets are indicative only — not tax advice.")
 
+    @app.get("/api/portfolio/rebalance-backtest")
+    def api_portfolio_rebalance_backtest():
+        freq = (request.args.get("freq") or "monthly").lower()
+        if freq not in {"monthly", "quarterly", "semiannual", "annual"}:
+            return jsonify(error="freq must be monthly, quarterly, semiannual or annual"), 400
+        try:
+            fee = float(request.args.get("fee", 0.1))
+            slip = float(request.args.get("slippage", 0) or 0)
+        except (TypeError, ValueError):
+            return jsonify(error="fee/slippage must be numbers"), 400
+        if not 0 <= fee <= 5:
+            return jsonify(error="fee must be between 0 and 5 (%)"), 400
+        if not 0 <= slip <= 5:
+            return jsonify(error="slippage must be between 0 and 5 (%)"), 400
+        summary = portfolio_summary()
+        return jsonify(freq=freq, **rebalance_backtest(
+            market, summary["holdings"], freq=freq, fee_pct=fee,
+            slippage_pct=slip))
+
     @app.get("/api/portfolio/backtest")
     def api_portfolio_backtest():
         strategy = (request.args.get("strategy") or "sma").lower()
-        if strategy not in {"sma", "rsi", "macd", "bollinger"}:
-            return jsonify(error="strategy must be sma, rsi, macd or bollinger"), 400
+        if strategy not in {"sma", "rsi", "macd", "bollinger", "custom"}:
+            return jsonify(error="strategy must be sma, rsi, macd, bollinger or custom"), 400
+        entry_expr = request.args.get("entry", "")
+        exit_expr = request.args.get("exit", "")
         try:
             fast = int(request.args.get("fast", 20))
             slow = int(request.args.get("slow", 50))
@@ -2105,7 +2195,7 @@ def create_app(db_path=None, market=None, start_live=True,
                 market, summary["holdings"], fast=fast, slow=slow, fee_pct=fee,
                 strategy=strategy, period=period, oversold=oversold,
                 overbought=overbought, mult=mult, signal=signal,
-                slippage_pct=slip)
+                slippage_pct=slip, entry_expr=entry_expr, exit_expr=exit_expr)
         except ValueError as exc:
             return jsonify(error=str(exc)), 400
         return jsonify(generated_at=datetime.now().isoformat(timespec="seconds"),
@@ -2550,7 +2640,7 @@ def create_app(db_path=None, market=None, start_live=True,
                         "volatility_percentile", "analyst_count",
                         "mtf_score", "volatility_30d_annualized_pct",
                         "return_on_equity_pct", "debt_to_equity",
-                        "revenue_growth_pct"}:
+                        "revenue_growth_pct", "target_revision_pct"}:
             return jsonify(error="sort must be change_pct, price, rsi_14, "
                                  "day_change_pct, market_cap, pe_ratio, "
                                  "sector_relative_change_pct, trend_strength, "
@@ -2563,7 +2653,8 @@ def create_app(db_path=None, market=None, start_live=True,
                                  "dividend_yield, pe_percentile, beta_vs_country, "
                                  "volatility_percentile, analyst_count, mtf_score, "
                                  "volatility_30d_annualized_pct, return_on_equity_pct, "
-                                 "debt_to_equity or revenue_growth_pct"), 400
+                                 "debt_to_equity, revenue_growth_pct or "
+                                 "target_revision_pct"), 400
         if min_rsi is not None and not 0 <= min_rsi <= 100:
             return jsonify(error="min_rsi must be between 0 and 100"), 400
         if max_rsi is not None and not 0 <= max_rsi <= 100:
@@ -2605,6 +2696,88 @@ def create_app(db_path=None, market=None, start_live=True,
 
         rows = []
         for quote in market.list_all(market=market_filter):
+            # Cheap pre-filters (quote/fundamentals/caches only) run BEFORE
+            # the expensive prediction compute; the detailed checks below
+            # re-verify identically. Keeps filtered screens over the
+            # expanded universe fast on a cold process.
+            if sector != "any" and quote["sector"].lower() != sector:
+                continue
+            _pf = fund_data.get(quote["symbol"]) or {}
+            if min_cap is not None and (_pf.get("market_cap") is None or _pf["market_cap"] < min_cap):
+                continue
+            if max_cap is not None and (_pf.get("market_cap") is None or _pf["market_cap"] > max_cap):
+                continue
+            if min_pe is not None and (_pf.get("pe_ratio") is None or _pf["pe_ratio"] < min_pe):
+                continue
+            if max_pe is not None and (_pf.get("pe_ratio") is None or _pf["pe_ratio"] > max_pe):
+                continue
+            if max_rec is not None and (_pf.get("recommendation_mean") is None
+                                        or _pf["recommendation_mean"] > max_rec):
+                continue
+            if min_an is not None and ((_pf.get("analyst_count") or 0) < min_an):
+                continue
+            if min_roe is not None and (_pf.get("return_on_equity_pct") is None
+                                        or _pf["return_on_equity_pct"] < min_roe):
+                continue
+            if max_debt is not None and (_pf.get("debt_to_equity") is None
+                                         or _pf["debt_to_equity"] > max_debt):
+                continue
+            if min_rev is not None and (_pf.get("revenue_growth_pct") is None
+                                        or _pf["revenue_growth_pct"] < min_rev):
+                continue
+            if min_yield is not None and (_pf.get("dividend_yield") is None
+                                          or _pf["dividend_yield"] < min_yield):
+                continue
+            if min_upside is not None:
+                _up = (round((_pf["target_mean"] / quote["price"] - 1) * 100, 2)
+                       if _pf.get("target_mean") and quote["price"] else None)
+                if _up is None or _up < min_upside:
+                    continue
+            if earn_within is not None or min_sur is not None:
+                _er, _ed = earnings_days(quote["symbol"])
+                if earn_within is not None and (_ed is None or _ed > earn_within):
+                    continue
+                if min_sur is not None and ((_er or {}).get("last_surprise_pct") is None
+                                            or (_er or {}).get("last_surprise_pct") < min_sur):
+                    continue
+            if ex_within is not None:
+                _dr = dividends_data.get(quote["symbol"]) or {}
+                _dd = None
+                if _dr.get("ex_date"):
+                    try:
+                        _dd = (datetime.strptime(_dr["ex_date"], "%Y-%m-%d").date()
+                               - datetime.now().date()).days
+                    except ValueError:
+                        _dd = None
+                if _dd is None or _dd < 0 or _dd > ex_within:
+                    continue
+            if min_sentiment is not None:
+                _items = (news_data.get(quote["symbol"]) or {}).get("items") or []
+                _sents = [i["sentiment"] for i in _items if i.get("sentiment") is not None]
+                _ns = round(sum(_sents) / len(_sents), 2) if _sents else None
+                if _ns is None or _ns < min_sentiment:
+                    continue
+            if min_ern is not None:
+                _hd = earnings_histories_data.get(quote["symbol"])
+                _ea = (earnings_event_stats(earnings_events(
+                    market, quote["symbol"], _hd))["avg_abs_reaction_pct"] if _hd else None)
+                if _ea is None or _ea < min_ern:
+                    continue
+            if min_streak is not None:
+                if surprise_streak(fundamentals_cache.earnings_surprises(quote["symbol"])) < min_streak:
+                    continue
+            if min_ivp is not None:
+                _oi_pre = options_data.get(quote["symbol"]) or {}
+                _ivp_pre = None
+                if _oi_pre.get("atm_iv_pct") is not None:
+                    try:
+                        _st_pre = iv_stats(fundamentals_cache.iv_history(quote["symbol"]))
+                        if _st_pre["count"] >= 5:
+                            _ivp_pre = _st_pre["iv_percentile_pct"]
+                    except Exception:
+                        _ivp_pre = None
+                if _ivp_pre is None or _ivp_pre < min_ivp:
+                    continue
             try:
                 p = get_prediction(quote["symbol"])
             except ValueError:
@@ -2770,8 +2943,17 @@ def create_app(db_path=None, market=None, start_live=True,
                 "target_upside_pct": upside,
                 "pe_percentile": fundamentals_cache.pe_percentile(
                     quote["symbol"], fund.get("pe_ratio")),
+                "target_revision_pct": target_revision_pct(
+                    fundamentals_cache.history_series(quote["symbol"], "target_mean")),
                 "data_source": quote["data_source"], "real": quote["real"],
             })
+        _dsl_raw = request.args.get("dsl", "")
+        if _dsl_raw:
+            try:
+                _dsl_ast = parse_screener_dsl(_dsl_raw)
+            except ValueError as exc:
+                return jsonify(error=f"Invalid dsl: {exc}"), 400
+            rows = [r for r in rows if eval_screener_dsl(_dsl_ast, r)]
         if sort in {"market_cap", "pe_ratio", "sector_relative_change_pct",
                     "target_upside_pct", "news_sentiment", "atm_iv_pct",
                     "iv_percentile_pct",
@@ -2786,7 +2968,7 @@ def create_app(db_path=None, market=None, start_live=True,
                     "volatility_percentile", "analyst_count",
                     "mtf_score", "volatility_30d_annualized_pct",
                     "return_on_equity_pct", "debt_to_equity",
-                    "revenue_growth_pct"}:  # unknowns last
+                    "revenue_growth_pct", "target_revision_pct"}:  # unknowns last
             known = [r for r in rows if r[sort] is not None]
             known.sort(key=lambda r: r[sort], reverse=(order != "asc"))
             rows = known + [r for r in rows if r[sort] is None]
@@ -2917,6 +3099,7 @@ def create_app(db_path=None, market=None, start_live=True,
     app.config["PRECOMPUTE_RELATIVE"] = maybe_precompute_relative
     app.config["CHECK_SIGNAL_FLIPS"] = maybe_check_signal_flips
     app.config["CHECK_FUNDAMENTAL_ALERTS"] = maybe_check_fundamental_alerts
+    app.config["CHECK_FORMULA_ALERTS"] = maybe_check_formula_alerts
     app.config["DAILY_DIGEST"] = maybe_daily_digest
     app.config["DAILY_BACKUP"] = maybe_daily_backup
     app.config["CHECK_TARGET_ALERTS"] = maybe_check_target_alerts
@@ -3299,8 +3482,8 @@ def create_app(db_path=None, market=None, start_live=True,
     def _run_backtest(sym_upper, get, dated=None):
         """(result, error_response) — shared by GET backtest and save."""
         strategy = (get("strategy") or "sma").lower()
-        if strategy not in {"sma", "rsi", "macd", "bollinger"}:
-            return None, (jsonify(error="strategy must be sma, rsi, macd or bollinger"), 400)
+        if strategy not in {"sma", "rsi", "macd", "bollinger", "custom"}:
+            return None, (jsonify(error="strategy must be sma, rsi, macd, bollinger or custom"), 400)
         if dated is None:
             dated = market.dated_closes(sym_upper)
         try:
@@ -3309,6 +3492,20 @@ def create_app(db_path=None, market=None, start_live=True,
             return None, (jsonify(error="slippage must be a number"), 400)
         if not 0 <= slip <= 5:
             return None, (jsonify(error="slippage must be between 0 and 5 (%)"), 400)
+        if strategy == "custom":
+            entry_expr = (get("entry") or "").strip()
+            exit_expr = (get("exit") or "")
+            try:
+                c_fee = float(get("fee", 0.1))
+            except (TypeError, ValueError):
+                return None, (jsonify(error="fee must be a number"), 400)
+            if not 0 <= c_fee <= 5:
+                return None, (jsonify(error="fee must be between 0 and 5 (%)"), 400)
+            try:
+                return custom_strategy(dated, entry_expr, exit_expr,
+                                       fee_pct=c_fee, slippage_pct=slip), None
+            except ValueError as exc:
+                return None, (jsonify(error=str(exc)), 400)
         if strategy == "bollinger":
             try:
                 b_period = int(get("period", 20))
@@ -3409,14 +3606,44 @@ def create_app(db_path=None, market=None, start_live=True,
         result, err = _run_backtest(symbol.upper(), lambda k, d=None: data.get(k, d))
         if err:
             return err
+        row = _persist_backtest(symbol.upper(), result)
+        return jsonify(row), 201
+
+    def _persist_backtest(sym, result):
         if result["strategy"] in ("sma", "macd"):
             fast, slow = result["fast"], result["slow"]
+        elif result["strategy"] == "custom":
+            fast, slow = 0, 0  # expression lives in the run payload, not columns
         else:  # rsi / bollinger: period in fast, slow unused (0)
             fast, slow = result["period"], 0
-        row = store.save_backtest(current_user_id(), symbol.upper(), fast, slow,
-                                  result["fee_pct"], result,
-                                  strategy=result["strategy"])
-        return jsonify(row), 201
+        return store.save_backtest(current_user_id(), sym, fast, slow,
+                                   result["fee_pct"], result,
+                                   strategy=result["strategy"])
+
+    @app.get("/api/backtests/<int:bid>/export")
+    def api_backtest_export(bid):
+        row = store.backtest(bid, current_user_id())
+        if row is None:
+            return jsonify(error="Unknown saved backtest"), 404
+        strat = row.get("strategy") or "sma"
+        payload = {"symbol": row["symbol"], "strategy": strat,
+                   "fast": row["fast"], "slow": row["slow"], "fee": row["fee"]}
+        if strat in ("rsi", "bollinger"):
+            payload["period"] = row["fast"]
+        if strat == "custom":
+            payload["note"] = "Custom expressions are not stored on saved runs; re-enter entry/exit manually."
+        return jsonify(payload)
+
+    @app.post("/api/backtests/import")
+    def api_backtest_import():
+        data = request.get_json(silent=True) or {}
+        sym = str(data.get("symbol", "")).upper()
+        if not market.has(sym):
+            return jsonify(error="Unknown symbol"), 404
+        result, err = _run_backtest(sym, lambda k, d=None: data.get(k, d))
+        if err:
+            return err
+        return jsonify(_persist_backtest(sym, result)), 201
 
     @app.get("/api/backtests")
     def api_backtests_list():
@@ -3673,6 +3900,16 @@ def create_app(db_path=None, market=None, start_live=True,
 
     _breadth_cache = {}
 
+    @app.get("/api/sector-rotation")
+    def api_sector_rotation():
+        market_filter = (request.args.get("market") or "IN").upper()
+        if market_filter == "ALL":
+            out = {c: sector_rotation(market, c)["sectors"] for c in ("IN", "US")}
+            return jsonify(market="ALL", sectors_by_market=out)
+        if market_filter not in {"IN", "US"}:
+            return jsonify(error="market must be IN, US or ALL"), 400
+        return jsonify(**sector_rotation(market, market_filter))
+
     @app.get("/api/market-breadth")
     def api_market_breadth():
         market_filter = request.args.get("market", "ALL").upper()
@@ -3830,6 +4067,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Market", "GET", "/api/stocks/<symbol>/history?range=&format=&agg=", "Close or OHLC series (agg=week|month)"),
         ("Market", "GET", "/api/indices", "Headline indices + USD/INR (cached 5m)"),
         ("Market", "GET", "/api/market-flows?days=", "FII/DII daily net flows (cached 5m)"),
+        ("Market", "GET", "/api/sector-rotation?market=", "RRG-style sector rotation (RS ratio/momentum vs country basket)"),
         ("Market", "GET", "/api/market-status", "US/India open-closed status (weekend/holiday-aware)"),
         ("Market", "GET", "/api/stream", "SSE live stream (tick + notification events)"),
         ("Market", "GET", "/api/market-breadth?market=", "Breadth stats overall + by sector"),
@@ -3844,6 +4082,8 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Predictions", "GET", "/api/stocks/<symbol>/backtest/intraday?interval=&days=", "Strategy backtest on intraday bars"),
         ("Predictions", "POST", "/api/stocks/<symbol>/backtest/save", "Run and save a backtest"),
         ("Predictions", "GET", "/api/backtests", "List saved backtests"),
+        ("Predictions", "GET", "/api/backtests/<int:bid>/export", "Export a saved backtest's parameters as JSON"),
+        ("Predictions", "POST", "/api/backtests/import", "Import backtest parameters (run + save)"),
         ("Predictions", "DELETE", "/api/backtests/<int:bid>", "Delete saved backtest"),
         ("Predictions", "GET", "/api/stocks/<symbol>/backtest/optimize?strategy=&sort=", "Split-half parameter search; rank by return/sharpe/sortino/calmar/robust"),
         ("Accuracy", "GET", "/api/prediction-accuracy?market=&source=&horizon=", "Score logged forecasts vs actuals"),
@@ -3876,7 +4116,8 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Reports", "GET", "/api/portfolio/rebalance.csv", "Rebalance order ticket CSV"),
         ("Portfolio", "GET", "/api/portfolio/sector-allocation", "Sector weights per currency (+combined USD)"),
         ("Portfolio", "GET", "/api/portfolio/risk", "Volatility/drawdown/beta + equity curve"),
-        ("Portfolio", "GET", "/api/portfolio/backtest?fast=&slow=&fee=&strategy=", "Strategy backtest (sma/rsi/macd/bollinger) on the whole portfolio"),
+        ("Portfolio", "GET", "/api/portfolio/backtest?fast=&slow=&fee=&strategy=", "Strategy backtest (sma/rsi/macd/bollinger/custom) on the whole portfolio"),
+        ("Portfolio", "GET", "/api/portfolio/rebalance-backtest?freq=&fee=&slippage=", "Periodic equal-weight rebalance backtest"),
         ("Portfolio", "GET", "/api/portfolio/backtest/optimize?strategy=&sort=", "Split-half grid search on portfolio series; same ranking options"),
         ("Portfolio", "GET", "/api/portfolio/optimize", "Mean-variance optimized weights + frontier"),
         ("Portfolio", "GET", "/api/portfolio/tax-buckets", "≤365d vs >365d unrealised gains"),
@@ -3887,6 +4128,8 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Alerts", "POST", "/api/alert-templates/<int:tpl_id>/apply", "Create alert from template"),
         ("Alerts", "GET/POST", "/api/fundamental-alerts", "Metric crossing alerts: P/E, analyst upside/recommendation, RSI, MTF score, news sentiment, IV percentile"),
         ("Alerts", "DELETE", "/api/fundamental-alerts/<int:fid>", "Delete fundamental alert"),
+        ("Alerts", "GET/POST", "/api/formula-alerts", "Custom formula-crossing alerts (fires when expression crosses above 0)"),
+        ("Alerts", "DELETE", "/api/formula-alerts/<int:fid>", "Delete formula alert"),
         ("Notifications", "GET", "/api/notifications?unread=&limit=&offset=", "Notification center feed"),
         ("Notifications", "POST", "/api/notifications/<int:nid>/read", "Mark one read"),
         ("Notifications", "POST", "/api/notifications/read-all", "Mark all read"),
@@ -3918,6 +4161,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Earnings", "POST", "/api/stocks/<symbol>/options/refresh", "Refresh options summary"),
         ("Earnings", "POST", "/api/options/refresh-all?market=", "Refresh options summaries (+IV snapshots) for all symbols"),
         ("Earnings", "GET", "/api/stocks/<symbol>/options/iv-history", "ATM IV snapshot history + percentile stats"),
+        ("Earnings", "GET", "/api/stocks/<symbol>/options/iv-surface?expiries=", "IV by strike across expiries (surface)"),
         ("Earnings", "GET", "/api/stocks/<symbol>/options/chain?expiry=", "Full options chain (near-ATM)"),
         ("Earnings", "POST", "/api/stocks/<symbol>/options/chain/refresh", "Refresh options chain"),
         ("Dividends", "GET", "/api/stocks/<symbol>/dividend", "Next ex-dividend date (cached)"),
@@ -4289,6 +4533,36 @@ def create_app(db_path=None, market=None, start_live=True,
         store.delete_fund_alert(fid, current_user_id())
         return jsonify(id=fid, removed=True)
 
+    # -- API: formula alerts -------------------------------------------------------------
+    @app.get("/api/formula-alerts")
+    def api_formula_alerts():
+        return jsonify(store.formula_alerts(current_user_id()))
+
+    @app.post("/api/formula-alerts")
+    def api_formula_alert_create():
+        data = request.get_json(silent=True) or {}
+        symbol = str(data.get("symbol", "")).upper()
+        formula = str(data.get("formula", "")).strip()
+        if not market.has(symbol):
+            return jsonify(error="Unknown symbol"), 400
+        if not formula or len(formula) > 500:
+            return jsonify(error="formula (1..500 chars) is required"), 400
+        try:
+            last_value = formula_metric(symbol, formula)
+        except ValueError as exc:
+            return jsonify(error=f"Invalid formula: {exc}"), 400
+        row = store.create_formula_alert(current_user_id(), symbol, formula,
+                                         last_value=last_value)
+        return jsonify(row), 201
+
+    @app.delete("/api/formula-alerts/<int:fid>")
+    def api_formula_alert_delete(fid):
+        row = store.formula_alert(fid)
+        if row is None or row["user_id"] != current_user_id():
+            return jsonify(error="Unknown formula alert"), 404
+        store.delete_formula_alert(fid, current_user_id())
+        return jsonify(id=fid, removed=True)
+
     # -- API: options-implied move ---------------------------------------------------------
     @app.get("/api/stocks/<symbol>/options")
     def api_options(symbol):
@@ -4305,6 +4579,51 @@ def create_app(db_path=None, market=None, start_live=True,
         history = fundamentals_cache.iv_history(symbol.upper())
         return jsonify(symbol=symbol.upper(), history=history,
                        stats=iv_stats(history))
+
+    def _fetch_chain_raw(symbol, expiry=None):
+        """Fetch one expiry's chain without touching the chain cache."""
+        fetcher = options_chain_fetcher or _fetch_options_chain_yahoo
+        try:
+            data = fetcher({symbol: market.get(symbol)["currency"]},
+                           expiry=expiry) or {}
+        except TypeError:
+            data = fetcher({symbol: market.get(symbol)["currency"]}) or {}
+        return data.get(symbol.upper())
+
+    @app.get("/api/stocks/<symbol>/options/iv-surface")
+    def api_options_iv_surface(symbol):
+        if not market.has(sym := symbol.upper()):
+            return jsonify(error="Unknown symbol"), 404
+        try:
+            n_exp = int(request.args.get("expiries", 3))
+        except (TypeError, ValueError):
+            return jsonify(error="expiries must be a number"), 400
+        if not 1 <= n_exp <= 4:
+            return jsonify(error="expiries must be between 1 and 4"), 400
+        first = _fetch_chain_raw(sym)
+        if not first:
+            return jsonify(error="Options chain unavailable from provider"), 502
+        expiries = list(first.get("expiries") or [first.get("expiry")])[:n_exp]
+        surface = []
+        for exp in expiries:
+            row = first if exp == first.get("expiry") else _fetch_chain_raw(sym, exp)
+            if not row:
+                continue
+            calls = {r["strike"]: r.get("implied_volatility_pct") for r in row.get("calls") or []}
+            puts = {r["strike"]: r.get("implied_volatility_pct") for r in row.get("puts") or []}
+            points = [{"strike": k, "call_iv_pct": calls.get(k),
+                       "put_iv_pct": puts.get(k)}
+                      for k in sorted(set(calls) | set(puts))
+                      if calls.get(k) is not None or puts.get(k) is not None]
+            try:
+                days = max(0, (datetime.strptime(str(exp), "%Y-%m-%d").date()
+                               - datetime.now().date()).days)
+            except Exception:
+                days = None
+            surface.append({"expiry": str(exp), "days_to_expiry": days,
+                            "current_price": row.get("current_price"),
+                            "points": points})
+        return jsonify(symbol=sym, surface=surface)
 
     @app.post("/api/stocks/<symbol>/options/refresh")
     def api_options_refresh(symbol):
