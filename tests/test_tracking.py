@@ -141,6 +141,32 @@ class TestAccuracyApi(unittest.TestCase):
         self.assertEqual(self.client.get(
             "/api/stocks/NOPE/interval-calibration").status_code, 404)
 
+    def test_sector_rotation(self):
+        from tracking import sector_rotation
+
+        out = sector_rotation(self.market, "IN")
+        self.assertTrue(out["sectors"])
+        for s in out["sectors"]:
+            self.assertIn(s["quadrant"],
+                          {"Leading", "Weakening", "Lagging", "Improving"})
+            self.assertGreater(s["rs_ratio"], 0)
+            self.assertGreater(s["rs_momentum"], 0)
+        data = self.client.get("/api/sector-rotation?market=IN").get_json()
+        self.assertEqual(len(data["sectors"]), len(out["sectors"]))
+        self.assertEqual(self.client.get(
+            "/api/sector-rotation?market=XX").status_code, 400)
+
+    def test_target_revision_pct(self):
+        from tracking import target_revision_pct
+
+        series = [("2026-01-01T00:00:00", 100.0), ("2026-04-01T00:00:00", 110.0),
+                  ("2026-07-01T00:00:00", 121.0)]
+        # ~90d base is the 2026-04-01 value (110) -> +10%
+        self.assertEqual(target_revision_pct(series), 10.0)
+        self.assertIsNone(target_revision_pct(series[:1]))
+        self.assertIsNone(target_revision_pct([]))
+        self.assertIsNone(target_revision_pct([("bad-ts", 100.0), ("also-bad", 110.0)]))
+
     def test_relative_accuracy_direct(self):
         out = relative_accuracy(self.market, ["AAPL"])
         self.assertEqual(out["symbols_scored"], 1)

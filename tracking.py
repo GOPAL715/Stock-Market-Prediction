@@ -798,10 +798,11 @@ def portfolio_risk(engine, holdings):
 
 def portfolio_backtest(engine, holdings, fast=20, slow=50, fee_pct=0.1,
                        strategy="sma", period=14, oversold=30.0,
-                       overbought=70.0, mult=2.0, signal=9, slippage_pct=0.0):
+                       overbought=70.0, mult=2.0, signal=9, slippage_pct=0.0,
+                       entry_expr="", exit_expr=""):
     """Strategy backtest on each currency group's reconstructed
     constant-quantity value series (strategy: sma/rsi/macd/bollinger)."""
-    from backtest import (bollinger_breakout, macd_strategy,
+    from backtest import (bollinger_breakout, custom_strategy, macd_strategy,
                           rsi_mean_reversion, sma_crossover)
 
     runners = {
@@ -816,6 +817,9 @@ def portfolio_backtest(engine, holdings, fast=20, slow=50, fee_pct=0.1,
         "bollinger": lambda s: bollinger_breakout(s, period=period, mult=mult,
                                                   fee_pct=fee_pct,
                                                   slippage_pct=slippage_pct),
+        "custom": lambda s: custom_strategy(s, entry_expr, exit_expr,
+                                            fee_pct=fee_pct,
+                                            slippage_pct=slippage_pct),
     }
     if strategy not in runners:
         raise ValueError("unknown strategy")
@@ -839,6 +843,75 @@ def portfolio_backtest(engine, holdings, fast=20, slow=50, fee_pct=0.1,
             continue  # history too short for this strategy's parameters
         result["current_value"] = round(series[-1][1], 2)
         out[currency] = result
+    return {"by_currency": out}
+
+
+def rebalance_backtest(engine, holdings, freq="monthly", fee_pct=0.1,
+                       slippage_pct=0.0):
+    """Periodic equal-weight rebalance backtest per currency group on the
+    reconstructed constant-quantity series: at each rebalance date the
+    portfolio is reset to equal weights across its holdings (fees +
+    slippage charged on turnover). Buy-and-hold comparator = initial
+    equal-weight basket held throughout. Value indexed to 100."""
+    steps = {"monthly": 21, "quarterly": 63, "semiannual": 126, "annual": 252}
+    if freq not in steps:
+        raise ValueError("unknown freq")
+    step = steps[freq]
+    groups = {}
+    for h in holdings:
+        groups.setdefault(h["currency"], []).append(h)
+    out = {}
+    for currency, rows in groups.items():
+        maps = []
+        for h in rows:
+            dated = engine.dated_closes(h["symbol"])
+            if dated:
+                maps.append((h["symbol"], dict(dated)))
+        if len(maps) < 2:
+            continue
+        common = sorted(set.intersection(*[set(m) for _, m in maps]))
+        if len(common) < 340:
+            continue
+        syms = [s for s, _ in maps]
+        m_by_sym = {s: m for s, m in maps}
+        n = len(syms)
+        cost_rate = (fee_pct + slippage_pct) / 100
+        # Initial equal-weight purchase at common[0] (fee on full turnover).
+        value = 100.0 * (1 - cost_rate)
+        units = {s: (value / n) / m_by_sym[s][common[0]] for s in syms}
+        bh_units = {s: (100.0 / n) / m_by_sym[s][common[0]] for s in syms}
+        rebal_idx = set(range(0, len(common), step))
+        equity, rebalances = [], []
+        for i, d in enumerate(common):
+            if i in rebal_idx and i > 0:
+                vals = {s: units[s] * m_by_sym[s][d] for s in syms}
+                total = sum(vals.values())
+                turnover = sum(abs(total / n - vals[s]) for s in syms)
+                total *= (1 - cost_rate * turnover / total) if total > 0 else 1
+                units = {s: (total / n) / m_by_sym[s][d] for s in syms}
+                rebalances.append(d)
+            val = sum(units[s] * m_by_sym[s][d] for s in syms)
+            bh = sum(bh_units[s] * m_by_sym[s][d] for s in syms)
+            equity.append({"date": d, "value": round(val, 2),
+                           "buyhold": round(bh, 2)})
+        if len(equity) > 500:
+            step_n = (len(equity) + 499) // 500
+            sampled = equity[::step_n]
+            if sampled[-1] is not equity[-1]:
+                sampled.append(equity[-1])
+            equity = sampled
+        final = equity[-1]["value"]
+        out[currency] = {
+            "final_value": final,
+            "total_return_pct": round(final - 100.0, 2),
+            "buyhold_return_pct": round(equity[-1]["buyhold"] - 100.0, 2),
+            "n_rebalances": len(rebalances),
+            "rebalances": rebalances,
+            "current_value": round(sum(
+                next(h["qty"] for h in rows if h["symbol"] == s)
+                * m_by_sym[s][common[-1]] for s in syms), 2),
+            "equity": equity,
+        }
     return {"by_currency": out}
 
 
@@ -1385,6 +1458,234 @@ def iv_stats(history):
     }
 
 
+DSL_FIELDS = {
+    "price", "change_pct", "day_change_pct", "rsi_14", "sma_50", "sma_200",
+    "market_cap", "pe_ratio", "dividend_yield", "return_on_equity_pct",
+    "debt_to_equity", "revenue_growth_pct", "profit_growth_pct",
+    "gross_margin_pct", "operating_margin_pct", "profit_margin_pct",
+    "target_upside_pct", "recommendation_mean", "analyst_count",
+    "news_sentiment", "atm_iv_pct", "iv_percentile_pct",
+    "earnings_avg_abs_reaction_pct", "earnings_avg_drift5_pct",
+    "last_eps_surprise_pct", "eps_surprise_streak", "beta_vs_country",
+    "volatility_percentile", "volatility_30d_annualized_pct", "mtf_score",
+    "days_to_earnings", "days_to_ex_dividend", "pe_percentile",
+    "sector_relative_change_pct", "pct_from_52w_high", "trend_strength",
+}
+
+
+def parse_screener_dsl(query):
+    """Parse a screener query like
+    `return_on_equity_pct > 15 AND (pe_ratio < 20 OR dividend_yield > 2)`
+    into an AST of ('cmp'|'and'|'or'|'not', ...) tuples. Raises ValueError
+    with a human-readable message on syntax/field errors."""
+    import re as _re
+
+    tokens = []
+    pos = 0
+    text = query or ""
+    while pos < len(text):
+        m = _re.match(r"\s*(<=|>=|==|!=|<|>|\(|\)|,|'[^']*'|-?\d+(?:\.\d+)?|[A-Za-z_][A-Za-z0-9_.]*)", text[pos:])
+        if not m:
+            raise ValueError(f"unexpected character at position {pos}")
+        tok = m.group(1)
+        pos += m.end()
+        if tok in ("<=", ">=", "==", "!=", "<", ">", "(", ")", ","):
+            tokens.append(tok)
+        elif tok.startswith("'"):
+            tokens.append(("str", tok[1:-1]))
+        elif _re.fullmatch(r"-?\d+(?:\.\d+)?", tok):
+            tokens.append(("num", float(tok)))
+        else:
+            upper = tok.upper()
+            if upper in ("AND", "OR", "NOT"):
+                tokens.append(upper)
+            else:
+                tokens.append(("id", tok.lower()))
+    state = {"i": 0}
+
+    def peek():
+        return tokens[state["i"]] if state["i"] < len(tokens) else None
+
+    def eat(kind=None):
+        tk = peek()
+        if tk is None:
+            raise ValueError("unexpected end of query")
+        if kind is not None and tk != kind:
+            raise ValueError(f"expected {kind}, got {tk}")
+        state["i"] += 1
+        return tk
+
+    def parse_or():
+        node = parse_and()
+        while peek() == "OR":
+            eat("OR")
+            node = ("or", node, parse_and())
+        return node
+
+    def parse_and():
+        node = parse_not()
+        while peek() == "AND":
+            eat("AND")
+            node = ("and", node, parse_not())
+        return node
+
+    def parse_not():
+        if peek() == "NOT":
+            eat("NOT")
+            return ("not", parse_not())
+        return parse_atom()
+
+    def parse_atom():
+        if peek() == "(":
+            eat("(")
+            node = parse_or()
+            eat(")")
+            return node
+        tk = eat()
+        if not (isinstance(tk, tuple) and tk[0] == "id"):
+            raise ValueError(f"expected a field name, got {tk}")
+        field = tk[1]
+        if field not in DSL_FIELDS:
+            raise ValueError(f"unknown field: {field}")
+        op = eat()
+        if op not in ("<", "<=", ">", ">=", "==", "!="):
+            raise ValueError(f"expected comparison operator after {field}")
+        val_tk = eat()
+        if isinstance(val_tk, tuple) and val_tk[0] in ("num", "str"):
+            return ("cmp", field, op, val_tk[1])
+        raise ValueError("expected a number or 'quoted string' value")
+
+    if not tokens:
+        raise ValueError("empty query")
+    ast = parse_or()
+    if state["i"] != len(tokens):
+        raise ValueError("trailing characters in query")
+    return ast
+
+
+def eval_screener_dsl(ast, row):
+    kind = ast[0]
+    if kind == "and":
+        return eval_screener_dsl(ast[1], row) and eval_screener_dsl(ast[2], row)
+    if kind == "or":
+        return eval_screener_dsl(ast[1], row) or eval_screener_dsl(ast[2], row)
+    if kind == "not":
+        return not eval_screener_dsl(ast[1], row)
+    _, field, op, val = ast
+    actual = row.get(field)
+    if actual is None:
+        return op == "!="
+    try:
+        if op == "<":
+            return actual < val
+        if op == "<=":
+            return actual <= val
+        if op == ">":
+            return actual > val
+        if op == ">=":
+            return actual >= val
+        if op == "==":
+            return actual == val
+        return actual != val
+    except TypeError:
+        return False
+
+
+def target_revision_pct(series, days=90):
+    """Analyst target-price revision momentum: % change from the target
+    recorded ~`days` before the latest reading to the latest target.
+    series: [(fetched_at_iso, value)] ascending. None when unusable."""
+    from datetime import datetime as _dt
+    from datetime import timedelta as _td
+
+    pts = [(ts, v) for ts, v in (series or []) if v]
+    if len(pts) < 2:
+        return None
+
+    def _parse(ts):
+        try:
+            return _dt.fromisoformat(str(ts).replace("Z", ""))
+        except Exception:
+            return None
+
+    latest_ts = _parse(pts[-1][0])
+    if latest_ts is None:
+        return None
+    cutoff = latest_ts - _td(days=days)
+    base = None
+    for ts, v in pts:
+        t = _parse(ts)
+        if t is not None and t <= cutoff:
+            base = v
+    if base is None:
+        base = pts[0][1]
+    return round((pts[-1][1] / base - 1) * 100, 2) if base else None
+
+
+def sector_rotation(engine, country="IN"):
+    """RRG-style inputs per sector: RS-Ratio = latest weekly RS vs its
+    12-week mean (x100), RS-Momentum = RS vs 10 weeks ago (x100), where
+    RS = sector basket / country basket (weekly, equal-weight, base 100).
+    The fallback "Other" sector and groups with <3 members are excluded;
+    oversized groups are stride-sampled to 200 members for the basket."""
+    from datetime import datetime as _dt
+
+    country = (country or "IN").upper()
+    bench = engine.country_basket_dated(country)
+    if not bench:
+        return {"market": country, "sectors": []}
+
+    def _weekly(dated):
+        out = {}
+        for d, v in dated:
+            try:
+                iso = _dt.strptime(d, "%Y-%m-%d").date().isocalendar()
+            except ValueError:
+                continue
+            out[(iso[0], iso[1])] = v
+        return sorted(out.items())
+
+    bench_w = dict(_weekly(bench))
+    groups = {}
+    for sym in engine.symbols():
+        q = engine.get(sym)
+        if q["country"] != country or q["sector"] == "Other":
+            continue
+        groups.setdefault(q["sector"], []).append(sym)
+    sectors = []
+    for sector, syms in sorted(groups.items()):
+        if len(syms) < 3:
+            continue
+        if len(syms) > 200:
+            stride = (len(syms) + 199) // 200
+            syms = syms[::stride]
+        maps = {s: dict(engine.dated_closes(s) or []) for s in syms}
+        common = sorted(set.intersection(*[set(m) for m in maps.values()]))
+        if len(common) < 340:
+            continue
+        base = {s: maps[s][common[0]] for s in syms}
+        basket = [(d, round(sum(maps[s][d] / base[s] for s in syms) / len(syms) * 100, 4))
+                  for d in common]
+        rs = []
+        for (wk, val) in _weekly(basket):
+            if wk in bench_w and bench_w[wk]:
+                rs.append(val / bench_w[wk] * 100)
+        if len(rs) < 12:
+            continue
+        mean12 = sum(rs[-12:]) / 12
+        x = rs[-1] / mean12 * 100 if mean12 else 100.0
+        y = rs[-1] / rs[-11] * 100 if len(rs) >= 11 and rs[-11] else 100.0
+        quadrant = ("Leading" if x >= 100 and y >= 100 else
+                    "Weakening" if x >= 100 else
+                    "Improving" if y >= 100 else "Lagging")
+        sectors.append({"sector": sector, "country": country,
+                        "symbols": len(syms), "rs": round(rs[-1], 2),
+                        "rs_ratio": round(x, 2), "rs_momentum": round(y, 2),
+                        "quadrant": quadrant})
+    sectors.sort(key=lambda s: s["rs_ratio"], reverse=True)
+    return {"market": country, "sectors": sectors}
+
+
 def paper_summary(trades, prices):
     """Average-cost paper positions from a trade list (oldest first).
     prices: {symbol: price} or {symbol: {price, currency}}.
@@ -1414,7 +1715,29 @@ def paper_summary(trades, prices):
                 pos["qty"] = new_qty  # avg_cost unchanged on partial close
             else:
                 pos["qty"], pos["avg_cost"] = new_qty, price
-    out, real_by_cur, unreal_by_cur = [], {}, {}
+    # FIFO realized P&L (lot-matching), reported alongside average-cost.
+    fifo_realized = {}
+    queues = {}
+    for t in trades or []:
+        sym = t["symbol"]
+        queue = queues.setdefault(sym, [])
+        remaining = float(t["qty"]) * (1 if t["side"] == "buy" else -1)
+        price = float(t["price"])
+        while remaining != 0 and queue and (queue[0][0] > 0) != (remaining > 0):
+            lot_qty, lot_price = queue[0]
+            dirn = 1 if lot_qty > 0 else -1
+            close_q = min(abs(remaining), abs(lot_qty))
+            fifo_realized[sym] = (fifo_realized.get(sym, 0.0)
+                                  + (price - lot_price) * close_q * dirn)
+            lot_qty -= dirn * close_q
+            remaining -= (1 if remaining > 0 else -1) * close_q
+            if lot_qty == 0:
+                queue.pop(0)
+            else:
+                queue[0][0] = lot_qty
+        if remaining != 0:
+            queue.append([remaining, price])
+    out, real_by_cur, unreal_by_cur, fifo_by_cur = [], {}, {}, {}
     for sym in sorted(positions):
         pos = positions[sym]
         raw = (prices or {}).get(sym)
@@ -1429,11 +1752,15 @@ def paper_summary(trades, prices):
                     "avg_price": round(pos["avg_cost"], 2) if pos["qty"] else None,
                     "qty": pos["qty"],
                     "unrealized_pnl": round(unreal, 2),
+                    "fifo_realized_pnl": round(fifo_realized.get(sym, 0.0), 2),
                     "realized_pnl": round(pos["realized"], 2)})
         real_by_cur[cur_code] = round(real_by_cur.get(cur_code, 0.0) + pos["realized"], 2)
         unreal_by_cur[cur_code] = round(unreal_by_cur.get(cur_code, 0.0) + unreal, 2)
+        fifo_by_cur[cur_code] = round(
+            fifo_by_cur.get(cur_code, 0.0) + fifo_realized.get(sym, 0.0), 2)
         out.append(pos)
     return {"positions": out, "realized_by_currency": real_by_cur,
+            "fifo_realized_by_currency": fifo_by_cur,
             "unrealized_by_currency": unreal_by_cur}
 
 
