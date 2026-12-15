@@ -18,6 +18,22 @@ async function run() {
     document.querySelector("#rows").innerHTML = "";
     return;
   }
+  if (data.fast) {
+    document.querySelector("#count").textContent =
+      `${data.count} match${data.count === 1 ? "" : "es"} · fast quotes-only mode`;
+    const rows = document.querySelector("#rows");
+    rows.innerHTML = data.results.length ? "" : "<tr><td colspan='18'>No stocks match these filters.</td></tr>";
+    for (const r of data.results) {
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td><a href="/stock/${r.symbol}">${r.symbol}</a></td><td>${r.name}</td><td>${r.sector}</td>
+        <td>${r.country === "IN" ? "India" : r.country || "—"}</td><td>${fmt(r.price, r.currency)}</td>
+        <td class="${r.change_pct >= 0 ? "up" : "down"}">${sign(r.change_pct)}%</td>
+        <td colspan="12" class="muted">fast mode — open the stock page for the forecast</td>`;
+      rows.appendChild(tr);
+    }
+    return;
+  }
   document.querySelector("#count").textContent =
     `${data.count} match${data.count === 1 ? "" : "es"} · ${data.horizon_days}d horizon`;
   const rows = document.querySelector("#rows");

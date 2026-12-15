@@ -1689,11 +1689,79 @@ def sector_rotation(engine, country="IN"):
     return {"market": country, "sectors": sectors}
 
 
-def paper_summary(trades, prices):
+def _corp_adjusted_trades(trades, corp_actions):
+    """Restate paper trades for splits and accrue dividend cash.
+    Pre-split trades are scaled to post-split shares/prices (qty x ratio,
+    price / ratio); dividends accrue amount x signed shares held before
+    the ex-date (in ex-date share units, shorts owe). Trade dates come
+    from created_at/date; undated trades are treated as post-event and
+    earn no dividend accrual. Returns (adjusted_trades, {symbol: cash})."""
+    if not corp_actions:
+        return list(trades or []), {}
+
+    def _td(t):
+        return str(t.get("created_at") or t.get("date") or "")[:10]
+
+    def _ratio(s):
+        try:
+            return float(s.get("ratio") or 1)
+        except (TypeError, ValueError):
+            return 1.0
+
+    out = []
+    for t in trades or []:
+        nt = dict(t)
+        ca = corp_actions.get(t["symbol"]) or {}
+        tdate = _td(t)
+        factor = 1.0
+        for s in ca.get("splits") or []:
+            if tdate and (s.get("date") or "") > tdate:
+                factor *= _ratio(s)
+        if factor != 1.0:
+            nt["qty"] = float(t["qty"]) * factor
+            nt["price"] = float(t["price"]) / factor
+        out.append(nt)
+    div_cash = {}
+    by_sym = {}
+    for t in trades or []:
+        by_sym.setdefault(t["symbol"], []).append(t)
+    for sym, sts in by_sym.items():
+        ca = corp_actions.get(sym) or {}
+        splits = ca.get("splits") or []
+        total = 0.0
+        for d in ca.get("dividends") or []:
+            ex = d.get("date") or ""
+            if not ex:
+                continue
+            try:
+                amt = float(d.get("amount") or 0)
+            except (TypeError, ValueError):
+                continue
+            held = 0.0
+            for t in sts:
+                td = _td(t)
+                if not td or td >= ex:
+                    continue
+                f = 1.0
+                for s in splits:
+                    sd = s.get("date") or ""
+                    if td < sd <= ex:
+                        f *= _ratio(s)
+                held += float(t["qty"]) * (1 if t["side"] == "buy" else -1) * f
+            total += held * amt
+        if total:
+            div_cash[sym] = round(total, 2)
+    return out, div_cash
+
+
+def paper_summary(trades, prices, corp_actions=None):
     """Average-cost paper positions from a trade list (oldest first).
     prices: {symbol: price} or {symbol: {price, currency}}.
     Returns per-symbol positions (signed qty, avg cost, unrealized +
-    realized P&L) plus realized/unrealized totals grouped by currency."""
+    realized P&L) plus realized/unrealized totals grouped by currency.
+    When corp_actions {symbol: {splits, dividends}} is supplied, trades
+    are split-adjusted first and dividend cash accrues per position."""
+    trades, div_cash = _corp_adjusted_trades(trades, corp_actions)
     positions = {}
     for t in trades or []:
         sym = t["symbol"]
@@ -1740,7 +1808,7 @@ def paper_summary(trades, prices):
                 queue[0][0] = lot_qty
         if remaining != 0:
             queue.append([remaining, price])
-    out, real_by_cur, unreal_by_cur, fifo_by_cur = [], {}, {}, {}
+    out, real_by_cur, unreal_by_cur, fifo_by_cur, div_by_cur = [], {}, {}, {}, {}
     for sym in sorted(positions):
         pos = positions[sym]
         raw = (prices or {}).get(sym)
@@ -1756,14 +1824,18 @@ def paper_summary(trades, prices):
                     "qty": pos["qty"],
                     "unrealized_pnl": round(unreal, 2),
                     "fifo_realized_pnl": round(fifo_realized.get(sym, 0.0), 2),
+                    "dividends_cash": div_cash.get(sym, 0.0),
                     "realized_pnl": round(pos["realized"], 2)})
         real_by_cur[cur_code] = round(real_by_cur.get(cur_code, 0.0) + pos["realized"], 2)
         unreal_by_cur[cur_code] = round(unreal_by_cur.get(cur_code, 0.0) + unreal, 2)
         fifo_by_cur[cur_code] = round(
             fifo_by_cur.get(cur_code, 0.0) + fifo_realized.get(sym, 0.0), 2)
+        div_by_cur[cur_code] = round(
+            div_by_cur.get(cur_code, 0.0) + div_cash.get(sym, 0.0), 2)
         out.append(pos)
     return {"positions": out, "realized_by_currency": real_by_cur,
             "fifo_realized_by_currency": fifo_by_cur,
+            "dividends_by_currency": div_by_cur,
             "unrealized_by_currency": unreal_by_cur}
 
 
