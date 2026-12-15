@@ -3,7 +3,9 @@
 {% block content %}
 <h1>Chart layouts</h1>
 <p class="muted">Up to four synced charts (TradingView-style). Pick a symbol per
-panel; range and chart type apply to all panels. Symbols can be stocks,
+panel; range, chart type and replay apply to all panels. Hovering one chart
+moves the crosshair and OHLC legend on every panel (matched by date), and
+drawings you created on a stock page appear here. Symbols can be stocks,
 crypto (BTCUSD), forex (EURUSD), futures (ES1, GC1) or indices (NIFTY, SPX).</p>
 <div class="toolbar">
   <span>Range:</span>
@@ -14,6 +16,9 @@ crypto (BTCUSD), forex (EURUSD), futures (ES1, GC1) or indices (NIFTY, SPX).</p>
   <button type="button" data-chart="line" class="active">Line</button>
   <button type="button" data-chart="candles">Candles</button>
   <label><input type="checkbox" id="smaToggle" checked> SMA 50</label>
+  <label><input type="checkbox" id="replayToggle"> Replay (synced)</label>
+  <input type="range" id="replayRange" min="25" max="1000" value="1000" style="width:10rem" aria-label="Replay position">
+  <span id="replayLabel" class="muted"></span>
   <button type="button" id="layoutShare">Copy share link</button>
   <span id="layoutMsg" class="muted"></span>
 </div>

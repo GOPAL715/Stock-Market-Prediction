@@ -270,7 +270,7 @@ function payoffBreakevens(legs, lo, hi) {
   return roots;
 }
 
-function drawChart(canvas, series, onHover, forecast, smaLines, fan, markers, logScale, drawings) {
+function drawChart(canvas, series, onHover, forecast, smaLines, fan, markers, logScale, drawings, focusIndex) {
   const draws = canvas._drawings || drawings || [];
   canvas._drawings = draws;
   const ctx = canvas.getContext("2d");
@@ -374,19 +374,27 @@ function drawChart(canvas, series, onHover, forecast, smaLines, fan, markers, lo
 
   _drawDrawings(ctx, x, y, draws);
 
+  if (focusIndex != null && focusIndex >= 0 && focusIndex < values.length) {
+    ctx.strokeStyle = "#8b98a5"; ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.moveTo(x(focusIndex), PAD.t); ctx.lineTo(x(focusIndex), mainBottom); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath(); ctx.arc(x(focusIndex), y(values[focusIndex]), 4, 0, Math.PI * 2);
+    ctx.fillStyle = "#e6edf3"; ctx.fill();
+  }
+
   canvas.onmousemove = (e) => {
     const rect = canvas.getBoundingClientRect(), sx = (e.clientX - rect.left) * (W / rect.width);
     const i = Math.max(0, Math.min(values.length - 1,
       Math.round(((sx - PAD.l) / (W - PAD.l - PAD.r)) * (all.length - 1))));
-    drawChart(canvas, series, onHover, fc, smaLines, fan, markers, useLog, draws);
+    drawChart(canvas, series, onHover, fc, smaLines, fan, markers, useLog, draws, null);
     ctx.beginPath(); ctx.arc(x(i), y(values[i]), 4, 0, Math.PI * 2);
     ctx.fillStyle = color; ctx.fill();
     onHover && onHover(series[i]);
   };
-  canvas.onmouseleave = () => { drawChart(canvas, series, null, fc, smaLines, fan, markers, useLog, draws); onHover && onHover(null); };
+  canvas.onmouseleave = () => { drawChart(canvas, series, null, fc, smaLines, fan, markers, useLog, draws, focusIndex ?? null); onHover && onHover(null); };
 }
 
-function drawCandles(canvas, series, onHover, smaLines, markers, logScale, drawings) {
+function drawCandles(canvas, series, onHover, smaLines, markers, logScale, drawings, focusIndex) {
   const draws = canvas._drawings || drawings || [];
   canvas._drawings = draws;
   const ctx = canvas.getContext("2d");
@@ -441,13 +449,21 @@ function drawCandles(canvas, series, onHover, smaLines, markers, logScale, drawi
 
   _drawDrawings(ctx, x, y, draws);
 
+  if (focusIndex != null && focusIndex >= 0 && focusIndex < series.length) {
+    ctx.strokeStyle = "#8b98a5"; ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.moveTo(x(focusIndex), PAD.t); ctx.lineTo(x(focusIndex), mainBottom); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath(); ctx.arc(x(focusIndex), y(series[focusIndex].close), 4, 0, Math.PI * 2);
+    ctx.fillStyle = "#e6edf3"; ctx.fill();
+  }
+
   canvas.onmousemove = (e) => {
     const rect = canvas.getBoundingClientRect(), sx = (e.clientX - rect.left) * (W / rect.width);
     const i = Math.max(0, Math.min(series.length - 1, Math.floor((sx - PAD.l) / slot)));
-    drawCandles(canvas, series, onHover, smaLines, markers, useLog, draws);
+    drawCandles(canvas, series, onHover, smaLines, markers, useLog, draws, null);
     ctx.beginPath(); ctx.arc(x(i), y(series[i].close), 4, 0, Math.PI * 2);
     ctx.fillStyle = "#e6edf3"; ctx.fill();
     onHover && onHover(series[i]);
   };
-  canvas.onmouseleave = () => { drawCandles(canvas, series, null, smaLines, markers, useLog, draws); onHover && onHover(null); };
+  canvas.onmouseleave = () => { drawCandles(canvas, series, null, smaLines, markers, useLog, draws, focusIndex ?? null); onHover && onHover(null); };
 }
