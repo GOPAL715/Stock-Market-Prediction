@@ -144,6 +144,48 @@ class TestFundamentals(unittest.TestCase):
         self.assertEqual(
             client.get("/api/stocks/NOPE/corporate-actions").status_code, 404)
 
+    def test_quarterly_insider_holders(self):
+        def fake_q(sc):
+            return {"AAPL": [
+                {"date": "2026-06-30", "revenue": 90000.0, "net_income": 20000.0,
+                 "total_debt": 90000.0, "cash": 30000.0, "equity": 60000.0},
+                {"date": "2026-09-30", "revenue": 95000.0, "net_income": 22000.0,
+                 "total_debt": 88000.0, "cash": 32000.0, "equity": 64000.0}]}
+
+        def fake_ins(sc):
+            return {"AAPL": [{"date": "2026-11-01", "insider": "Cook Timothy D",
+                              "shares": 1000.0, "value": 250000.0,
+                              "transaction": "Sale"}]}
+
+        def fake_hold(sc):
+            return {"AAPL": [{"holder": "Vanguard Group", "shares": 1.3e9,
+                              "pct_out": 8.5, "value": 3.0e11,
+                              "date_reported": "2026-09-30"}]}
+
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        client = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                            auth_required=False, quarterly_fetcher=fake_q,
+                            insider_fetcher=fake_ins, holders_fetcher=fake_hold).test_client()
+        q = client.get("/api/stocks/AAPL/quarterly").get_json()
+        self.assertEqual(len(q["quarterly"]), 2)
+        self.assertEqual(q["quarterly"][1]["revenue"], 95000.0)
+        ins = client.get("/api/stocks/AAPL/insider").get_json()
+        self.assertEqual(ins["transactions"][0]["insider"], "Cook Timothy D")
+        self.assertEqual(ins["transactions"][0]["shares"], 1000.0)
+        hold = client.get("/api/stocks/AAPL/holders").get_json()
+        self.assertEqual(hold["holders"][0]["holder"], "Vanguard Group")
+        # Refresh endpoints + 404s.
+        self.assertEqual(client.post(
+            "/api/stocks/AAPL/quarterly/refresh").status_code, 200)
+        self.assertEqual(client.post(
+            "/api/stocks/AAPL/insider/refresh").status_code, 200)
+        self.assertEqual(client.post(
+            "/api/stocks/AAPL/holders/refresh").status_code, 200)
+        for path in ("quarterly", "insider", "holders"):
+            self.assertEqual(
+                client.get(f"/api/stocks/NOPE/{path}").status_code, 404, path)
+
     def test_market_flows_endpoint(self):
         def fake_flows(days=90):
             return [{"date": "2026-12-10", "fii_net": 100.0, "dii_net": -40.0},

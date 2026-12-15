@@ -104,11 +104,11 @@ def fetch_nse_supplement(symbol_currency):
     return out
 
 
-def fetch_financials(symbol_currency):
-    """Annual statements history via Yahoo (income + balance sheet).
+def _fetch_statements(symbol_currency, income_attr="financials",
+                      bs_attr="balance_sheet"):
+    """Statement rows via Yahoo ticker attributes (annual or quarterly).
     {symbol: currency} -> {symbol: [{date, revenue, net_income, total_debt,
-    cash, equity}]} ascending by fiscal date. Screener.in-style depth:
-    yfinance returns ~4-5 annual periods per symbol."""
+    cash, equity}]} ascending by fiscal date."""
     import yfinance as yf  # lazy
 
     from realdata import yahoo_symbol
@@ -141,14 +141,14 @@ def fetch_financials(symbol_currency):
     for symbol, currency in symbol_currency.items():
         try:
             ticker = yf.Ticker(yahoo_symbol(symbol, currency))
-            inc = _pick(getattr(ticker, "financials", None),
+            inc = _pick(getattr(ticker, income_attr, None),
                         ["Total Revenue", "Operating Revenue", "Revenue"])
-            ni = _pick(getattr(ticker, "financials", None), ["Net Income", "Net Income Applicable To Common Shares"])
-            debt = _pick(getattr(ticker, "balance_sheet", None),
+            ni = _pick(getattr(ticker, income_attr, None), ["Net Income", "Net Income Applicable To Common Shares"])
+            debt = _pick(getattr(ticker, bs_attr, None),
                          ["Total Debt", "Long Term Debt Plus Short Term Debt"])
-            cash = _pick(getattr(ticker, "balance_sheet", None),
+            cash = _pick(getattr(ticker, bs_attr, None),
                          ["Cash And Cash Equivalents", "Cash", "Cash Cash Equivalents And Short Term Investments"])
-            equity = _pick(getattr(ticker, "balance_sheet", None),
+            equity = _pick(getattr(ticker, bs_attr, None),
                            ["Stockholders Equity", "Total Stockholder Equity", "Common Stock Equity"])
         except Exception:
             continue
@@ -160,6 +160,119 @@ def fetch_financials(symbol_currency):
                                        ("revenue", "net_income", "total_debt", "cash", "equity"))]
         if rows:
             out[symbol.upper()] = rows
+    return out
+
+
+def fetch_financials(symbol_currency):
+    """Annual statements (~4-5 periods per symbol, Screener.in-style)."""
+    return _fetch_statements(symbol_currency, "financials", "balance_sheet")
+
+
+def fetch_quarterly_financials(symbol_currency):
+    """Quarterly statements via Yahoo's quarterly income/balance-sheet
+    frames (newer yfinance names them quarterly_income_stmt /
+    quarterly_balance_sheet; fall back to the legacy aliases)."""
+    return _fetch_statements(symbol_currency, "quarterly_income_stmt",
+                             "quarterly_balance_sheet")
+
+
+def _records(frame):
+    if frame is None:
+        return []
+    try:
+        return frame.to_dict("records")
+    except Exception:
+        return []
+
+
+def _iso_date(v):
+    if v is None:
+        return None
+    try:
+        return v.date().isoformat() if hasattr(v, "date") else str(v)[:10]
+    except Exception:
+        return None
+
+
+def _pick_field(record, needles, numeric=False):
+    low = {str(k).lower(): k for k in record}
+    for needle in needles:
+        for lk, k in low.items():
+            if needle in lk:
+                v = record[k]
+                if numeric:
+                    try:
+                        f = float(v)
+                        return f if math.isfinite(f) else None
+                    except (TypeError, ValueError):
+                        continue
+                return v
+    return None
+
+
+def fetch_insider_transactions(symbol_currency):
+    """Insider trades via Yahoo (best-effort column mapping; Yahoo's
+    insider_transactions schema varies by version/market).
+    {symbol: currency} -> {symbol: [{date, insider, shares, value,
+    transaction}]} latest first, cap 20."""
+    import yfinance as yf  # lazy
+
+    from realdata import yahoo_symbol
+
+    out = {}
+    for symbol, currency in symbol_currency.items():
+        try:
+            frame = yf.Ticker(yahoo_symbol(symbol, currency)).insider_transactions
+        except Exception:
+            continue
+        rows = []
+        for rec in _records(frame):
+            insider = _pick_field(rec, ["insider name", "insider", "name", "person"])
+            txn = _pick_field(rec, ["transaction", "text", "type"])
+            row = {
+                "date": _iso_date(_pick_field(rec, ["date", "reported"])),
+                "insider": str(insider)[:80] if insider else None,
+                "shares": _pick_field(rec, ["shares", "quantity"], numeric=True),
+                "value": _pick_field(rec, ["value", "amount"], numeric=True),
+                "transaction": str(txn)[:120] if txn else None,
+            }
+            if any(v is not None for v in row.values()):
+                rows.append(row)
+        rows.sort(key=lambda r: r["date"] or "", reverse=True)
+        if rows:
+            out[symbol.upper()] = rows[:20]
+    return out
+
+
+def fetch_institutional_holders(symbol_currency):
+    """Top institutional holders via Yahoo (best-effort).
+    {symbol: currency} -> {symbol: [{holder, shares, pct_out, value,
+    date_reported}]} largest first, cap 15."""
+    import yfinance as yf  # lazy
+
+    from realdata import yahoo_symbol
+
+    out = {}
+    for symbol, currency in symbol_currency.items():
+        try:
+            frame = yf.Ticker(yahoo_symbol(symbol, currency)).institutional_holders
+        except Exception:
+            continue
+        rows = []
+        for rec in _records(frame):
+            holder = _pick_field(rec, ["holder", "institution", "name"])
+            row = {
+                "holder": str(holder)[:80] if holder else None,
+                "shares": _pick_field(rec, ["shares"], numeric=True),
+                "pct_out": _pick_field(rec, ["% out", "pct out", "percent"], numeric=True),
+                "value": _pick_field(rec, ["value"], numeric=True),
+                "date_reported": _iso_date(_pick_field(rec, ["date reported", "date"])),
+            }
+            if row["holder"] is not None:
+                rows.append(row)
+        rows.sort(key=lambda r: -(r["shares"] or 0))
+        if rows:
+            out[symbol.upper()] = rows[:15]
     return out
 
 
@@ -807,6 +920,16 @@ class FundamentalsCache:
                 "PRIMARY KEY (symbol, quarter));"
                 "CREATE TABLE IF NOT EXISTS corp_actions_cache ("
                 "symbol TEXT PRIMARY KEY, payload_json TEXT, "
+                "fetched_at TEXT NOT NULL);"
+                "CREATE TABLE IF NOT EXISTS quarterly_financials_cache ("
+                "symbol TEXT NOT NULL, date TEXT NOT NULL, revenue REAL, "
+                "net_income REAL, total_debt REAL, cash REAL, equity REAL, "
+                "PRIMARY KEY (symbol, date));"
+                "CREATE TABLE IF NOT EXISTS insider_cache ("
+                "symbol TEXT PRIMARY KEY, payload_json TEXT, "
+                "fetched_at TEXT NOT NULL);"
+                "CREATE TABLE IF NOT EXISTS holders_cache ("
+                "symbol TEXT PRIMARY KEY, payload_json TEXT, "
                 "fetched_at TEXT NOT NULL);")
             cols = [r[1] for r in conn.execute("PRAGMA table_info(earnings_cache)")]
             if "last_earnings_date" not in cols:
@@ -975,6 +1098,60 @@ class FundamentalsCache:
         return {"dividends": payload.get("dividends") or [],
                 "splits": payload.get("splits") or [],
                 "fetched_at": row["fetched_at"]}
+
+    # -- quarterly financials ------------------------------------------------
+    def save_quarterly_financials(self, symbol, rows):
+        with self._connect() as conn:
+            conn.executemany(
+                "INSERT OR REPLACE INTO quarterly_financials_cache "
+                "(symbol, date, revenue, net_income, total_debt, cash, equity) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [(symbol.upper(), r["date"], r.get("revenue"), r.get("net_income"),
+                  r.get("total_debt"), r.get("cash"), r.get("equity")) for r in rows or []])
+        return self.quarterly_financials(symbol)
+
+    def quarterly_financials(self, symbol):
+        with self._connect() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT date, revenue, net_income, total_debt, cash, equity "
+                "FROM quarterly_financials_cache WHERE symbol = ? ORDER BY date",
+                (symbol.upper(),))]
+
+    # -- insider transactions / institutional holders (payload caches) -------
+    def _save_payload(self, table, symbol, payload):
+        now = datetime.now().isoformat(timespec="seconds")
+        with self._connect() as conn:
+            conn.execute(
+                f"INSERT OR REPLACE INTO {table} "
+                "(symbol, payload_json, fetched_at) VALUES (?, ?, ?)",
+                (symbol.upper(), json.dumps(payload or {}), now))
+
+    def _load_payload(self, table, symbol, key):
+        with self._connect() as conn:
+            row = conn.execute(
+                f"SELECT payload_json, fetched_at FROM {table} "
+                "WHERE symbol = ?", (symbol.upper(),)).fetchone()
+        if not row:
+            return None
+        try:
+            payload = json.loads(row["payload_json"]) or {}
+        except (TypeError, ValueError):
+            payload = {}
+        return {key: payload.get(key) or [], "fetched_at": row["fetched_at"]}
+
+    def save_insider(self, symbol, rows):
+        self._save_payload("insider_cache", symbol, {"transactions": rows or []})
+        return self.insider(symbol)
+
+    def insider(self, symbol):
+        return self._load_payload("insider_cache", symbol, "transactions")
+
+    def save_holders(self, symbol, rows):
+        self._save_payload("holders_cache", symbol, {"holders": rows or []})
+        return self.holders(symbol)
+
+    def holders(self, symbol):
+        return self._load_payload("holders_cache", symbol, "holders")
 
     # -- dividends -----------------------------------------------------------
     def save_dividend(self, symbol, row):

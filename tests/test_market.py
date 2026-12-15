@@ -95,13 +95,15 @@ class TestMarketEngine(unittest.TestCase):
 
     def test_asset_universe(self):
         for sym in ("BTCUSD", "ETHUSD", "EURUSD", "USDJPY", "ES1", "GC1",
-                    "NIFTY", "BANKNIFTY", "SPX", "VIX"):
+                    "NIFTY", "BANKNIFTY", "SPX", "VIX",
+                    "SPY", "QQQ", "GLD", "INDA", "LTCUSD", "AVAXUSD",
+                    "NZDUSD", "EURJPY", "USDSEK", "USDNOK"):
             self.assertTrue(self.market.has(sym), sym)
             q = self.market.get(sym)
             self.assertIsNotNone(q, sym)
             self.assertGreater(q["price"], 0, sym)
         sectors = MarketEngine.sectors()
-        for s in ("Crypto", "Forex", "Futures", "Indices"):
+        for s in ("Crypto", "Forex", "Futures", "Indices", "ETF"):
             self.assertIn(s, sectors)
         self.assertEqual(UNIVERSE["BTCUSD"][1], "Crypto")
         self.assertEqual(UNIVERSE["NIFTY"][1], "Indices")
@@ -115,6 +117,9 @@ class TestMarketEngine(unittest.TestCase):
         self.assertEqual(yahoo_symbol("BTCUSD", "USD"), "BTC-USD")
         self.assertEqual(yahoo_symbol("EURUSD", "USD"), "EURUSD=X")
         self.assertEqual(yahoo_symbol("ES1", "USD"), "ES=F")
+        self.assertEqual(yahoo_symbol("LTCUSD", "USD"), "LTC-USD")
+        self.assertEqual(yahoo_symbol("USDSEK", "SEK"), "USDSEK=X")
+        self.assertEqual(yahoo_symbol("SPY", "USD"), "SPY")
         self.assertEqual(yahoo_symbol("NIFTY", "INR"), "^NSEI")
         self.assertEqual(yahoo_symbol("VIX", "USD"), "^VIX")
 

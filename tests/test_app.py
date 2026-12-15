@@ -36,8 +36,9 @@ class TestApp(unittest.TestCase):
         other_rows = [r for r in all_rows if r["country"] not in ("IN", "US")]
         self.assertEqual(len(in_rows) + len(us_rows) + len(other_rows),
                          len(all_rows))
-        # Non-US/IN rows are the JPY/CHF forex pairs only.
-        self.assertEqual({r["currency"] for r in other_rows}, {"JPY", "CHF"})
+        # Non-US/IN rows are the non-USD/INR forex pairs only.
+        self.assertEqual({r["currency"] for r in other_rows},
+                         {"JPY", "CHF", "SEK", "NOK"})
 
     def test_prediction_api(self):
         data = self.client.get("/api/stocks/RELIANCE/prediction?horizon=7").get_json()

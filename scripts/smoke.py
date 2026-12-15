@@ -64,6 +64,9 @@ def main():
     check("btc quote", c.get("/api/stocks/BTCUSD").status_code == 200)
     check("corp actions unknown 404",
           c.get("/api/stocks/NOPE/corporate-actions").status_code == 404)
+    check("quarterly/insider/holders unknown 404",
+          all(c.get(f"/api/stocks/NOPE/{p}").status_code == 404
+              for p in ("quarterly", "insider", "holders")))
     wf = c.get("/api/stocks/AAPL/backtest/walkforward?strategy=sma&windows=3").get_json()
     check("walk-forward endpoint", "adaptive_summary" in wf
           and len(wf["adaptive_windows"]) == 3)

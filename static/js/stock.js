@@ -772,10 +772,34 @@ document.querySelector("#fundamentals").addEventListener("click", async (e) => {
   await fetch(`/api/stocks/${symbol}/fundamentals/refresh`, { method: "POST" });
   loadFundamentals();
 });
+function drawRatioTrend(canvas, finRows) {
+  const series = [
+    { label: "ROE %", color: "#388bfd", values: finRows.map((r) => r.equity ? (r.net_income ?? 0) / r.equity * 100 : null) },
+    { label: "Debt/Equity %", color: "#d29922", values: finRows.map((r) => r.equity ? (r.total_debt ?? 0) / r.equity * 100 : null) },
+  ];
+  const ctx = canvas.getContext("2d"), W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  ctx.font = "11px system-ui";
+  series.forEach((s, si) => {
+    const vals = s.values.filter((v) => v != null);
+    if (vals.length < 2) return;
+    const lo = Math.min(...vals), hi = Math.max(...vals), span = hi - lo || 1;
+    const X = (i) => 8 + (i / (s.values.length - 1)) * (W - 90);
+    const Y = (v) => 10 + (1 - (v - lo) / span) * (H - 30);
+    ctx.beginPath();
+    s.values.forEach((v, i) => { if (v != null) (i === 0 ? ctx.moveTo(X(i), Y(v)) : ctx.lineTo(X(i), Y(v))); });
+    ctx.strokeStyle = s.color; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.fillStyle = s.color;
+    ctx.fillText(`${s.label} ${lo.toFixed(1)}–${hi.toFixed(1)}`, 10, 14 + si * 13);
+  });
+}
+
 async function loadFinancials() {
   const panel = document.querySelector("#financialsPanel");
   try {
     const d = await (await fetch(`/api/stocks/${symbol}/financials`)).json();
+    const qd = await (await fetch(`/api/stocks/${symbol}/quarterly`)).json().catch(() => ({}));
+    const qrows = (qd.quarterly || []).slice(-6).reverse();
     const rows = (d.financials || []).slice(-5).reverse();
     const cfmt = (v) => v == null ? "—" : new Intl.NumberFormat("en",
       { style: "currency", currency: quote?.currency || "USD", notation: "compact", maximumFractionDigits: 2 }).format(v);
@@ -786,10 +810,50 @@ async function loadFinancials() {
       <tbody>${rows.map((r) => `<tr><td>${r.date}</td><td>${cfmt(r.revenue)}</td><td>${cfmt(r.net_income)}</td><td>${cfmt(r.total_debt)}</td><td>${cfmt(r.cash)}</td><td>${cfmt(r.equity)}</td></tr>`).join("")}</tbody></table>`
         : `<p class="muted">No statements cached yet.</p>`}
       ${sh ? `<p class="muted">Shareholding ${sh.quarter}: Promoter ${sh.promoter_pct ?? "—"}% · FII ${sh.fii_pct ?? "—"}% · DII ${sh.dii_pct ?? "—"}% · Public ${sh.public_pct ?? "—"}%</p>` : ""}
+      ${(d.financials || []).length >= 2 ? `<canvas id="ratioTrend" width="1000" height="140" role="img" aria-label="ROE and debt-to-equity trend"></canvas>
+      <p class="muted">Annual ROE % (blue) and Debt/Equity % (orange), each auto-scaled.</p>` : ""}
+      <h3>Quarterly statements</h3>
+      ${qrows.length ? `<table class="stocks"><thead><tr><th>Quarter date</th><th>Revenue</th><th>Net income</th><th>Total debt</th><th>Cash</th><th>Equity</th></tr></thead>
+      <tbody>${qrows.map((r) => `<tr><td>${r.date}</td><td>${cfmt(r.revenue)}</td><td>${cfmt(r.net_income)}</td><td>${cfmt(r.total_debt)}</td><td>${cfmt(r.cash)}</td><td>${cfmt(r.equity)}</td></tr>`).join("")}</tbody></table>`
+        : `<p class="muted">No quarterly statements from provider.</p>`}
       <p><button id="finRefreshBtn" type="button">Refresh statements</button>
       <span id="finMsg" class="muted"></span></p>`;
+    const trendCanvas = document.querySelector("#ratioTrend");
+    if (trendCanvas) drawRatioTrend(trendCanvas, d.financials || []);
   } catch { panel.innerHTML = `<p class="muted">Statements unavailable.</p>`; }
 }
+
+async function loadInsiderHolders() {
+  const panel = document.querySelector("#insiderPanel");
+  if (!panel) return;
+  try {
+    const [ins, hold] = await Promise.all([
+      (await fetch(`/api/stocks/${symbol}/insider`)).json().catch(() => ({})),
+      (await fetch(`/api/stocks/${symbol}/holders`)).json().catch(() => ({})),
+    ]);
+    const txns = (ins.transactions || []).slice(0, 10);
+    const holders = (hold.holders || []).slice(0, 10);
+    const fmtBig = (v) => v == null ? "—" : new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(v);
+    panel.innerHTML = `
+      <h3>Insider transactions &amp; institutional holders</h3>
+      ${txns.length ? `<table class="stocks"><thead><tr><th>Date</th><th>Insider</th><th>Transaction</th><th>Shares</th><th>Value</th></tr></thead>
+      <tbody>${txns.map((r) => `<tr><td>${r.date ?? "—"}</td><td>${r.insider ?? "—"}</td><td>${r.transaction ?? "—"}</td><td>${fmtBig(r.shares)}</td><td>${fmtBig(r.value)}</td></tr>`).join("")}</tbody></table>`
+        : `<p class="muted">No insider transactions from provider.</p>`}
+      ${holders.length ? `<table class="stocks"><thead><tr><th>Holder</th><th>Shares</th><th>% out</th><th>Value</th><th>Reported</th></tr></thead>
+      <tbody>${holders.map((r) => `<tr><td>${r.holder}</td><td>${fmtBig(r.shares)}</td><td>${r.pct_out ?? "—"}</td><td>${fmtBig(r.value)}</td><td>${r.date_reported ?? "—"}</td></tr>`).join("")}</tbody></table>`
+        : `<p class="muted">No institutional holders from provider.</p>`}
+      <p><button id="ihRefreshBtn" type="button">Refresh insider/holders</button>
+      <span id="ihMsg" class="muted"></span></p>`;
+  } catch { panel.innerHTML = `<p class="muted">Insider/holder data unavailable.</p>`; }
+}
+document.querySelector("#insiderPanel")?.addEventListener("click", async (e) => {
+  if (!e.target.closest("#ihRefreshBtn")) return;
+  const msg = document.querySelector("#ihMsg");
+  msg.textContent = "Fetching…";
+  await fetch(`/api/stocks/${symbol}/insider/refresh`, { method: "POST" });
+  await fetch(`/api/stocks/${symbol}/holders/refresh`, { method: "POST" });
+  loadInsiderHolders();
+});
 document.querySelector("#financialsPanel").addEventListener("click", async (e) => {
   if (!e.target.closest("#finRefreshBtn")) return;
   const msg = document.querySelector("#finMsg");
@@ -1321,5 +1385,5 @@ async function loadEarnEvents() {
   } catch { /* best-effort */ }
 }
 
-Promise.all([loadQuote(), loadPrediction()]).then(() => Promise.all([loadChart(), loadFundamentals(), loadBacktest(), loadNews(), loadPeers(), loadPredHistory(), loadSavedBacktests(), loadOptionsChain(), loadEarnEvents(), loadModelAcc(), loadIvHistory(), loadFinancials(), loadCorpActions()]));
+Promise.all([loadQuote(), loadPrediction()]).then(() => Promise.all([loadChart(), loadFundamentals(), loadBacktest(), loadNews(), loadPeers(), loadPredHistory(), loadSavedBacktests(), loadOptionsChain(), loadEarnEvents(), loadModelAcc(), loadIvHistory(), loadFinancials(), loadCorpActions(), loadInsiderHolders()]));
 setInterval(loadQuote, 5000);

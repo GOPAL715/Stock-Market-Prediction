@@ -58,7 +58,8 @@ UNIVERSE = {
 
 # currency -> (country code, market label)
 MARKETS = {"USD": ("US", "United States"), "INR": ("IN", "India (NSE)"),
-           "JPY": ("JP", "Japan"), "CHF": ("CH", "Switzerland")}
+           "JPY": ("JP", "Japan"), "CHF": ("CH", "Switzerland"),
+           "SEK": ("SE", "Sweden"), "NOK": ("NO", "Norway")}
 
 RANGES = {"1D": 1, "1W": 7, "1M": 30, "6M": 182, "1Y": 365, "5Y": 1825}
 HISTORY_DAYS = 365 * 5 + 10
@@ -282,6 +283,20 @@ _ASSETS = {
     "DOGEUSD": ("Dogecoin / USD", "Crypto", "USD", 0.39, 0.060),
     "BNBUSD": ("BNB / USD", "Crypto", "USD", 690.0, 0.040),
     "LINKUSD": ("Chainlink / USD", "Crypto", "USD", 22.0, 0.050),
+    "LTCUSD": ("Litecoin / USD", "Crypto", "USD", 105.0, 0.040),
+    "BCHUSD": ("Bitcoin Cash / USD", "Crypto", "USD", 450.0, 0.045),
+    "DOTUSD": ("Polkadot / USD", "Crypto", "USD", 7.0, 0.050),
+    "AVAXUSD": ("Avalanche / USD", "Crypto", "USD", 38.0, 0.055),
+    "NEARUSD": ("Near Protocol / USD", "Crypto", "USD", 5.2, 0.055),
+    "ATOMUSD": ("Cosmos / USD", "Crypto", "USD", 6.8, 0.050),
+    "TRXUSD": ("Tron / USD", "Crypto", "USD", 0.27, 0.045),
+    "XLMUSD": ("Stellar / USD", "Crypto", "USD", 0.45, 0.050),
+    "HBARUSD": ("Hedera / USD", "Crypto", "USD", 0.30, 0.050),
+    "FILUSD": ("Filecoin / USD", "Crypto", "USD", 5.4, 0.055),
+    "AAVEUSD": ("Aave / USD", "Crypto", "USD", 320.0, 0.060),
+    "UNIUSD": ("Uniswap / USD", "Crypto", "USD", 13.0, 0.055),
+    "ETCUSD": ("Ethereum Classic / USD", "Crypto", "USD", 28.0, 0.050),
+    "VETUSD": ("VeChain / USD", "Crypto", "USD", 0.05, 0.055),
     # Forex
     "EURUSD": ("Euro / USD", "Forex", "USD", 1.08, 0.005),
     "GBPUSD": ("Pound / USD", "Forex", "USD", 1.27, 0.006),
@@ -290,6 +305,12 @@ _ASSETS = {
     "USDCHF": ("USD / Franc", "Forex", "CHF", 0.88, 0.005),
     "USDCAD": ("USD / CAD", "Forex", "USD", 1.40, 0.006),
     "USDINR": ("USD / Rupee", "Forex", "INR", 86.0, 0.003),
+    "NZDUSD": ("Kiwi / USD", "Forex", "USD", 0.59, 0.007),
+    "EURGBP": ("Euro / Pound", "Forex", "USD", 0.85, 0.005),
+    "EURJPY": ("Euro / Yen", "Forex", "JPY", 170.0, 0.007),
+    "GBPJPY": ("Pound / Yen", "Forex", "JPY", 195.0, 0.008),
+    "USDSEK": ("USD / Krona (SE)", "Forex", "SEK", 10.4, 0.007),
+    "USDNOK": ("USD / Krone (NO)", "Forex", "NOK", 10.8, 0.008),
     # Futures (front month, Yahoo =F symbols)
     "ES1": ("E-mini S&P 500 Fut", "Futures", "USD", 6000.0, 0.012),
     "NQ1": ("E-mini Nasdaq-100 Fut", "Futures", "USD", 21000.0, 0.016),
@@ -311,6 +332,40 @@ _ASSETS = {
     "VIX": ("CBOE Volatility Index", "Indices", "USD", 15.0, 0.090),
 }
 for _sym, _meta in _ASSETS.items():
+    UNIVERSE.setdefault(_sym, _meta)
+
+# --- ETFs (v1.46): broad-market, sector and thematic funds -----------------
+_ETFS = {
+    "SPY": ("SPDR S&P 500 ETF", "ETF", "USD", 600.0, 0.012),
+    "VOO": ("Vanguard S&P 500 ETF", "ETF", "USD", 560.0, 0.012),
+    "QQQ": ("Invesco QQQ Trust", "ETF", "USD", 590.0, 0.016),
+    "DIA": ("SPDR Dow Jones ETF", "ETF", "USD", 440.0, 0.011),
+    "IWM": ("iShares Russell 2000", "ETF", "USD", 220.0, 0.016),
+    "VTI": ("Vanguard Total Stock", "ETF", "USD", 300.0, 0.012),
+    "GLD": ("SPDR Gold Shares", "ETF", "USD", 270.0, 0.012),
+    "SLV": ("iShares Silver Trust", "ETF", "USD", 31.0, 0.020),
+    "GDX": ("VanEck Gold Miners", "ETF", "USD", 42.0, 0.020),
+    "USO": ("United States Oil Fund", "ETF", "USD", 75.0, 0.025),
+    "XLE": ("Energy Select Sector", "ETF", "USD", 92.0, 0.018),
+    "XLF": ("Financial Select Sector", "ETF", "USD", 52.0, 0.014),
+    "XLK": ("Technology Select Sector", "ETF", "USD", 240.0, 0.018),
+    "XLV": ("Health Care Select", "ETF", "USD", 145.0, 0.011),
+    "XBI": ("SPDR S&P Biotech", "ETF", "USD", 95.0, 0.025),
+    "IBB": ("iShares Biotechnology", "ETF", "USD", 135.0, 0.018),
+    "SMH": ("VanEck Semiconductor", "ETF", "USD", 260.0, 0.022),
+    "ARKK": ("ARK Innovation ETF", "ETF", "USD", 55.0, 0.030),
+    "EEM": ("iShares Emerging Mkts", "ETF", "USD", 45.0, 0.016),
+    "INDA": ("iShares MSCI India", "ETF", "USD", 52.0, 0.015),
+    "EWY": ("iShares MSCI S. Korea", "ETF", "USD", 70.0, 0.018),
+    "FXI": ("iShares China Large-Cap", "ETF", "USD", 38.0, 0.020),
+    "TLT": ("iShares 20Y Treasury", "ETF", "USD", 92.0, 0.010),
+    "IEF": ("iShares 7-10Y Treasury", "ETF", "USD", 95.0, 0.008),
+    "LQD": ("iShares Inv. Grade Corp", "ETF", "USD", 110.0, 0.007),
+    "HYG": ("iShares High Yield Corp", "ETF", "USD", 79.0, 0.008),
+    "VNQ": ("Vanguard Real Estate", "ETF", "USD", 92.0, 0.013),
+    "SCHD": ("Schwab US Dividend", "ETF", "USD", 28.0, 0.010),
+}
+for _sym, _meta in _ETFS.items():
     UNIVERSE.setdefault(_sym, _meta)
 
 
