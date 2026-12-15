@@ -25,7 +25,14 @@ class TestApiDocs(unittest.TestCase):
                        auth_required=False).test_client()
         res = c.get("/layouts")
         self.assertEqual(res.status_code, 200)
-        self.assertIn("Chart layouts", res.get_data(as_text=True))
+        html = res.get_data(as_text=True)
+        self.assertIn("Chart layouts", html)
+        self.assertIn('id="replayToggle"', html)  # synced replay controls
+        self.assertIn('id="replayRange"', html)
+        # Magnet snap toggle lives on the stock page drawing toolbar.
+        stock = c.get("/stock/AAPL")
+        self.assertEqual(stock.status_code, 200)
+        self.assertIn('id="magnetToggle"', stock.get_data(as_text=True))
 
 
 class TestRouteAudit(unittest.TestCase):

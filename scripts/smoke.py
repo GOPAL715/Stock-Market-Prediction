@@ -59,6 +59,8 @@ def main():
     check("portfolio health shape", "by_currency" in health)
     check("index options page", c.get("/indices/options").status_code == 200)
     check("layouts page", c.get("/layouts").status_code == 200)
+    check("stock page magnet toggle",
+          "magnetToggle" in c.get("/stock/AAPL").get_data(as_text=True))
     check("btc quote", c.get("/api/stocks/BTCUSD").status_code == 200)
     check("corp actions unknown 404",
           c.get("/api/stocks/NOPE/corporate-actions").status_code == 404)

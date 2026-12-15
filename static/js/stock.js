@@ -297,7 +297,14 @@ function eventToPoint(e) {
   const sx = (e.clientX - r.left) * (canvas.width / r.width);
   const sy = (e.clientY - r.top) * (canvas.height / r.height);
   const i = Math.max(0, Math.min(curSeries.length - 1, Math.round(sc.invertX(sx))));
-  return { i, date: curSeries[i].date, v: sc.invertY(sy) };
+  let v = sc.invertY(sy);
+  if (document.querySelector("#magnetToggle")?.checked) {
+    const bar = curSeries[i];
+    const cands = [bar.open ?? bar.close, bar.high ?? bar.close,
+                   bar.low ?? bar.close, bar.close];
+    v = cands.reduce((best, c) => (Math.abs(c - v) < Math.abs(best - v) ? c : best), cands[0]);
+  }
+  return { i, date: curSeries[i].date, v };
 }
 
 document.querySelectorAll("[data-draw]").forEach((b) => b.addEventListener("click", () => {
