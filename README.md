@@ -7,7 +7,7 @@ falling back to simulated prices per symbol if a fetch fails. Set
 `STOCK_MARKET_MODE=simulated` for fully offline simulated data, or
 `STOCK_MARKET_MODE=real` to require live data.
 
-## Release v1.48
+## Release v1.49
 
 Complete stock platform: real US/India market data (Yahoo Finance, cached
 with simulated fallback), calibrated ensemble forecasts (v6: per-horizon
@@ -31,7 +31,14 @@ structure/skew/max-pain, per-symbol model accuracy and interval
 calibration, historical EPS surprises vs reactions, sentiment-swing
 and IV-jump digest notifications, and backtest slippage + win/loss
 trade statistics.
-Verified by automated tests and `scripts/smoke.py`. v1.48 completes the
+Verified by automated tests and `scripts/smoke.py`. v1.49 completes the
+remaining polish: draw directly inside layout panels (shared per-symbol
+storage with the stock page, magnet included), server-saved named layouts,
+OI-change alerts (notify when a strike's open interest jumps between chain
+fetches), `vwap()` in the strategy DSL with real volume plumbing, adjusted
+intraday bars, and a second A/B showing ensemble weighting exponent makes
+no measurable difference at n=3,864 origins (p=2 kept — weights were
+already per-symbol since v6). v1.48 completes the
 A→E program: paper-trade P&L is now corporate-action aware (pre-split lots
 restated to post-split shares; dividend cash accrues for shares held before
 each ex-date, shorts owe it), the screener gains a sub-second quotes-only
@@ -237,6 +244,8 @@ python -m unittest discover -s tests -v
 | `GET /api/stocks/<symbol>/insider`, `GET .../holders` (+ refresh) | Insider transactions / top institutional holders (cached, best-effort) |
 | `GET/POST /api/strategy-alerts`, `DELETE /api/strategy-alerts/<id>` | Notify on new buy/sell trades from a custom-DSL strategy |
 | `GET /api/stocks/<symbol>/options/oi-changes?expiry=` | OI changes between the last two chain fetches |
+| `GET/POST /api/oi-alerts`, `DELETE /api/oi-alerts/<id>` | Notify when a strike's OI moves ≥ threshold % between fetches |
+| `GET/POST /api/layouts`, `DELETE /api/layouts/<id>` | Per-user saved chart layouts |
 | `GET /api/stocks/<symbol>/options`, `POST .../options/refresh`, `POST /api/options/refresh-all?market=` | ATM straddle implied move/IV (+term structure) and refresh (records IV snapshots) |
 | `GET /api/stocks/<symbol>/options/chain?expiry=`, `POST .../chain/refresh` | Near-ATM chain with per-contract IV + BS greeks + max pain |
 | `GET /api/indices/<name>/options/chain?expiry=`, `POST .../chain/refresh` | Index options chain (NIFTY/BANKNIFTY/FINNIFTY/SENSEX/SPX/NDX, best-effort) |

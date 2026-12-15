@@ -1226,6 +1226,14 @@ class FundamentalsCache:
         changes.sort(key=lambda c: -abs(c["change"]))
         return exp, changes
 
+    def latest_oi_batch(self, symbol):
+        """(expiry, fetched_at) of the newest OI snapshot, or (None, None)."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT expiry, fetched_at FROM oi_snapshots WHERE symbol = ? "
+                "ORDER BY fetched_at DESC LIMIT 1", (symbol.upper(),)).fetchone()
+        return (row[0], row[1]) if row else (None, None)
+
     # -- dividends -----------------------------------------------------------
     def save_dividend(self, symbol, row):
         now = datetime.now().isoformat(timespec="seconds")

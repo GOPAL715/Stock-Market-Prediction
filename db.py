@@ -156,6 +156,26 @@ CREATE TABLE IF NOT EXISTS strategy_alerts (
     triggered_at TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS oi_alerts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL DEFAULT 0,
+    symbol TEXT NOT NULL,
+    strike REAL,
+    kind TEXT NOT NULL DEFAULT 'any' CHECK (kind IN ('call', 'put', 'any')),
+    threshold_pct REAL NOT NULL,
+    direction TEXT NOT NULL DEFAULT 'above' CHECK (direction IN ('above', 'below')),
+    active INTEGER NOT NULL DEFAULT 1,
+    last_batch TEXT,
+    triggered_at TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS saved_layouts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL DEFAULT 0,
+    name TEXT NOT NULL,
+    params_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 CREATE TABLE IF NOT EXISTS saved_backtests (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL DEFAULT 0,
@@ -1180,6 +1200,97 @@ class Store:
             conn.execute(
                 "DELETE FROM strategy_alerts WHERE id = ? AND user_id = ?",
                 (sid, user_id))
+
+    # -- OI-change alerts ---------------------------------------------------------
+    def oi_alerts(self, user_id, active_only=False):
+        sql = ("SELECT id, symbol, strike, kind, threshold_pct, direction, "
+               "active, last_batch, triggered_at, created_at FROM oi_alerts "
+               "WHERE user_id = ?")
+        if active_only:
+            sql += " AND active = 1"
+        sql += " ORDER BY id DESC"
+        with self._connect() as conn:
+            rows = [dict(r) for r in conn.execute(sql, (user_id,))]
+        for r in rows:
+            r["active"] = bool(r["active"])
+        return rows
+
+    def oi_alert(self, oid):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT id, user_id, symbol, strike, kind, threshold_pct, "
+                "direction, active, last_batch, triggered_at, created_at "
+                "FROM oi_alerts WHERE id = ?", (oid,)).fetchone()
+        if row is None:
+            return None
+        out = dict(row)
+        out["active"] = bool(out["active"])
+        return out
+
+    def create_oi_alert(self, user_id, symbol, strike, kind, threshold_pct,
+                        direction, last_batch=None):
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO oi_alerts "
+                "(user_id, symbol, strike, kind, threshold_pct, direction, last_batch) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (user_id, symbol, strike, kind, threshold_pct, direction, last_batch))
+            oid = cur.lastrowid
+        return self.oi_alert(oid)
+
+    def oi_alert_update(self, oid, last_batch=None, triggered=False):
+        sets, vals = [], []
+        if last_batch is not None:
+            sets.append("last_batch = ?"); vals.append(last_batch)
+        if triggered:
+            sets.append("triggered_at = CURRENT_TIMESTAMP")
+        if not sets:
+            return
+        vals.append(oid)
+        with self._connect() as conn:
+            conn.execute(f"UPDATE oi_alerts SET {', '.join(sets)} WHERE id = ?", vals)
+
+    def delete_oi_alert(self, oid, user_id):
+        with self._connect() as conn:
+            conn.execute("DELETE FROM oi_alerts WHERE id = ? AND user_id = ?",
+                         (oid, user_id))
+
+    # -- saved chart layouts -----------------------------------------------------
+    def save_layout(self, user_id, name, params):
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO saved_layouts (user_id, name, params_json) "
+                "VALUES (?, ?, ?)",
+                (user_id, name, json.dumps(params or {})))
+            lid = cur.lastrowid
+        return self.layout(lid)
+
+    def layout(self, lid):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT id, user_id, name, params_json, created_at "
+                "FROM saved_layouts WHERE id = ?", (lid,)).fetchone()
+        if row is None:
+            return None
+        out = dict(row)
+        try:
+            out["params"] = json.loads(out.pop("params_json") or "{}")
+        except (TypeError, ValueError):
+            out["params"] = {}
+        return out
+
+    def layouts(self, user_id):
+        with self._connect() as conn:
+            ids = [r[0] for r in conn.execute(
+                "SELECT id FROM saved_layouts WHERE user_id = ? ORDER BY id DESC",
+                (user_id,))]
+        return [self.layout(i) for i in ids]
+
+    def delete_layout(self, lid, user_id):
+        with self._connect() as conn:
+            conn.execute(
+                "DELETE FROM saved_layouts WHERE id = ? AND user_id = ?",
+                (lid, user_id))
 
     # -- saved backtests ---------------------------------------------------------
     def save_backtest(self, user_id, symbol, fast, slow, fee, result, strategy="sma"):

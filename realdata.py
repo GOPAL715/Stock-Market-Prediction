@@ -180,6 +180,20 @@ def _num(row, field, fallback):
     return v if math.isfinite(v) and v > 0 else fallback
 
 
+def _scaled_ohlc(row, close):
+    """(open, high, low, close) scaled by Adj Close/Close when the frame
+    carries an 'Adj Close' column (auto_adjust=False); else unscaled."""
+    adj = _num(row, "Adj Close", close)
+    f = adj / close if close else 1.0
+    o = _num(row, "Open", close) * f
+    h = _num(row, "High", close) * f
+    l = _num(row, "Low", close) * f
+    c = close * f
+    if f != 1.0:
+        o, h, l, c = round(o, 4), round(h, 4), round(l, 4), round(c, 4)
+    return o, h, l, c
+
+
 def _rows_from_frame(frame):
     """Daily bars from a Yahoo frame (assumes auto_adjust=False so an
     'Adj Close' column exists). Prices are scaled by adj/close per bar so
@@ -191,14 +205,7 @@ def _rows_from_frame(frame):
         close = _num(row, "Close", None)
         if close is None:
             continue
-        adj = _num(row, "Adj Close", close)
-        factor = adj / close if close > 0 else 1.0
-        o = _num(row, "Open", close) * factor
-        h = _num(row, "High", close) * factor
-        l = _num(row, "Low", close) * factor
-        c = close * factor
-        if factor != 1.0:
-            o, h, l, c = round(o, 4), round(h, 4), round(l, 4), round(c, 4)
+        o, h, l, c = _scaled_ohlc(row, close)
         rows.append({
             "date": idx.date().isoformat() if hasattr(idx, "date") else str(idx)[:10],
             "open": o,
@@ -236,10 +243,10 @@ def fetch_intraday(symbol_currency):
             close = _num(row, "Close", None)
             if close is None:
                 continue
+            o, h, l, c = _scaled_ohlc(row, close)
             rows.append({
                 "date": idx.strftime("%Y-%m-%dT%H:%M:%S"),
-                "open": _num(row, "Open", close), "high": _num(row, "High", close),
-                "low": _num(row, "Low", close), "close": close,
+                "open": o, "high": h, "low": l, "close": c,
                 "volume": int(_num(row, "Volume", 0) or 0),
             })
         if rows:
@@ -271,10 +278,10 @@ def fetch_intraday_range(symbol_currency, interval="15m", days=5):
             close = _num(row, "Close", None)
             if close is None:
                 continue
+            o, h, l, c = _scaled_ohlc(row, close)
             rows.append({
                 "date": idx.strftime("%Y-%m-%dT%H:%M"),
-                "open": _num(row, "Open", close), "high": _num(row, "High", close),
-                "low": _num(row, "Low", close), "close": close,
+                "open": o, "high": h, "low": l, "close": c,
                 "volume": int(_num(row, "Volume", 0) or 0),
             })
         if rows:

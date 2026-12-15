@@ -63,6 +63,11 @@ class TestRealMode(unittest.TestCase):
         # Without 'Adj Close' the frame passes through unscaled.
         rows2 = _rows_from_frame(frame.drop(columns=["Adj Close"]))
         self.assertEqual(rows2[0]["close"], 100.0)
+        # Intraday scaling uses the same helper.
+        from realdata import _scaled_ohlc
+        o, h, l, c = _scaled_ohlc(
+            {"Open": 99.0, "High": 101.0, "Low": 98.0, "Adj Close": 50.0}, 100.0)
+        self.assertEqual((o, h, l, c), (49.5, 50.5, 49.0, 50.0))
 
     def test_real_symbols_replace_simulated(self):
         self.assertEqual(self.market.real_symbols, ["AAPL", "RELIANCE"])

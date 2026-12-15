@@ -90,5 +90,22 @@ new buy/sell trade. Functions: sma/ema/rsi/macd/atr/stoch(x,n), highest/lowest, 
   <thead><tr><th>Symbol</th><th>Entry</th><th>Last signal</th><th>Status</th><th></th></tr></thead>
   <tbody id="stratAlertRows"><tr><td colspan="5">Loading…</td></tr></tbody>
 </table>
+<h2>Open-interest alerts</h2>
+<p class="muted">Fires when a strike's open interest moves by at least the threshold %
+between chain fetches (refresh a stock's chain twice to create comparable batches).
+Leave strike blank to watch the biggest mover. Fetches happen on the stock page.</p>
+<form id="oiAlertForm" class="inline-form">
+  <input name="symbol" list="symbols" placeholder="Symbol" required>
+  <input name="strike" type="number" step="any" min="0" placeholder="Strike (optional)">
+  <select name="kind"><option value="any">Call or put</option><option value="call">Calls</option><option value="put">Puts</option></select>
+  <select name="direction"><option value="above">OI up ≥</option><option value="below">OI down ≥</option></select>
+  <input name="threshold_pct" type="number" step="any" min="0" placeholder="%" required>
+  <button type="submit">Create OI alert</button>
+</form>
+<p id="oiAlertMsg" class="muted"></p>
+<table class="stocks">
+  <thead><tr><th>Symbol</th><th>Strike / kind</th><th>Threshold</th><th>Status</th><th></th></tr></thead>
+  <tbody id="oiAlertRows"><tr><td colspan="5">Loading…</td></tr></tbody>
+</table>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='js/alerts.js') }}"></script>{% endblock %}

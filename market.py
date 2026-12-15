@@ -722,6 +722,17 @@ class MarketEngine:
         return [(b["date"], b["open"], b["high"], b["low"], b["close"])
                 for b in bars]
 
+    def dated_ohlcv(self, symbol):
+        """[(date, open, high, low, close, volume), ...] full daily OHLCV
+        history, or None for unknown symbols. Used by OHLC backtests
+        that need volume (e.g. VWAP strategies)."""
+        symbol = symbol.upper()
+        if symbol not in UNIVERSE:
+            return None
+        bars = self.ohlc(symbol, "5Y") or []
+        return [(b["date"], b["open"], b["high"], b["low"], b["close"],
+                 int(b.get("volume") or 0)) for b in bars]
+
     def peer_basket_dated(self, symbol):
         """[(date, close)] equal-weight peer basket (base 100) for a symbol's
         sector peers in the same market (excl. itself), on common dates.

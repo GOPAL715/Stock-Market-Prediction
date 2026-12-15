@@ -75,6 +75,15 @@ def main():
           c.delete(f"/api/strategy-alerts/{sa.get_json()['id']}").status_code == 200)
     check("oi-changes unknown 404",
           c.get("/api/stocks/NOPE/options/oi-changes").status_code == 404)
+    oa = c.post("/api/oi-alerts", json={
+        "symbol": "AAPL", "kind": "call", "direction": "above",
+        "threshold_pct": 25})
+    check("oi alert create/delete", oa.status_code == 201 and
+          c.delete(f"/api/oi-alerts/{oa.get_json()['id']}").status_code == 200)
+    lay = c.post("/api/layouts", json={
+        "name": "smoke-layout", "params": {"s1": "AAPL", "range": "1M"}})
+    check("saved layout create/delete", lay.status_code == 201 and
+          c.delete(f"/api/layouts/{lay.get_json()['id']}").status_code == 200)
     wf = c.get("/api/stocks/AAPL/backtest/walkforward?strategy=sma&windows=3").get_json()
     check("walk-forward endpoint", "adaptive_summary" in wf
           and len(wf["adaptive_windows"]) == 3)

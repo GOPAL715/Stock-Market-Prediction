@@ -314,6 +314,26 @@ class TestCustomStrategy(unittest.TestCase):
         with self.assertRaises(ValueError):
             custom_strategy(prices, "fast = sma(close, 5)", "", fee_pct=0.0)
 
+    def test_dsl_vwap(self):
+        fields = {"close": [10.0, 20.0], "high": [10.0, 20.0],
+                  "low": [10.0, 20.0], "open": [10.0, 20.0],
+                  "volume": [1.0, 1.0]}
+        out = eval_strategy_expr("vwap()", fields)
+        self.assertAlmostEqual(out[0], 10.0)
+        self.assertAlmostEqual(out[1], 15.0)
+        # OHLC strategy with real volume (6-tuples) using vwap.
+        rows = []
+        prev = 100.0
+        for c in range(100, 160):
+            rows.append((prev, prev + 1, prev - 1, float(c), 1000.0))
+            prev = float(c)
+        bars = [(d,) + r for d, r in zip(
+            [f"2024-01-{i + 1:02d}" for i in range(len(rows))], rows)]
+        res = custom_strategy_ohlc(bars, "close > vwap()", "close < vwap()",
+                                   fee_pct=0.0)
+        self.assertEqual(res["strategy"], "custom")
+        self.assertIn("final_value", res)
+
     def test_invalid_expressions_raise(self):
         prices = series(range(100, 200))
         for bad in ("", "bogus > 1", "sma(close, 0) > 1", "close >>", "foo(close) > 1"):

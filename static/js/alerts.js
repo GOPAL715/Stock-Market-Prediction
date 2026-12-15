@@ -195,10 +195,43 @@ document.querySelector("#stratAlertRows").addEventListener("click", async (e) =>
   loadStratAlerts();
 });
 
+async function loadOIAlerts() {
+  try {
+    const rows = await (await fetch("/api/oi-alerts")).json();
+    document.querySelector("#oiAlertRows").innerHTML = Array.isArray(rows) && rows.length
+      ? rows.map((a) => `<tr><td><a href="/stock/${a.symbol}">${a.symbol}</a></td>
+          <td>${a.strike ?? "any strike"} · ${a.kind}</td>
+          <td>${a.direction} ${a.threshold_pct}%</td>
+          <td>${a.triggered_at ? `Fired ${a.triggered_at}` : a.active ? "Watching" : "Inactive"}</td>
+          <td><button data-oidel="${a.id}">Delete</button></td></tr>`).join("")
+      : "<tr><td colspan='5'>No OI alerts.</td></tr>";
+  } catch { /* best-effort */ }
+}
+document.querySelector("#oiAlertForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const data = Object.fromEntries(new FormData(e.target));
+  data.symbol = (data.symbol || "").toUpperCase();
+  data.threshold_pct = parseFloat(data.threshold_pct);
+  if (data.strike === "") data.strike = null;
+  else data.strike = parseFloat(data.strike);
+  const res = await fetch("/api/oi-alerts", { method: "POST",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+  document.querySelector("#oiAlertMsg").textContent =
+    res.ok ? "OI alert created." : (await res.json()).error;
+  if (res.ok) loadOIAlerts();
+});
+document.querySelector("#oiAlertRows").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-oidel]");
+  if (!b) return;
+  await fetch(`/api/oi-alerts/${b.dataset.oidel}`, { method: "DELETE" });
+  loadOIAlerts();
+});
+
 loadSymbols();
 loadTemplates();
 loadFundAlerts();
 loadFormulaAlerts();
 loadStratAlerts();
+loadOIAlerts();
 load();
 setInterval(load, 10000);

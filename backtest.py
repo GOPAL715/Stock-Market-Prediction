@@ -207,11 +207,11 @@ def _simulate_ohlc(dated_ohlc, signal_at, start=1, fee_pct=0.1, initial=100.0,
         raise ValueError("slippage_pct must be >= 0")
     if commission_per_share < 0:
         raise ValueError("commission_per_share must be >= 0")
-    dates = [d for d, *_ in dated_ohlc]
-    opens = [float(o) for _, o, _, _, _ in dated_ohlc]
-    highs = [float(h) for _, _, h, _, _ in dated_ohlc]
-    lows = [float(l) for _, _, _, l, _ in dated_ohlc]
-    closes = [float(c) for _, _, _, _, c in dated_ohlc]
+    dates = [r[0] for r in dated_ohlc]
+    opens = [float(r[1]) for r in dated_ohlc]
+    highs = [float(r[2]) for r in dated_ohlc]
+    lows = [float(r[3]) for r in dated_ohlc]
+    closes = [float(r[4]) for r in dated_ohlc]
     if len(closes) <= start + 1:
         raise ValueError(insufficient)
 
@@ -788,6 +788,21 @@ def eval_strategy_expr(expr, fields):
                 else:
                     out.append(A[i] < B[i] and A[i - 1] >= B[i - 1])
             return out
+        if name == "vwap":
+            highs, lows = fields.get("high"), fields.get("low")
+            closes_, vols = fields.get("close"), fields.get("volume")
+            if highs is None or lows is None or closes_ is None or vols is None:
+                raise ValueError("vwap needs high/low/close/volume fields")
+            out, cpv, cv = [], 0.0, 0.0
+            for i in range(n):
+                if highs[i] is None or lows[i] is None or closes_[i] is None or vols[i] is None:
+                    out.append(None)
+                    continue
+                tp = (highs[i] + lows[i] + closes_[i]) / 3
+                cpv += tp * vols[i]
+                cv += vols[i]
+                out.append(cpv / cv if cv > 0 else None)
+            return out
         if name == "stoch":
             k_period = 14
             if args and isinstance(args[0], (int, float)) and not isinstance(args[0], bool):
@@ -962,11 +977,11 @@ def custom_strategy_ohlc(dated_ohlc, entry_expr, exit_expr="", fee_pct=0.1,
     if not (entry_expr or "").strip():
         raise ValueError("entry expression is required")
     fields = {
-        "open": [float(o) for _, o, _, _, _ in dated_ohlc],
-        "high": [float(h) for _, _, h, _, _ in dated_ohlc],
-        "low": [float(l) for _, _, _, l, _ in dated_ohlc],
-        "close": [float(c) for _, _, _, _, c in dated_ohlc],
-        "volume": [0.0] * len(dated_ohlc),
+        "open": [float(r[1]) for r in dated_ohlc],
+        "high": [float(r[2]) for r in dated_ohlc],
+        "low": [float(r[3]) for r in dated_ohlc],
+        "close": [float(r[4]) for r in dated_ohlc],
+        "volume": [float(r[5]) if len(r) > 5 else 0.0 for r in dated_ohlc],
     }
     n = len(dated_ohlc)
     entry, exit_ = _entry_exit_series(entry_expr, exit_expr, fields, n)
