@@ -7,7 +7,7 @@ falling back to simulated prices per symbol if a fetch fails. Set
 `STOCK_MARKET_MODE=simulated` for fully offline simulated data, or
 `STOCK_MARKET_MODE=real` to require live data.
 
-## Release v1.41
+## Release v1.42
 
 Complete stock platform: real US/India market data (Yahoo Finance, cached
 with simulated fallback), calibrated ensemble forecasts (v6: per-horizon
@@ -31,7 +31,13 @@ structure/skew/max-pain, per-symbol model accuracy and interval
 calibration, historical EPS surprises vs reactions, sentiment-swing
 and IV-jump digest notifications, and backtest slippage + win/loss
 trade statistics.
-Verified by 292 automated tests and `scripts/smoke.py`. v1.41 adds the
+Verified by 298 automated tests and `scripts/smoke.py`. v1.42 adds the
+TradingView-parity completions: chart drawing tools (trend lines,
+horizontal lines, Fibonacci, boxes, measure, text — persisted per symbol,
+with one-click price alerts at the last drawn line), short-selling and
+pyramiding in custom/portfolio backtests, index options chains (NIFTY,
+BANKNIFTY, FINNIFTY, SENSEX, S&P 500, Nasdaq — best-effort via Yahoo) with
+a dedicated page, and screener CSV export (`?format=csv`). v1.41 adds the
 TradingView-breakout sprints: 3,100+ symbol universe with lazy engine
 histories, screener DSL, custom strategy DSL, Monte-Carlo trade stats,
 equal-weight rebalance backtests, analyst revision momentum, IV surface,
@@ -180,7 +186,7 @@ python -m unittest discover -s tests -v
 | `GET /api/health` | Liveness + symbol count |
 | `GET /api/stocks?q=&sort=&order=&market=` | All quotes (`sort`: `change_pct`, `price`, `name`, `volume`; `market`: `ALL`/`US`/`IN`) |
 | `GET /api/predictions?market=&horizon=` | Forecasts for all stocks (`horizon`: 1/7/30/90) |
-| `GET /api/screener?...` | Filtered stocks (`market`, `signal`, `confidence`, `trend`, `min/max_rsi`, `min/max_change_pct`, `min/max_market_cap`, `min/max_pe`, `sort`, `order`) |
+| `GET /api/screener?...` | Filtered stocks (`market`, `signal`, `confidence`, `trend`, `min/max_rsi`, `min/max_change_pct`, `min/max_market_cap`, `min/max_pe`, `sort`, `order`); add `format=csv` for a CSV download |
 | `GET /api/stocks/<symbol>/fundamentals`, `POST .../refresh`, `POST /api/fundamentals/refresh?market=` | Cached fundamentals (market cap/P/E/yield) + refresh from Yahoo |
 | `GET /api/stocks/<symbol>/prediction?horizon=30` | Full forecast: horizons, 80% range, signal, backtest, indicators |
 | `GET /api/stocks/<symbol>` | Single quote |
@@ -194,6 +200,7 @@ python -m unittest discover -s tests -v
 | `GET /api/stocks/<symbol>/backtest?strategy=sma\|rsi\|macd\|bollinger&fee=&slippage=` | Strategy backtest (next-close execution); `.../optimize?strategy=` split-half grid search |
 | `GET /api/stocks/<symbol>/options`, `POST .../options/refresh`, `POST /api/options/refresh-all?market=` | ATM straddle implied move/IV (+term structure) and refresh (records IV snapshots) |
 | `GET /api/stocks/<symbol>/options/chain?expiry=`, `POST .../chain/refresh` | Near-ATM chain with per-contract IV + BS greeks + max pain |
+| `GET /api/indices/<name>/options/chain?expiry=`, `POST .../chain/refresh` | Index options chain (NIFTY/BANKNIFTY/FINNIFTY/SENSEX/SPX/NDX, best-effort) |
 | `GET /api/stocks/<symbol>/options/iv-history` | ATM IV snapshot history + percentile stats |
 | `GET /api/stocks/<symbol>/earnings-events`, `.../earnings-surprises` | Per-event earnings reactions/drift; historical EPS surprises |
 | `GET /api/model-accuracy?market=`, `GET /api/stocks/<symbol>/model-accuracy` | Per-model walk-forward accuracy (market or one symbol) |

@@ -47,6 +47,8 @@
   <label>Slippage % <input name="slippage" type="number" step="any" min="0" max="5" value="0"></label>
   <label>Entry <input name="entry" type="text" size="24" placeholder="crossover(sma(close,5), sma(close,20))"></label>
   <label>Exit <input name="exit" type="text" size="24" placeholder="crossunder(sma(close,5), sma(close,20))"></label>
+  <label><input type="checkbox" name="short"> Allow short (custom)</label>
+  <label><input type="checkbox" name="pyramid"> Pyramid (custom)</label>
   <label>Optimizer ranks by <select name="optSort">
     <option value="return">Train return</option>
     <option value="sharpe">Train Sharpe</option>

@@ -3,6 +3,7 @@ import unittest
 
 from app import create_app
 from market import MarketEngine
+from realdata import INDEX_OPTIONS, yahoo_symbol
 
 
 def fake_options(symbol_currency):
@@ -17,6 +18,49 @@ def fake_options(symbol_currency):
                           "atm_iv_pct": 42.1, "implied_move_pct": 3.7},
                          {"expiry": "2027-01-15", "days": 33,
                           "atm_iv_pct": 38.0, "implied_move_pct": 5.1}]}}
+
+
+def fake_index_chain(*args, **kwargs):
+    return {"NIFTY": {"expiry": "2026-12-31", "expiries": ["2026-12-31"],
+                      "current_price": 26100.0, "max_pain_strike": 26000.0,
+                      "calls": [{"strike": 26000.0, "last_price": 120.5,
+                                 "open_interest": 1000,
+                                 "implied_volatility_pct": 12.0}],
+                      "puts": [{"strike": 26000.0, "last_price": 98.0,
+                                "open_interest": 800,
+                                "implied_volatility_pct": 12.4}]}}
+
+
+class TestIndexOptions(unittest.TestCase):
+    def setUp(self):
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        self.client = create_app(db_path=f.name, market=MarketEngine(),
+                                 start_live=False, auth_required=False,
+                                 options_chain_fetcher=fake_index_chain).test_client()
+
+    def test_yahoo_mapping(self):
+        self.assertEqual(yahoo_symbol("NIFTY", "INR"), "^NSEI")
+        self.assertEqual(yahoo_symbol("SPX", "USD"), "^GSPC")
+        self.assertIn("BANKNIFTY", INDEX_OPTIONS)
+
+    def test_index_chain_endpoint(self):
+        res = self.client.get("/api/indices/NIFTY/options/chain")
+        self.assertEqual(res.status_code, 200)
+        data = res.get_json()
+        self.assertTrue(data["index"])
+        self.assertEqual(data["chain"]["current_price"], 26100.0)
+        self.assertEqual(data["chain"]["calls"][0]["strike"], 26000.0)
+        # Unknown index -> 404; known index with no provider data -> 502.
+        self.assertEqual(
+            self.client.get("/api/indices/FOO/options/chain").status_code, 404)
+        self.assertEqual(
+            self.client.get("/api/indices/SPX/options/chain").status_code, 502)
+
+    def test_index_options_page(self):
+        res = self.client.get("/indices/options")
+        self.assertEqual(res.status_code, 200)
+        self.assertIn("Index options", res.get_data(as_text=True))
 
 
 class TestOptions(unittest.TestCase):

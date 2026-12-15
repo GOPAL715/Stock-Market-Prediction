@@ -233,6 +233,33 @@ class TestCustomStrategy(unittest.TestCase):
         self.assertEqual(out["strategy"], "custom")
         self.assertIn("final_value", out)
 
+    def test_short_selling_opens_and_covers(self):
+        prices = series(list(range(200, 89, -1)) + list(range(91, 201)))
+        long_only = custom_strategy(prices, "close > 150", "close < 120",
+                                    fee_pct=0.0)
+        shorted = custom_strategy(prices, "close > 150", "close < 120",
+                                  fee_pct=0.0, allow_short=True)
+        self.assertFalse(long_only["allow_short"])
+        self.assertTrue(shorted["allow_short"])
+        # Long-only never re-enters short after closing: sells pair with buys.
+        acts_long = [t["action"] for t in long_only["trades"]]
+        self.assertEqual(acts_long[0], "buy")
+        self.assertGreaterEqual(shorted["closed_trades"],
+                                long_only["closed_trades"] + 1)
+        self.assertGreater(len(shorted["trades"]), len(long_only["trades"]))
+
+    def test_pyramiding_adds_tranches(self):
+        prices = series(range(100, 300))
+        plain = custom_strategy(prices, "close > 100", "", fee_pct=0.0)
+        pyramided = custom_strategy(prices, "close > 100", "", fee_pct=0.0,
+                                    pyramiding=True)
+        self.assertTrue(pyramided["pyramiding"])
+        buys_plain = [t for t in plain["trades"] if t["action"] == "buy"]
+        buys_pyr = [t for t in pyramided["trades"] if t["action"] == "buy"]
+        self.assertEqual(len(buys_plain), 1)
+        self.assertGreaterEqual(len(buys_pyr), 3)
+        self.assertGreater(pyramided["final_value"], 100.0)
+
     def test_invalid_expressions_raise(self):
         prices = series(range(100, 200))
         for bad in ("", "bogus > 1", "sma(close, 0) > 1", "close >>", "foo(close) > 1"):

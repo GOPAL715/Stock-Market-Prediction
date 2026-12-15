@@ -210,7 +210,7 @@ function drawMonthlyReturns(canvas, equity) {
 
 async function loadPortBacktest() {
   const data = Object.fromEntries(new FormData(document.querySelector("#portBacktestForm")));
-  const res = await fetch(`/api/portfolio/backtest?fast=${data.fast}&slow=${data.slow}&fee=${data.fee}&strategy=${data.strategy || "sma"}&slippage=${data.slippage ?? 0}&entry=${encodeURIComponent(data.entry || "")}&exit=${encodeURIComponent(data.exit || "")}`);
+  const res = await fetch(`/api/portfolio/backtest?fast=${data.fast}&slow=${data.slow}&fee=${data.fee}&strategy=${data.strategy || "sma"}&slippage=${data.slippage ?? 0}&entry=${encodeURIComponent(data.entry || "")}&exit=${encodeURIComponent(data.exit || "")}&short=${data.short ? 1 : 0}&pyramid=${data.pyramid ? 1 : 0}`);
   const d = await res.json();
   const stats = document.querySelector("#portBacktestStats");
   if (!res.ok) { stats.innerHTML = `<p class="down">${d.error}</p>`; return; }

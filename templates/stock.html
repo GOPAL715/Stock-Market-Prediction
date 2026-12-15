@@ -38,6 +38,17 @@
   <button type="button" id="replayNext" title="Step forward">›</button>
   <span id="replayLabel" class="muted"></span>
   <button type="button" id="chartPngBtn">Save chart PNG</button>
+  <span>Draw:</span>
+  <button type="button" data-draw="trend">Trend line</button>
+  <button type="button" data-draw="hline">Horizontal</button>
+  <button type="button" data-draw="fib">Fibonacci</button>
+  <button type="button" data-draw="rect">Box</button>
+  <button type="button" data-draw="measure">Measure</button>
+  <button type="button" data-draw="text">Text</button>
+  <button type="button" id="drawUndo">Undo</button>
+  <button type="button" id="drawClear">Clear</button>
+  <button type="button" id="drawAlert">Alert at last line</button>
+  <span id="drawMsg" class="muted"></span>
   <input id="cstmFormula" placeholder="custom: close / sma(close,50)" size="26" aria-label="Custom indicator formula">
   <button type="button" id="cstmPlot">Plot</button>
   <span id="cstmMsg" class="muted"></span>
@@ -126,6 +137,8 @@
   <label>Slippage % <input name="slippage" type="number" step="any" min="0" max="5" value="0"></label>
   <label>Entry <input name="entry" type="text" size="26" placeholder="crossover(sma(close,5), sma(close,20))"></label>
   <label>Exit <input name="exit" type="text" size="26" placeholder="crossunder(sma(close,5), sma(close,20))"></label>
+  <label><input type="checkbox" name="short"> Allow short (custom)</label>
+  <label><input type="checkbox" name="pyramid"> Pyramid (custom)</label>
   <label>Optimizer ranks by <select name="optSort">
     <option value="return">Train return</option>
     <option value="sharpe">Train Sharpe</option>

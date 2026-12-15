@@ -799,7 +799,8 @@ def portfolio_risk(engine, holdings):
 def portfolio_backtest(engine, holdings, fast=20, slow=50, fee_pct=0.1,
                        strategy="sma", period=14, oversold=30.0,
                        overbought=70.0, mult=2.0, signal=9, slippage_pct=0.0,
-                       entry_expr="", exit_expr=""):
+                       entry_expr="", exit_expr="", allow_short=False,
+                       pyramiding=False):
     """Strategy backtest on each currency group's reconstructed
     constant-quantity value series (strategy: sma/rsi/macd/bollinger)."""
     from backtest import (bollinger_breakout, custom_strategy, macd_strategy,
@@ -819,7 +820,9 @@ def portfolio_backtest(engine, holdings, fast=20, slow=50, fee_pct=0.1,
                                                   slippage_pct=slippage_pct),
         "custom": lambda s: custom_strategy(s, entry_expr, exit_expr,
                                             fee_pct=fee_pct,
-                                            slippage_pct=slippage_pct),
+                                            slippage_pct=slippage_pct,
+                                            allow_short=allow_short,
+                                            pyramiding=pyramiding),
     }
     if strategy not in runners:
         raise ValueError("unknown strategy")

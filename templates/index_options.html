@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Index options — Stock Tracker{% endblock %}
+{% block content %}
+<h1>Index options</h1>
+<p class="muted">Call/put chains for major indices (NIFTY, BANKNIFTY, FINNIFTY,
+SENSEX, S&amp;P 500, Nasdaq) via Yahoo — best-effort, delayed. Strikes shown
+within ±15% of spot with model Greeks.</p>
+<div class="toolbar">
+  <select id="idxSelect" aria-label="Index">
+    {% for n in ["NIFTY","BANKNIFTY","FINNIFTY","SENSEX","SPX","NDX"] %}
+    <option value="{{ n }}" {% if n == selected %}selected{% endif %}>{{ n }}</option>
+    {% endfor %}
+  </select>
+  <select id="idxExpiry" aria-label="Expiry"></select>
+  <button type="button" id="idxRefresh">Refresh chain</button>
+  <span id="idxMsg" class="muted"></span>
+</div>
+<div id="idxSummary" class="muted"></div>
+<div id="idxChain"><p class="muted">Loading chain…</p></div>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/index_options.js') }}"></script>{% endblock %}
