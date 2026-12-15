@@ -48,8 +48,10 @@ from fundamentals import (FundamentalsCache, fetch_dividends as _fetch_dividends
                           latest_statement_ratios,
                           fetch_news as _fetch_news_yahoo,
                           fetch_options_chain as _fetch_options_chain_yahoo,
+                          fetch_index_options_chain as _fetch_index_options_chain_yahoo,
                           fetch_options_summary as _fetch_options_yahoo)
 from market import MarketEngine
+from realdata import INDEX_OPTIONS
 import prediction as _prediction_mod
 from planner import required_sip, sip_projection
 from prediction import HORIZONS, monte_carlo_fan, predict_symbol, widening_factor
@@ -2193,11 +2195,16 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error="slippage must be between 0 and 5 (%)"), 400
         summary = portfolio_summary()
         try:
+            def _pflag(v):
+                return v is True or str(v).lower() in ("1", "true", "on")
+
             result = portfolio_backtest(
                 market, summary["holdings"], fast=fast, slow=slow, fee_pct=fee,
                 strategy=strategy, period=period, oversold=oversold,
                 overbought=overbought, mult=mult, signal=signal,
-                slippage_pct=slip, entry_expr=entry_expr, exit_expr=exit_expr)
+                slippage_pct=slip, entry_expr=entry_expr, exit_expr=exit_expr,
+                allow_short=_pflag(request.args.get("short")),
+                pyramiding=_pflag(request.args.get("pyramid")))
         except ValueError as exc:
             return jsonify(error=str(exc)), 400
         return jsonify(generated_at=datetime.now().isoformat(timespec="seconds"),
@@ -2568,6 +2575,11 @@ def create_app(db_path=None, market=None, start_live=True,
     @app.get("/earnings-calendar")
     def earnings_calendar_page():
         return render_template("earnings_calendar.html")
+
+    @app.get("/indices/options")
+    def index_options_page():
+        return render_template("index_options.html",
+                               selected=request.args.get("name", "NIFTY").upper())
 
     # -- API: screener ---------------------------------------------------------
     @app.get("/api/screener")
@@ -2976,6 +2988,16 @@ def create_app(db_path=None, market=None, start_live=True,
             rows = known + [r for r in rows if r[sort] is None]
         else:
             rows.sort(key=lambda r: r[sort], reverse=(order != "asc"))
+        if request.args.get("format") == "csv":
+            fields = list(rows[0].keys()) if rows else [
+                "symbol", "name", "sector", "market", "price", "change_pct",
+                "signal", "confidence", "rsi_14"]
+            buf = io.StringIO()
+            writer = csv.DictWriter(buf, fieldnames=fields, extrasaction="ignore")
+            writer.writeheader()
+            writer.writerows(rows)
+            return Response(buf.getvalue(), mimetype="text/csv", headers={
+                "Content-Disposition": "attachment; filename=screener.csv"})
         return jsonify(horizon_days=horizon, market=market_filter,
                        count=len(rows), results=rows)
 
@@ -3505,9 +3527,14 @@ def create_app(db_path=None, market=None, start_live=True,
                 return None, (jsonify(error="fee must be a number"), 400)
             if not 0 <= c_fee <= 5:
                 return None, (jsonify(error="fee must be between 0 and 5 (%)"), 400)
+            def _flag(v):
+                return v is True or str(v).lower() in ("1", "true", "on")
+
             try:
-                return custom_strategy(dated, entry_expr, exit_expr,
-                                       fee_pct=c_fee, slippage_pct=slip), None
+                return custom_strategy(
+                    dated, entry_expr, exit_expr, fee_pct=c_fee,
+                    slippage_pct=slip, allow_short=_flag(get("short")),
+                    pyramiding=_flag(get("pyramid"))), None
             except ValueError as exc:
                 return None, (jsonify(error=str(exc)), 400)
         if strategy == "bollinger":
@@ -3954,6 +3981,7 @@ def create_app(db_path=None, market=None, start_live=True,
     @app.get("/api/indices")
     def api_indices():
         return jsonify(indices=cached_indices(),
+                       options_indices=sorted(INDEX_OPTIONS),
                        fetched_at=datetime.fromtimestamp(_index_cache["at"]).isoformat()
                        if _index_cache["at"] else None)
 
@@ -4081,7 +4109,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Predictions", "GET", "/api/stocks/<symbol>/prediction?horizon=", "Full forecast: horizons, sector-relative, earnings, MC fan"),
         ("Predictions", "GET", "/api/predictions?market=&horizon=", "Forecasts for all stocks"),
         ("Predictions", "GET", "/api/stocks/<symbol>/prediction-history?horizon=", "Logged forecast history for a symbol"),
-        ("Predictions", "GET", "/api/screener?...", "Filter by signal/RSI/sector/fundamentals/earnings"),
+        ("Predictions", "GET", "/api/screener?...", "Filter by signal/RSI/sector/fundamentals/earnings; format=csv downloads CSV"),
         ("Predictions", "GET", "/api/stocks/<symbol>/backtest?fast=&slow=&fee=&strategy=", "SMA / RSI / MACD / Bollinger backtest strategies"),
         ("Predictions", "GET", "/api/stocks/<symbol>/backtest/intraday?interval=&days=", "Strategy backtest on intraday bars"),
         ("Predictions", "POST", "/api/stocks/<symbol>/backtest/save", "Run and save a backtest"),
@@ -4168,6 +4196,8 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Earnings", "GET", "/api/stocks/<symbol>/options/iv-surface?expiries=", "IV by strike across expiries (surface)"),
         ("Earnings", "GET", "/api/stocks/<symbol>/options/chain?expiry=", "Full options chain (near-ATM)"),
         ("Earnings", "POST", "/api/stocks/<symbol>/options/chain/refresh", "Refresh options chain"),
+        ("Earnings", "GET", "/api/indices/<name>/options/chain?expiry=", "Index options chain (NIFTY/BANKNIFTY/FINNIFTY/SENSEX/SPX/NDX)"),
+        ("Earnings", "POST", "/api/indices/<name>/options/chain/refresh", "Refresh index options chain"),
         ("Dividends", "GET", "/api/stocks/<symbol>/dividend", "Next ex-dividend date (cached)"),
         ("Dividends", "POST", "/api/stocks/<symbol>/dividend/refresh", "Refresh dividend for one symbol"),
         ("Dividends", "POST", "/api/dividends/refresh?market=", "Bulk dividend refresh"),
@@ -4744,6 +4774,52 @@ def create_app(db_path=None, market=None, start_live=True,
         if row is None:
             return jsonify(error="Options chain unavailable from provider"), 502
         return jsonify(symbol=sym, chain=row, cached=True)
+
+    def _fetch_index_chain(key, expiry=None):
+        fetcher = options_chain_fetcher or _fetch_index_options_chain_yahoo
+        try:
+            data = fetcher(key, expiry=expiry) or {}
+        except TypeError:
+            data = fetcher({key: INDEX_OPTIONS[key]["currency"]}) or {}
+        row = data.get(key.upper()) if isinstance(data, dict) else None
+        if not row:
+            return None
+        saved = fundamentals_cache.save_options_chain(key, row)
+        options_chain_data[key.upper()] = saved
+        return saved
+
+    @app.get("/api/indices/<name>/options/chain")
+    def api_index_options_chain(name):
+        key = name.upper()
+        spec = INDEX_OPTIONS.get(key)
+        if not spec:
+            return jsonify(error="Unknown index (try NIFTY, BANKNIFTY, "
+                                 "FINNIFTY, SENSEX, SPX, NDX)"), 404
+        expiry = request.args.get("expiry")
+        cached = options_chain_data.get(key)
+        if cached and (not expiry or cached.get("expiry") == expiry):
+            return jsonify(symbol=key, name=spec["name"], chain=cached,
+                           cached=True, index=True)
+        row = _fetch_index_chain(key, expiry)
+        if row is None:
+            return jsonify(error="Index options chain unavailable from "
+                                 "provider"), 502
+        return jsonify(symbol=key, name=spec["name"], chain=row,
+                       cached=True, index=True)
+
+    @app.post("/api/indices/<name>/options/chain/refresh")
+    def api_index_options_chain_refresh(name):
+        key = name.upper()
+        spec = INDEX_OPTIONS.get(key)
+        if not spec:
+            return jsonify(error="Unknown index (try NIFTY, BANKNIFTY, "
+                                 "FINNIFTY, SENSEX, SPX, NDX)"), 404
+        row = _fetch_index_chain(key, request.args.get("expiry"))
+        if row is None:
+            return jsonify(error="Index options chain unavailable from "
+                                 "provider"), 502
+        return jsonify(symbol=key, name=spec["name"], chain=row,
+                       cached=True, index=True)
 
     @app.get("/api/trending-news")
     def api_trending_news():

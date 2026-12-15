@@ -12,6 +12,7 @@
   <a href="#forecasts">Forecasts &amp; accuracy</a>
   <a href="#options">Options &amp; IV</a>
   <a href="#risk">Risk &amp; portfolio</a>
+  <a href="#drawing">Drawing &amp; shorting</a>
 </nav>
 
 <h2 id="candles">Candles &amp; trends</h2>
@@ -55,5 +56,10 @@
   <li><strong>Rebalancing:</strong> periodic equal-weight resets harvest volatility but cost fees; test it with the rebalance backtester before adopting a schedule.</li>
   <li><strong>Paper first:</strong> use the paper journal and alert-following trades to validate any system forward before risking capital.</li>
 </ul>
+<h2 id="drawing">Drawing tools, alerts on lines &amp; shorting</h2>
+<p><strong>Drawings</strong> live on the stock chart: pick Trend line, Horizontal, Fibonacci, Box, Measure or Text in the toolbar, then click points on the chart (two clicks for lines/Fibonacci). Drawings are saved per-symbol on this device and survive range changes — they anchor to dates, not pixels. <strong>Measure</strong> reports the price change, % change and bar count between two points. <strong>Fibonacci</strong> levels (23.6–78.6%) are just fractions of the swing you drew; treat them as common reference levels, not magic.</p>
+<p><strong>Alert at last line</strong> turns your most recent horizontal/trend line into a price alert (above if price is below the line, below if above) — useful for breakouts and support touches. Remember a line drawn today is fitted to today's chart; it says nothing about tomorrow.</p>
+<p><strong>Shorting &amp; pyramiding (custom backtests):</strong> check <em>Allow short</em> to let sell signals open short positions (covered by the next buy signal) and <em>Pyramid</em> to add half-cash tranches on repeated buy signals. Shorts have theoretically unlimited loss risk and borrow costs in real markets — our simulator ignores borrow fees, so treat short backtest profits as an upper bound. Pyramiding increases exposure as a winner grows; size tranches so a reversal can't wipe out the account.</p>
+<p><strong>Index options:</strong> the <a href="/indices/options">Index options page</a> shows NIFTY/BANKNIFTY/SENSEX/S&amp;P chains (best-effort delayed data). Index IV and max-pain describe positioning in the whole market, complementing single-stock IV percentile.</p>
 <p class="muted">Educational content only — not financial advice. Data may be delayed; verify before acting.</p>
 {% endblock %}

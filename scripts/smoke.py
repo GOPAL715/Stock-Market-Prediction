@@ -57,6 +57,12 @@ def main():
     check("dividend income shape", "by_currency" in div)
     health = c.get("/api/portfolio/health").get_json()
     check("portfolio health shape", "by_currency" in health)
+    check("index options page", c.get("/indices/options").status_code == 200)
+    check("unknown index 404",
+          c.get("/api/indices/FOO/options/chain").status_code == 404)
+    scr_csv = c.get("/api/screener?sector=Technology&format=csv")
+    check("screener csv export", scr_csv.status_code == 200
+          and "symbol" in scr_csv.get_data(as_text=True).splitlines()[0])
     csv_res = c.get("/api/reports/portfolio.csv")
     check("portfolio csv", csv_res.status_code == 200 and "AAPL" in csv_res.get_data(as_text=True))
     exported = c.get("/api/export").get_json()

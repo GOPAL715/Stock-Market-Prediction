@@ -31,6 +31,69 @@ function _drawSMA(ctx, x, y, smaLines) {
   });
 }
 
+const FIB_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
+
+function _drawDrawings(ctx, x, y, drawings) {
+  const COLORS = { trend: "#58a6ff", hline: "#d29922", fib: "#bc8cff",
+                   rect: "#f778ba", measure: "#e6edf3", text: "#2ea043" };
+  for (const d of drawings || []) {
+    const col = COLORS[d.type] || "#58a6ff";
+    ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 1.5;
+    ctx.font = "11px system-ui"; ctx.setLineDash([]);
+    if (d.type === "pending") {
+      ctx.beginPath(); ctx.arc(x(d.i1), y(d.v1), 5, 0, Math.PI * 2); ctx.stroke();
+      continue;
+    }
+    if (d.type === "hline") {
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath(); ctx.moveTo(x(0), y(d.v1)); ctx.lineTo(x(d.i2 ?? d.i1), y(d.v1)); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillText(d.label || d.v1.toFixed(2), x(0) + 6, y(d.v1) - 5);
+      continue;
+    }
+    if (d.type === "text") {
+      ctx.fillText(d.label || "", x(d.i1) + 4, y(d.v1) - 6);
+      continue;
+    }
+    const x1 = x(d.i1), y1 = y(d.v1), x2 = x(d.i2), y2 = y(d.v2);
+    if (d.type === "trend") {
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+      [ [x1, y1], [x2, y2] ].forEach(([px, py]) => {
+        ctx.beginPath(); ctx.arc(px, py, 3.5, 0, Math.PI * 2); ctx.fill();
+      });
+    } else if (d.type === "rect") {
+      ctx.fillStyle = "rgba(247,120,186,.14)";
+      ctx.fillRect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1));
+      ctx.strokeStyle = col; ctx.strokeRect(Math.min(x1, x2), Math.min(y1, y2),
+                                            Math.abs(x2 - x1), Math.abs(y2 - y1));
+    } else if (d.type === "fib") {
+      for (const r of FIB_LEVELS) {
+        const v = d.v1 + (d.v2 - d.v1) * r, yy = y(v);
+        ctx.globalAlpha = r === 0 || r === 1 ? 1 : 0.75;
+        ctx.beginPath(); ctx.moveTo(x1, yy); ctx.lineTo(x2, yy); ctx.stroke();
+        ctx.fillText(`${(r * 100).toFixed(1)}% · ${v.toFixed(2)}`, x2 + 5, yy + 4);
+      }
+      ctx.globalAlpha = 1;
+    } else if (d.type === "measure") {
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+      ctx.setLineDash([]);
+      const dv = d.v2 - d.v1, pct = d.v1 ? (dv / d.v1) * 100 : 0;
+      ctx.fillStyle = "#e6edf3";
+      ctx.fillText(`${dv >= 0 ? "+" : ""}${dv.toFixed(2)} (${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%) · ${Math.abs(d.i2 - d.i1)} bars`,
+                   Math.min(x1, x2) + 4, Math.min(y1, y2) - 6);
+    }
+  }
+}
+
+function _invertY(min, max, useLog, mainBottom) {
+  const span = max - min || 1;
+  return (py) => {
+    const f = 1 - (py - PAD.t) / Math.max(1, mainBottom - PAD.t);
+    return useLog && min > 0 ? min * Math.pow(max / min, f) : min + f * span;
+  };
+}
+
 function _smaMinMax(seriesValues, smaLines) {
   const vals = [...seriesValues];
   (smaLines || []).forEach((l) => l.values.forEach((v) => { if (v != null) vals.push(v); }));
@@ -207,7 +270,9 @@ function payoffBreakevens(legs, lo, hi) {
   return roots;
 }
 
-function drawChart(canvas, series, onHover, forecast, smaLines, fan, markers, logScale) {
+function drawChart(canvas, series, onHover, forecast, smaLines, fan, markers, logScale, drawings) {
+  const draws = canvas._drawings || drawings || [];
+  canvas._drawings = draws;
   const ctx = canvas.getContext("2d");
   const W = canvas.width, H = canvas.height;
   const values = series.map((p) => p.close);
@@ -230,6 +295,11 @@ function drawChart(canvas, series, onHover, forecast, smaLines, fan, markers, lo
     : (v) => PAD.t + (1 - (v - min) / span) * (mainBottom - PAD.t);
   const up = values[values.length - 1] >= values[0];
   const color = up ? "#2ea043" : "#da3633";
+  canvas._chartScale = {
+    count: all.length,
+    invertX: (px) => ((px - PAD.l) / (W - PAD.l - PAD.r)) * (all.length - 1),
+    invertY: _invertY(min, max, useLog, mainBottom),
+  };
 
   ctx.clearRect(0, 0, W, H);
   _grid(ctx, W, H, min, max, y, useLog);
@@ -302,19 +372,23 @@ function drawChart(canvas, series, onHover, forecast, smaLines, fan, markers, lo
     ctx.setLineDash([]);
   });
 
+  _drawDrawings(ctx, x, y, draws);
+
   canvas.onmousemove = (e) => {
     const rect = canvas.getBoundingClientRect(), sx = (e.clientX - rect.left) * (W / rect.width);
     const i = Math.max(0, Math.min(values.length - 1,
       Math.round(((sx - PAD.l) / (W - PAD.l - PAD.r)) * (all.length - 1))));
-    drawChart(canvas, series, onHover, fc, smaLines, fan, markers, useLog);
+    drawChart(canvas, series, onHover, fc, smaLines, fan, markers, useLog, draws);
     ctx.beginPath(); ctx.arc(x(i), y(values[i]), 4, 0, Math.PI * 2);
     ctx.fillStyle = color; ctx.fill();
     onHover && onHover(series[i]);
   };
-  canvas.onmouseleave = () => { drawChart(canvas, series, null, fc, smaLines, fan, markers, useLog); onHover && onHover(null); };
+  canvas.onmouseleave = () => { drawChart(canvas, series, null, fc, smaLines, fan, markers, useLog, draws); onHover && onHover(null); };
 }
 
-function drawCandles(canvas, series, onHover, smaLines, markers, logScale) {
+function drawCandles(canvas, series, onHover, smaLines, markers, logScale, drawings) {
+  const draws = canvas._drawings || drawings || [];
+  canvas._drawings = draws;
   const ctx = canvas.getContext("2d");
   const W = canvas.width, H = canvas.height;
   const lows = series.map((p) => p.low), highs = series.map((p) => p.high);
@@ -331,6 +405,11 @@ function drawCandles(canvas, series, onHover, smaLines, markers, logScale) {
         / (Math.log10(max) - Math.log10(min))) * (mainBottom - PAD.t)
     : (v) => PAD.t + (1 - (v - min) / span) * (mainBottom - PAD.t);
   const bodyW = Math.max(1, slot * 0.65);
+  canvas._chartScale = {
+    count: series.length,
+    invertX: (px) => (px - PAD.l) / slot - 0.5,
+    invertY: _invertY(min, max, useLog, mainBottom),
+  };
 
   ctx.clearRect(0, 0, W, H);
   _grid(ctx, W, H, min, max, y, useLog);
@@ -360,13 +439,15 @@ function drawCandles(canvas, series, onHover, smaLines, markers, logScale) {
     _drawVolume(ctx, series, x, bodyW, mainBottom + 8, H - PAD.b);
   }
 
+  _drawDrawings(ctx, x, y, draws);
+
   canvas.onmousemove = (e) => {
     const rect = canvas.getBoundingClientRect(), sx = (e.clientX - rect.left) * (W / rect.width);
     const i = Math.max(0, Math.min(series.length - 1, Math.floor((sx - PAD.l) / slot)));
-    drawCandles(canvas, series, onHover, smaLines, markers, useLog);
+    drawCandles(canvas, series, onHover, smaLines, markers, useLog, draws);
     ctx.beginPath(); ctx.arc(x(i), y(series[i].close), 4, 0, Math.PI * 2);
     ctx.fillStyle = "#e6edf3"; ctx.fill();
     onHover && onHover(series[i]);
   };
-  canvas.onmouseleave = () => { drawCandles(canvas, series, null, smaLines, markers, useLog); onHover && onHover(null); };
+  canvas.onmouseleave = () => { drawCandles(canvas, series, null, smaLines, markers, useLog, draws); onHover && onHover(null); };
 }

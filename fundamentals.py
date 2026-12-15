@@ -492,6 +492,18 @@ def max_pain_strike(calls, puts):
     return best
 
 
+def fetch_index_options_chain(name, expiry=None):
+    """Options chain for an index (NIFTY/BANKNIFTY/SENSEX/SPX/...).
+    Returns {} when the name is unknown or the provider lists no options
+    (best-effort: Yahoo index options are incomplete for some indices)."""
+    from realdata import INDEX_OPTIONS
+
+    spec = INDEX_OPTIONS.get((name or "").upper())
+    if not spec:
+        return {}
+    return fetch_options_chain({name.upper(): spec["currency"]}, expiry=expiry)
+
+
 def fetch_options_chain(symbol_currency, expiry=None):
     """Full (near-ATM) call/put chains for the nearest expiry (or given).
     {symbol: currency} -> {symbol: {expiry, expiries, current_price,

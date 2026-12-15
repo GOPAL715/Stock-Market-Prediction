@@ -10,6 +10,8 @@ async function run() {
   const params = new URLSearchParams(new FormData(document.querySelector("#screenerForm")));
   for (const [k, v] of [...params.entries()]) if (v === "") params.delete(k);
   history.replaceState(null, "", params.toString() ? `?${params}` : location.pathname);
+  const csvParams = new URLSearchParams(params); csvParams.set("format", "csv");
+  document.querySelector("#csvExport").href = `/api/screener?${csvParams}`;
   const data = await (await fetch(`/api/screener?${params}`)).json();
   if (data.error) {
     document.querySelector("#count").textContent = data.error;

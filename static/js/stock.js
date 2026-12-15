@@ -5,6 +5,10 @@ const fmt = (n, cur) =>
 const sign = (n) => (n >= 0 ? "+" : "") + n.toFixed(2);
 let range = "1M", quote = null, forecastPath = [], fanData = [], earnDaysTo = null, divDaysTo = null, earnDates = [], earnTickColors = {}, replayIdx = null, customExpr = null;
 let chartType = "line";
+let drawings = [];
+try { drawings = JSON.parse(localStorage.getItem(`drawings:${symbol}`) || "[]"); } catch { drawings = []; }
+let drawTool = null, pendingPt = null, mousePt = null;
+let curSeries = [], lastChartArgs = null;
 let lastChain = null, sbLegs = [];
 
 function smaValues(closes, period) {
@@ -191,8 +195,11 @@ async function loadChart() {
   const dateIdx = new Map(series.map((p, i) => [p.date, i]));
   const pastTicks = earnDates.filter((d) => dateIdx.has(d))
     .map((d) => ({ index: dateIdx.get(d), tick: true, color: earnTickColors[d] || "#f85149" }));
+  curSeries = series;
   if (chartType === "candles") {
-    drawCandles(canvas, series, hover, smaLines, pastTicks, logScale);
+    lastChartArgs = { kind: "candles", series, hover, smaLines, pastTicks, logScale };
+    canvas._drawings = resolvedDrawings(series);
+    drawCandles(canvas, series, hover, smaLines, pastTicks, logScale, canvas._drawings);
   } else {
     const fc = (range === "1D" || replayActive) ? null : forecastPath.slice(0, 30);
     const fan = (range !== "1D" && !replayActive && document.querySelector("#fanToggle")?.checked)
@@ -202,7 +209,9 @@ async function loadChart() {
       markers.push({ index: series.length + Math.min(earnDaysTo, fc.length), label: `earnings ${earnDaysTo}d`, color: "#f85149" });
     if (fc && divDaysTo != null && divDaysTo >= 0)
       markers.push({ index: series.length + Math.min(divDaysTo, fc.length), label: `ex-div ${divDaysTo}d`, color: "#58a6ff" });
-    drawChart(canvas, series, hover, fc, smaLines, fan, markers, logScale);
+    lastChartArgs = { kind: "line", series, hover, fc, smaLines, fan, markers, logScale };
+    canvas._drawings = resolvedDrawings(series);
+    drawChart(canvas, series, hover, fc, smaLines, fan, markers, logScale, canvas._drawings);
   }
   const rsiCanvas = document.querySelector("#rsiChart");
   const showRsi = document.querySelector("#indRsiToggle")?.checked;
@@ -248,6 +257,106 @@ async function loadChart() {
       [Math.min(0, ...vals), Math.max(...vals)]);
   }
 }
+function resolvedDrawings(series, extra) {
+  const idx = new Map(series.map((p, i) => [p.date, i]));
+  const out = drawings.filter((d) => idx.has(d.d1)).map((d) => ({
+    type: d.type, i1: idx.get(d.d1), v1: d.v1,
+    i2: d.d2 && idx.has(d.d2) ? idx.get(d.d2) : series.length - 1,
+    v2: d.v2, label: d.label,
+  }));
+  if (extra) out.push(extra);
+  return out;
+}
+
+function previewDrawing() {
+  if (!pendingPt) return null;
+  if (mousePt) return { type: drawTool, i1: pendingPt.i, v1: pendingPt.v, i2: mousePt.i, v2: mousePt.v };
+  return { type: "pending", i1: pendingPt.i, v1: pendingPt.v };
+}
+
+function redrawChart() {
+  if (!lastChartArgs || !curSeries.length) return;
+  const canvas = document.querySelector("#chart");
+  canvas._drawings = resolvedDrawings(curSeries, previewDrawing());
+  const a = lastChartArgs;
+  if (a.kind === "candles") drawCandles(canvas, a.series, a.hover, a.smaLines, a.pastTicks, a.logScale, canvas._drawings);
+  else drawChart(canvas, a.series, a.hover, a.fc, a.smaLines, a.fan, a.markers, a.logScale, canvas._drawings);
+}
+
+function saveDrawings() {
+  try { localStorage.setItem(`drawings:${symbol}`, JSON.stringify(drawings)); } catch { /* private mode */ }
+  const el = document.querySelector("#drawMsg");
+  if (el && !drawTool) el.textContent = drawings.length ? `${drawings.length} drawing(s) saved on this device.` : "";
+}
+
+function eventToPoint(e) {
+  const canvas = document.querySelector("#chart");
+  const sc = canvas._chartScale;
+  if (!sc || !curSeries.length) return null;
+  const r = canvas.getBoundingClientRect();
+  const sx = (e.clientX - r.left) * (canvas.width / r.width);
+  const sy = (e.clientY - r.top) * (canvas.height / r.height);
+  const i = Math.max(0, Math.min(curSeries.length - 1, Math.round(sc.invertX(sx))));
+  return { i, date: curSeries[i].date, v: sc.invertY(sy) };
+}
+
+document.querySelectorAll("[data-draw]").forEach((b) => b.addEventListener("click", () => {
+  drawTool = drawTool === b.dataset.draw ? null : b.dataset.draw;
+  pendingPt = null; mousePt = null;
+  document.querySelectorAll("[data-draw]").forEach((x) =>
+    x.classList.toggle("active", x.dataset.draw === drawTool));
+  const msg = document.querySelector("#drawMsg");
+  const two = ["trend", "fib", "rect", "measure"].includes(drawTool);
+  msg.textContent = drawTool
+    ? (two ? `${drawTool}: click two points on the chart.` : `${drawTool}: click on the chart.`)
+    : "";
+  redrawChart();
+}));
+document.querySelector("#drawUndo")?.addEventListener("click", () => {
+  drawings.pop(); pendingPt = null; saveDrawings(); redrawChart();
+});
+document.querySelector("#drawClear")?.addEventListener("click", () => {
+  drawings = []; pendingPt = null; saveDrawings(); redrawChart();
+});
+document.querySelector("#drawAlert")?.addEventListener("click", async () => {
+  const msg = document.querySelector("#drawMsg");
+  const line = [...drawings].reverse().find((d) => d.v1 != null);
+  if (!line || !quote) { msg.textContent = "Draw a horizontal/trend line first."; return; }
+  const condition = quote.price < line.v1 ? "above" : "below";
+  const res = await fetch("/api/alerts", { method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ symbol, condition, target_price: line.v1 }) });
+  const body = await res.json();
+  msg.textContent = res.ok
+    ? `Alert created: ${condition} ${fmt(line.v1, quote.currency)}.`
+    : (body.error || "Could not create alert.");
+});
+const _chartCanvas = document.querySelector("#chart");
+_chartCanvas.addEventListener("pointerdown", (e) => {
+  if (!drawTool) return;
+  const pt = eventToPoint(e);
+  if (!pt) return;
+  if (drawTool === "hline") {
+    drawings.push({ type: "hline", d1: pt.date, v1: pt.v });
+    saveDrawings(); redrawChart();
+  } else if (drawTool === "text") {
+    const label = prompt("Label text:");
+    if (label) drawings.push({ type: "text", d1: pt.date, v1: pt.v, label });
+    saveDrawings(); redrawChart();
+  } else if (!pendingPt) {
+    pendingPt = pt; mousePt = null; redrawChart();
+  } else {
+    drawings.push({ type: drawTool, d1: pendingPt.date, v1: pendingPt.v, d2: pt.date, v2: pt.v });
+    pendingPt = null; mousePt = null;
+    saveDrawings(); redrawChart();
+  }
+});
+_chartCanvas.addEventListener("pointermove", (e) => {
+  if (!pendingPt) return;
+  mousePt = eventToPoint(e);
+  if (mousePt) redrawChart();
+});
+
 document.querySelectorAll("[data-chart]").forEach((b) => b.addEventListener("click", () => {
   chartType = b.dataset.chart;
   document.querySelectorAll("[data-chart]").forEach((x) =>
@@ -439,7 +548,7 @@ function renderBtStats(bt) {
 
 async function loadBacktest() {
   const data = Object.fromEntries(new FormData(document.querySelector("#backtestForm")));
-  const res = await fetch(`/api/stocks/${symbol}/backtest?fast=${data.fast}&slow=${data.slow}&fee=${data.fee}&strategy=${data.strategy || "sma"}&slippage=${data.slippage ?? 0}&entry=${encodeURIComponent(data.entry || "")}&exit=${encodeURIComponent(data.exit || "")}`);
+  const res = await fetch(`/api/stocks/${symbol}/backtest?fast=${data.fast}&slow=${data.slow}&fee=${data.fee}&strategy=${data.strategy || "sma"}&slippage=${data.slippage ?? 0}&entry=${encodeURIComponent(data.entry || "")}&exit=${encodeURIComponent(data.exit || "")}&short=${data.short ? 1 : 0}&pyramid=${data.pyramid ? 1 : 0}`);
   const bt = await res.json();
   if (!res.ok) { document.querySelector("#backtestStats").innerHTML = `<p class="down">${bt.error}</p>`; return; }
   renderBtStats(bt);
@@ -449,7 +558,7 @@ async function loadBacktest() {
 document.querySelector("#intraBtBtn").addEventListener("click", async () => {
   const data = Object.fromEntries(new FormData(document.querySelector("#backtestForm")));
   const interval = document.querySelector("#intraInterval").value;
-  const res = await fetch(`/api/stocks/${symbol}/backtest/intraday?interval=${interval}&days=5&fast=${data.fast}&slow=${data.slow}&fee=${data.fee}&strategy=${data.strategy || "sma"}&slippage=${data.slippage ?? 0}&entry=${encodeURIComponent(data.entry || "")}&exit=${encodeURIComponent(data.exit || "")}`);
+  const res = await fetch(`/api/stocks/${symbol}/backtest/intraday?interval=${interval}&days=5&fast=${data.fast}&slow=${data.slow}&fee=${data.fee}&strategy=${data.strategy || "sma"}&slippage=${data.slippage ?? 0}&entry=${encodeURIComponent(data.entry || "")}&exit=${encodeURIComponent(data.exit || "")}&short=${data.short ? 1 : 0}&pyramid=${data.pyramid ? 1 : 0}`);
   const bt = await res.json();
   const stats = document.querySelector("#backtestStats");
   if (!res.ok) { stats.innerHTML = `<p class="down">${bt.error}</p>`; return; }

@@ -26,6 +26,16 @@ class TestScreenerApi(unittest.TestCase):
         changes = [r["change_pct"] for r in data["results"]]
         self.assertEqual(changes, sorted(changes, reverse=True))
 
+    def test_csv_export(self):
+        res = self.get("format=csv")
+        self.assertEqual(res.status_code, 200)
+        self.assertIn("text/csv", res.content_type)
+        lines = res.get_data(as_text=True).strip().splitlines()
+        self.assertGreater(len(lines), 10)
+        self.assertIn("symbol", lines[0])
+        self.assertIn("change_pct", lines[0])
+        self.assertIn("screener.csv", res.headers.get("Content-Disposition", ""))
+
     def test_market_filter(self):
         data = self.get("market=IN").get_json()
         _m = MarketEngine()

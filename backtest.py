@@ -35,10 +35,13 @@ def _sma(closes, period):
 
 def _simulate(dated_closes, signal_at, start, fee_pct=0.1, initial=100.0,
               max_points=500, insufficient="Insufficient history",
-              slippage_pct=0.0):
-    """Run a long-only strategy: signal_at(i, position) is evaluated at
-    each close from `start` and executed at the NEXT close (no look-ahead).
-    Returns the shared result shape (callers add strategy parameters)."""
+              slippage_pct=0.0, allow_short=False, pyramiding=False):
+    """Run a strategy: signal_at(i, position) is evaluated at each close
+    from `start` and executed at the NEXT close (no look-ahead).
+    Long-only by default. allow_short lets sell signals open a short
+    (covered by the next buy); pyramiding lets repeated buy signals add
+    half-cash tranches to a long. Returns the shared result shape
+    (callers add strategy parameters)."""
     if slippage_pct < 0:
         raise ValueError("slippage_pct must be >= 0")
     dates = [d for d, _ in dated_closes]
@@ -54,35 +57,54 @@ def _simulate(dated_closes, signal_at, start, fee_pct=0.1, initial=100.0,
     bh_base = closes[start]
     for i in range(start, len(closes)):
         price = closes[i]
-        if pending == "buy" and not position:
+        if pending == "buy":
             exec_price = price * (1 + slippage_pct / 100)
-            shares = cash * (1 - fee_pct / 100) / exec_price
-            entry_cost = cash
-            cash = 0.0
-            position = True
-            trades.append({"date": dates[i], "action": "buy",
-                           "price": round(exec_price, 2)})
-        elif pending == "sell" and position:
+            if shares < 0:  # cover short in full
+                cost = (-shares) * exec_price / max(1e-9, 1 - fee_pct / 100)
+                cash = entry_cost - cost
+                trades.append({"date": dates[i], "action": "buy",
+                               "price": round(exec_price, 2)})
+                if entry_cost > 0:
+                    closed_pnls.append((cash / entry_cost - 1) * 100)
+                shares, entry_cost = 0.0, 0.0
+            elif shares == 0 or pyramiding:
+                invest = cash * 0.5 if pyramiding else cash
+                if invest > 0:
+                    shares += invest * (1 - fee_pct / 100) / exec_price
+                    entry_cost += invest
+                    cash -= invest
+                    trades.append({"date": dates[i], "action": "buy",
+                                   "price": round(exec_price, 2)})
+        elif pending == "sell":
             exec_price = price * (1 - slippage_pct / 100)
-            cash = shares * exec_price * (1 - fee_pct / 100)
-            shares = 0.0
-            position = False
-            trades.append({"date": dates[i], "action": "sell",
-                           "price": round(exec_price, 2)})
-            if entry_cost > 0:
-                closed_pnls.append((cash / entry_cost - 1) * 100)
-                entry_cost = 0.0
+            if shares > 0:
+                cash += shares * exec_price * (1 - fee_pct / 100)
+                shares = 0.0
+                trades.append({"date": dates[i], "action": "sell",
+                               "price": round(exec_price, 2)})
+                if entry_cost > 0:
+                    closed_pnls.append((cash / entry_cost - 1) * 100)
+                    entry_cost = 0.0
+            elif shares == 0 and allow_short:
+                qty = cash * (1 - fee_pct / 100) / exec_price
+                if qty > 0:
+                    shares = -qty
+                    entry_cost = cash
+                    cash = 0.0
+                    trades.append({"date": dates[i], "action": "sell",
+                                   "price": round(exec_price, 2)})
+        position = shares > 0
         pending = None
         want = signal_at(i, position)
-        if want == "buy" and not position:
+        if want == "buy" and (shares <= 0 or pyramiding):
             pending = "buy"
-        elif want == "sell" and position:
+        elif want == "sell" and (shares > 0 or (shares == 0 and allow_short)):
             pending = "sell"
-        if position:
+        if shares != 0:
             exposed_bars += 1
         equity.append({
             "date": dates[i],
-            "value": round(cash + shares * price, 2),
+            "value": round(cash + shares * price + (entry_cost if shares < 0 else 0.0), 2),
             "buyhold": round(initial * price / bh_base, 2),
         })
 
@@ -596,7 +618,8 @@ def _to_bool_series(value, n):
 
 
 def custom_strategy(dated_closes, entry_expr, exit_expr="", fee_pct=0.1,
-                    initial=100.0, max_points=500, slippage_pct=0.0):
+                    initial=100.0, max_points=500, slippage_pct=0.0,
+                    allow_short=False, pyramiding=False):
     """Buy when entry_expr is true, sell when exit_expr is true (default:
     entry false), evaluated at close and executed next close. Expressions
     use fields close/open/high/low/volume (=close, no OHLCV in dated
@@ -613,14 +636,22 @@ def custom_strategy(dated_closes, entry_expr, exit_expr="", fee_pct=0.1,
         exit_ = [not e for e in entry]
 
     def signal_at(i, position):
+        if position and pyramiding and entry[i] and not exit_[i]:
+            return "buy"  # add a tranche to the long
         if position:
             return "sell" if exit_[i] else None
-        return "buy" if entry[i] else None
+        if entry[i]:
+            return "buy"  # open long, or cover a short
+        if allow_short and exit_[i]:
+            return "sell"  # open a short from flat
+        return None
 
     result = _simulate(dated_closes, signal_at, 1, fee_pct, initial,
                        max_points, "Insufficient history for custom strategy",
-                       slippage_pct=slippage_pct)
-    return {"strategy": "custom", "entry": entry_expr, "exit": exit_expr or "", **result}
+                       slippage_pct=slippage_pct, allow_short=allow_short,
+                       pyramiding=pyramiding)
+    return {"strategy": "custom", "entry": entry_expr, "exit": exit_expr or "",
+            "allow_short": allow_short, "pyramiding": pyramiding, **result}
 
 
 def _split_half(dated_closes, param_sets, runner, fee_pct=0.1, slippage_pct=0.0,

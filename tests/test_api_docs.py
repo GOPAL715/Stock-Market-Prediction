@@ -26,6 +26,7 @@ class TestRouteAudit(unittest.TestCase):
                    "/data-quality", "/correlations", "/leaderboards",
                    "/dividends", "/notifications", "/account", "/settings",
                    "/api-docs", "/planner", "/compare", "/earnings-calendar",
+                   "/indices/options",
                    "/offline", "/sw.js",
                    "/login", "/register", "/logout"}
 

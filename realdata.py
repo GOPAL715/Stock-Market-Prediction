@@ -131,10 +131,23 @@ class PriceCache:
 # Post-demerger renames on Yahoo (app symbol stays the familiar one).
 YAHOO_OVERRIDES = {"TATAMOTORS": "TMPV.NS"}  # Tata Motors Passenger Vehicles
 
+# Index -> Yahoo ticker (index options where Yahoo lists them; best-effort).
+INDEX_OPTIONS = {
+    "NIFTY": {"yahoo": "^NSEI", "currency": "INR", "name": "NIFTY 50"},
+    "BANKNIFTY": {"yahoo": "^NSEBANK", "currency": "INR", "name": "NIFTY Bank"},
+    "FINNIFTY": {"yahoo": "^CNXFIN", "currency": "INR",
+                 "name": "NIFTY Financial Services"},
+    "SENSEX": {"yahoo": "^BSESN", "currency": "INR", "name": "BSE SENSEX"},
+    "SPX": {"yahoo": "^GSPC", "currency": "USD", "name": "S&P 500"},
+    "NDX": {"yahoo": "^IXIC", "currency": "USD", "name": "Nasdaq Composite"},
+}
+
 
 def yahoo_symbol(symbol, currency):
     if symbol in YAHOO_OVERRIDES:
         return YAHOO_OVERRIDES[symbol]
+    if symbol in INDEX_OPTIONS:
+        return INDEX_OPTIONS[symbol]["yahoo"]
     return f"{symbol}.NS" if currency == "INR" else symbol
 
 
