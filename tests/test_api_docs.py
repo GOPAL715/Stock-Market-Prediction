@@ -22,7 +22,7 @@ class TestApiDocs(unittest.TestCase):
 class TestRouteAudit(unittest.TestCase):
     # Page routes intentionally not in the JSON API inventory.
     PAGE_ROUTES = {"/", "/stock/<symbol>", "/portfolio", "/predictions",
-                   "/screener", "/accuracy", "/alerts", "/digest",
+                   "/screener", "/accuracy", "/alerts", "/digest", "/learn",
                    "/data-quality", "/correlations", "/leaderboards",
                    "/dividends", "/notifications", "/account", "/settings",
                    "/api-docs", "/planner", "/compare", "/earnings-calendar",

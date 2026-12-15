@@ -540,8 +540,12 @@ def eval_strategy_expr(expr, fields):
             A, B = as_arr(args[0]), as_arr(args[1])
             out = []
             for i in range(n):
-                if i == 0 or A[i] is None or B[i] is None or A[i - 1] is None or B[i - 1] is None:
+                if A[i] is None or B[i] is None:
                     out.append(None)
+                elif i == 0 or A[i - 1] is None or B[i - 1] is None:
+                    # First valid pair: a cross that happened during warmup
+                    # (e.g. slow SMA's first bars) counts at this bar.
+                    out.append(A[i] > B[i] if name == "crossover" else A[i] < B[i])
                 elif name == "crossover":
                     out.append(A[i] > B[i] and A[i - 1] <= B[i - 1])
                 else:
