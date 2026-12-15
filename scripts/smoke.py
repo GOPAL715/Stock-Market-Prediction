@@ -84,6 +84,10 @@ def main():
           and lim.get("commission_per_share") == 0.05)
     check("unknown index 404",
           c.get("/api/indices/FOO/options/chain").status_code == 404)
+    fast_scr = c.get("/api/screener?fast=1&sector=Technology").get_json()
+    check("fast screener", fast_scr.get("fast") is True
+          and fast_scr["count"] >= 1
+          and "predicted_price" not in fast_scr["results"][0])
     scr_csv = c.get("/api/screener?sector=Technology&format=csv")
     check("screener csv export", scr_csv.status_code == 200
           and "symbol" in scr_csv.get_data(as_text=True).splitlines()[0])

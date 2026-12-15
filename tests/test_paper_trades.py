@@ -36,6 +36,58 @@ class TestPaperTrades(unittest.TestCase):
         self.assertEqual(pos["AAPL"]["fifo_realized_pnl"], 250.0)
         self.assertEqual(data["fifo_realized_by_currency"]["USD"], 450.0)
 
+    def test_split_adjusted_pnl(self):
+        from tracking import paper_summary
+
+        trades = [
+            {"symbol": "AAPL", "side": "buy", "qty": 10, "price": 400,
+             "created_at": "2020-01-01"},
+            {"symbol": "AAPL", "side": "sell", "qty": 40, "price": 110,
+             "created_at": "2020-09-01"}]
+        ca = {"AAPL": {"splits": [{"date": "2020-08-28", "ratio": 4.0}],
+                       "dividends": []}}
+        s = paper_summary(trades, {"AAPL": {"price": 110, "currency": "USD"}},
+                          corp_actions=ca)
+        pos = s["positions"][0]
+        # Pre-split lot restated to 40 @ 100 -> realized (110-100)*40.
+        self.assertEqual(pos["realized_pnl"], 400.0)
+        self.assertEqual(pos["qty"], 0)
+
+    def test_dividend_cash_accrues(self):
+        from tracking import paper_summary
+
+        ca = {"AAPL": {"splits": [],
+                       "dividends": [{"date": "2026-02-01", "amount": 0.5}]}}
+        long_trades = [{"symbol": "AAPL", "side": "buy", "qty": 10, "price": 100,
+                        "created_at": "2026-01-01"}]
+        s = paper_summary(long_trades, {"AAPL": {"price": 100, "currency": "USD"}},
+                          corp_actions=ca)
+        self.assertEqual(s["positions"][0]["dividends_cash"], 5.0)
+        self.assertEqual(s["dividends_by_currency"]["USD"], 5.0)
+        short_trades = [{"symbol": "AAPL", "side": "sell", "qty": 10, "price": 100,
+                         "created_at": "2026-01-01"}]
+        s2 = paper_summary(short_trades, {"AAPL": {"price": 100, "currency": "USD"}},
+                           corp_actions=ca)
+        self.assertEqual(s2["positions"][0]["dividends_cash"], -5.0)
+
+    def test_endpoint_dividends_cash(self):
+        def fake_ca(sc):
+            return {"AAPL": {"dividends": [{"date": "2999-01-01", "amount": 0.5}],
+                             "splits": []}}
+
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        client = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                            auth_required=False,
+                            corp_actions_fetcher=fake_ca).test_client()
+        client.get("/api/stocks/AAPL/corporate-actions")  # cache actions
+        self.assertEqual(client.post("/api/paper-trades", json={
+            "symbol": "AAPL", "side": "buy", "qty": 10, "price": 100}).status_code, 201)
+        data = client.get("/api/paper-trades").get_json()
+        pos = {p["symbol"]: p for p in data["positions"]}
+        self.assertEqual(pos["AAPL"]["dividends_cash"], 5.0)
+        self.assertEqual(data["dividends_by_currency"]["USD"], 5.0)
+
     def test_validation_and_delete(self):
         self.assertEqual(self.add(symbol="NOPE", side="buy", qty=1).status_code, 400)
         self.assertEqual(self.add(symbol="AAPL", side="hold", qty=1).status_code, 400)

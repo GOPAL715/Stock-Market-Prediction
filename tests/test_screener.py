@@ -36,6 +36,21 @@ class TestScreenerApi(unittest.TestCase):
         self.assertIn("change_pct", lines[0])
         self.assertIn("screener.csv", res.headers.get("Content-Disposition", ""))
 
+    def test_fast_mode(self):
+        data = self.get("fast=1&market=IN").get_json()
+        self.assertTrue(data["fast"])
+        self.assertGreater(data["count"], 0)
+        self.assertTrue(all(r["country"] == "IN" for r in data["results"]))
+        row = data["results"][0]
+        self.assertIn("price", row)
+        self.assertIn("change_pct", row)
+        self.assertNotIn("predicted_price", row)
+        self.assertEqual(self.get("fast=1&market=XX").status_code, 400)
+        self.assertEqual(self.get("fast=1&sort=pe_ratio").status_code, 400)
+        by_price = self.get("fast=1&sort=price&order=asc").get_json()["results"]
+        prices = [r["price"] for r in by_price]
+        self.assertEqual(prices, sorted(prices))
+
     def test_market_filter(self):
         data = self.get("market=IN").get_json()
         _m = MarketEngine()

@@ -7,7 +7,7 @@ falling back to simulated prices per symbol if a fetch fails. Set
 `STOCK_MARKET_MODE=simulated` for fully offline simulated data, or
 `STOCK_MARKET_MODE=real` to require live data.
 
-## Release v1.47
+## Release v1.48
 
 Complete stock platform: real US/India market data (Yahoo Finance, cached
 with simulated fallback), calibrated ensemble forecasts (v6: per-horizon
@@ -31,7 +31,14 @@ structure/skew/max-pain, per-symbol model accuracy and interval
 calibration, historical EPS surprises vs reactions, sentiment-swing
 and IV-jump digest notifications, and backtest slippage + win/loss
 trade statistics.
-Verified by automated tests and `scripts/smoke.py`. v1.47 is scripting and
+Verified by automated tests and `scripts/smoke.py`. v1.48 completes the
+A→E program: paper-trade P&L is now corporate-action aware (pre-split lots
+restated to post-split shares; dividend cash accrues for shares held before
+each ex-date, shorts owe it), the screener gains a sub-second quotes-only
+fast mode (`?fast=1`), and a split-half A/B experiment tested per-horizon
+interval recalibration against the current 0.9 scale (verdict in
+`scripts/ab_interval_recalibration.py`; no model change shipped unless it
+won on identical origins). v1.47 is scripting and
 options intelligence: DSL v2 adds `stoch/macd/atr` series functions and
 multi-statement scripts (`fast = sma(...)` … `entry:`/`exit:` lines),
 strategy alerts notify on each new buy/sell trade a custom strategy

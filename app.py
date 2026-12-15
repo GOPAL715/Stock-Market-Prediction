@@ -2715,6 +2715,30 @@ def create_app(db_path=None, market=None, start_live=True,
     # -- API: screener ---------------------------------------------------------
     @app.get("/api/screener")
     def api_screener():
+        if str(request.args.get("fast", "")).lower() in ("1", "true", "on"):
+            # Quotes-only screen: no forecasts computed (sub-second even
+            # cold over 3k+ symbols). Subset of full-screener params.
+            _mf = request.args.get("market", "ALL").upper()
+            if _mf not in {"ALL", "US", "IN"}:
+                return jsonify(error="market must be ALL, US or IN"), 400
+            _sector = request.args.get("sector", "any").lower()
+            if _sector != "any" and _sector not in {s.lower() for s in market.sectors()}:
+                return jsonify(error=f"sector must be any or one of {market.sectors()}"), 400
+            _sort = request.args.get("sort", "change_pct")
+            if _sort not in {"change_pct", "change", "price", "name", "symbol", "volume"}:
+                return jsonify(error="fast sort must be change_pct, change, price, name, symbol or volume"), 400
+            _rows = market.list_all(query=request.args.get("q", ""), sort=_sort,
+                                    order=request.args.get("order", "desc"),
+                                    market=_mf)
+            if _sector != "any":
+                _rows = [r for r in _rows if r["sector"].lower() == _sector]
+            _fields = ("symbol", "name", "sector", "country", "market",
+                       "currency", "price", "change_pct", "change", "volume",
+                       "open", "high", "low", "real", "data_source")
+            _fast_rows = [{k: r.get(k) for k in _fields} for r in _rows]
+            return jsonify(fast=True, market=_mf, count=len(_fast_rows),
+                           results=_fast_rows)
+
         def num(name):
             raw = request.args.get(name)
             if raw in (None, ""):
@@ -5177,7 +5201,13 @@ def create_app(db_path=None, market=None, start_live=True,
     @app.get("/api/paper-trades")
     def api_paper_trades():
         trades = store.paper_trades(current_user_id())
-        summary = paper_summary(trades, _paper_prices({t["symbol"] for t in trades}))
+        _cas = {}
+        for _s in {t["symbol"] for t in trades}:
+            _ca = fundamentals_cache.corp_actions(_s)
+            if _ca:
+                _cas[_s] = _ca
+        summary = paper_summary(trades, _paper_prices({t["symbol"] for t in trades}),
+                                corp_actions=_cas)
         return jsonify(trades=trades, **summary)
 
     @app.post("/api/paper-trades")
