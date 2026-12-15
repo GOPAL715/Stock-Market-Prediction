@@ -3,9 +3,9 @@ import unittest
 from datetime import date, timedelta
 
 from app import create_app
-from backtest import (bollinger_breakout, macd_strategy, optimize_bollinger,
-                      optimize_macd, optimize_rsi, optimize_sma,
-                      rsi_mean_reversion, sma_crossover)
+from backtest import (bollinger_breakout, custom_strategy, macd_strategy,
+                      optimize_bollinger, optimize_macd, optimize_rsi,
+                      optimize_sma, rsi_mean_reversion, sma_crossover)
 from market import MarketEngine
 
 
@@ -211,6 +211,35 @@ class TestDrawdownDuration(unittest.TestCase):
         self.assertGreaterEqual(out["max_drawdown_pct"], -0.01)
 
 
+class TestCustomStrategy(unittest.TestCase):
+    def test_crossover_entry_exit(self):
+        prices = series(list(range(100, 200)) + list(range(199, 120, -1)))
+        out = custom_strategy(
+            prices,
+            "crossover(sma(close, 5), sma(close, 20))",
+            "crossunder(sma(close, 5), sma(close, 20))",
+            fee_pct=0.1)
+        self.assertEqual(out["strategy"], "custom")
+        actions = [t["action"] for t in out["trades"]]
+        self.assertTrue(actions)
+        self.assertEqual(actions[0], "buy")
+        self.assertGreaterEqual(out["closed_trades"], 1)
+        for prev, cur in zip(actions, actions[1:]):
+            self.assertNotEqual(prev, cur)
+
+    def test_rsi_entry_and_default_exit(self):
+        prices = series(list(range(200, 140, -1)) + list(range(141, 220)))
+        out = custom_strategy(prices, "rsi(close, 14) < 30", "", fee_pct=0.0)
+        self.assertEqual(out["strategy"], "custom")
+        self.assertIn("final_value", out)
+
+    def test_invalid_expressions_raise(self):
+        prices = series(range(100, 200))
+        for bad in ("", "bogus > 1", "sma(close, 0) > 1", "close >>", "foo(close) > 1"):
+            with self.assertRaises(ValueError, msg=bad):
+                custom_strategy(prices, bad, "", fee_pct=0.0)
+
+
 class TestStrategyOptimizers(unittest.TestCase):
     def test_rsi_macd_bollinger_grids(self):
         prices = series(range(100, 700))
@@ -289,6 +318,17 @@ class TestBacktestApi(unittest.TestCase):
             "/api/stocks/AAPL/backtest?strategy=bollinger&period=1").status_code, 400)
         self.assertEqual(self.client.get(
             "/api/stocks/AAPL/backtest?strategy=ichimoku").status_code, 400)
+        import urllib.parse as _up
+        cust = self.client.get(
+            "/api/stocks/AAPL/backtest?strategy=custom&entry="
+            + _up.quote("crossover(sma(close,5), sma(close,20))")
+            + "&exit=" + _up.quote("crossunder(sma(close,5), sma(close,20))")).get_json()
+        self.assertEqual(cust["strategy"], "custom")
+        self.assertIn("final_value", cust)
+        self.assertEqual(self.client.get(
+            "/api/stocks/AAPL/backtest?strategy=custom&entry=bogus > 1").status_code, 400)
+        self.assertEqual(self.client.get(
+            "/api/stocks/AAPL/backtest?strategy=custom").status_code, 400)
         slipped = self.client.get(
             "/api/stocks/AAPL/backtest?strategy=rsi&slippage=0.5").get_json()
         self.assertEqual(slipped["slippage_pct"], 0.5)
@@ -341,6 +381,42 @@ class TestIntradayBacktest(unittest.TestCase):
             "/api/stocks/AAPL/backtest/intraday?days=99").status_code, 400)
         self.assertEqual(self.client.get(
             "/api/stocks/NOPE/backtest/intraday").status_code, 404)
+
+
+class TestMonteCarlo(unittest.TestCase):
+    def test_trade_shuffle_percentiles(self):
+        import math as _math
+
+        prices = series([100 + 10 * _math.sin(i / 3) for i in range(300)])
+        out = custom_strategy(
+            prices, "crossover(sma(close,5), sma(close,20))",
+            "crossunder(sma(close,5), sma(close,20))", fee_pct=0.0)
+        if out["closed_trades"] >= 5:
+            self.assertIsNotNone(out["mc_final_p50"])
+            self.assertLessEqual(out["mc_final_p5"], out["mc_final_p50"])
+            self.assertLessEqual(out["mc_final_p50"], out["mc_final_p95"])
+        else:
+            self.assertIsNone(out["mc_final_p50"])
+
+
+class TestPortfolioRebalance(unittest.TestCase):
+    def test_rebalance_endpoint(self):
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        c = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                       auth_required=False).test_client()
+        self.assertEqual(c.get(
+            "/api/portfolio/rebalance-backtest?freq=weekly").status_code, 400)
+        empty = c.get("/api/portfolio/rebalance-backtest").get_json()
+        self.assertEqual(empty["by_currency"], {})
+        c.post("/api/portfolio", json={"symbol": "AAPL", "qty": 2, "buy_price": 100})
+        c.post("/api/portfolio", json={"symbol": "MSFT", "qty": 1, "buy_price": 100})
+        d = c.get("/api/portfolio/rebalance-backtest?freq=quarterly").get_json()
+        usd = d["by_currency"]["USD"]
+        self.assertEqual(d["freq"], "quarterly")
+        self.assertGreater(usd["n_rebalances"], 0)
+        self.assertGreater(usd["final_value"], 0)
+        self.assertIn("buyhold_return_pct", usd)
 
 
 class TestPortfolioBacktest(unittest.TestCase):
@@ -422,6 +498,18 @@ class TestPortfolioOptimize(unittest.TestCase):
                                           json={"strategy": "nope"}).status_code, 400)
         listed = self.client.get("/api/backtests").get_json()
         self.assertEqual({r["strategy"] for r in listed}, {"rsi", "macd"})
+        # Export/import round-trip.
+        macd_id = res.get_json()["id"]
+        exp = self.client.get(f"/api/backtests/{macd_id}/export").get_json()
+        self.assertEqual((exp["strategy"], exp["fast"], exp["slow"]), ("macd", 12, 26))
+        self.assertEqual(self.client.get(
+            "/api/backtests/9999/export").status_code, 404)
+        imp = self.client.post("/api/backtests/import", json={
+            "symbol": "AAPL", "strategy": "sma", "fast": 10, "slow": 30, "fee": 0.1})
+        self.assertEqual(imp.status_code, 201, imp.get_json())
+        self.assertEqual(imp.get_json()["strategy"], "sma")
+        self.assertEqual(self.client.post("/api/backtests/import", json={
+            "symbol": "NOPE", "strategy": "sma"}).status_code, 404)
 
 
 if __name__ == "__main__":

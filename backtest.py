@@ -111,6 +111,22 @@ def _simulate(dated_closes, signal_at, start, fee_pct=0.1, initial=100.0,
     final = equity[-1]["value"]
     wins = [p for p in closed_pnls if p > 0]
     losses = [p for p in closed_pnls if p < 0]
+    mc_p5 = mc_p50 = mc_p95 = None
+    if len(closed_pnls) >= 5:
+        import random as _random
+
+        _rng = _random.Random(42)
+        _mults = [1 + p / 100 for p in closed_pnls]
+        _finals = []
+        for _ in range(1000):
+            _v = initial
+            for _i in range(len(_mults)):
+                _v *= _mults[_rng.randrange(len(_mults))]
+            _finals.append(_v)
+        _finals.sort()
+        mc_p5 = round(_finals[50], 2)
+        mc_p50 = round(_finals[500], 2)
+        mc_p95 = round(_finals[950], 2)
     return {
         "fee_pct": fee_pct, "slippage_pct": slippage_pct, "initial": initial,
         "closed_trades": len(closed_pnls),
@@ -127,6 +143,7 @@ def _simulate(dated_closes, signal_at, start, fee_pct=0.1, initial=100.0,
         "exposure_pct": round(exposed_bars / max(1, len(dates) - start) * 100, 1),
         "sharpe_ratio": sharpe,
         "sortino_ratio": sortino,
+        "mc_final_p5": mc_p5, "mc_final_p50": mc_p50, "mc_final_p95": mc_p95,
         "cagr_pct": (round(((final / initial) ** (252 / (len(dates) - start)) - 1) * 100, 2)
                      if len(dates) - start >= 252 and final > 0 else None),
         "n_trades": len(trades),
@@ -284,6 +301,322 @@ def bollinger_breakout(dated_closes, period=20, mult=2.0, fee_pct=0.1,
                        max_points, "Insufficient history for this Bollinger period",
                        slippage_pct=slippage_pct)
     return {"strategy": "bollinger", "period": period, "mult": mult, **result}
+
+
+def eval_strategy_expr(expr, fields):
+    """Evaluate a strategy expression over per-bar field arrays.
+
+    Grammar: OR < AND < NOT < comparison < additive < multiplicative <
+    unary < atom. Fields: close/open/high/low/volume (lists). Functions:
+    sma(x,n), ema(x,n), rsi(x,n), highest(x,n), lowest(x,n), abs(x),
+    crossover(a,b), crossunder(a,b). Returns a list (or scalar)."""
+    import re as _re
+
+    text = (expr or "").strip()
+    if not text or len(text) > 500:
+        raise ValueError("expression must be 1..500 chars")
+    n = len(next(iter(fields.values()))) if fields else 0
+    toks = []
+    pos = 0
+    while pos < len(text):
+        m = _re.match(r"\s*(<=|>=|==|!=|<|>|\(|\)|,|\+|-|\*|/|-?\d+(?:\.\d+)?|[A-Za-z_][A-Za-z0-9_]*)", text[pos:])
+        if not m:
+            raise ValueError(f"unexpected character at {pos}")
+        tok = m.group(1)
+        pos += m.end()
+        if tok in ("<=", ">=", "==", "!=", "<", ">", "(", ")", ",", "+", "-", "*", "/"):
+            toks.append(tok)
+        elif _re.fullmatch(r"-?\d+(?:\.\d+)?", tok):
+            toks.append(("num", float(tok)))
+        else:
+            up = tok.upper()
+            toks.append(up if up in ("AND", "OR", "NOT") else ("id", tok.lower()))
+    # A '-' directly before a number was tokenized as part of the number when
+    # it follows an operator/open-paren/comma/start; a '-' after a value is
+    # binary minus. The regex above is greedy, so "a-1" tokenizes a, -1 ->
+    # normalize: if a num token is negative and previous token is a value
+    # (id/num/)'), treat as binary minus of its absolute value.
+    norm = []
+    for tk in toks:
+        if (isinstance(tk, tuple) and tk[0] == "num" and tk[1] < 0 and norm
+                and (norm[-1] == ")" or isinstance(norm[-1], tuple))):
+            norm.append("-")
+            norm.append(("num", -tk[1]))
+        else:
+            norm.append(tk)
+    toks = norm
+    state = {"i": 0}
+
+    def peek():
+        return toks[state["i"]] if state["i"] < len(toks) else None
+
+    def eat(kind=None):
+        tk = peek()
+        if tk is None:
+            raise ValueError("unexpected end of expression")
+        if kind is not None and tk != kind:
+            raise ValueError(f"expected {kind}, got {tk}")
+        state["i"] += 1
+        return tk
+
+    def as_arr(v):
+        return list(v) if isinstance(v, list) else [v] * n
+
+    def binop(a, b, f):
+        A, B = as_arr(a), as_arr(b)
+        out = []
+        for x, y in zip(A, B):
+            if x is None or y is None:
+                out.append(None)
+                continue
+            try:
+                r = f(x, y)
+            except Exception:
+                r = None
+            out.append(r if r is None or isinstance(r, bool) or (isinstance(r, (int, float)) and math.isfinite(r)) else None)
+        return out
+
+    def _truth(v):
+        if v is None:
+            return False
+        if isinstance(v, bool):
+            return v
+        if isinstance(v, (int, float)):
+            return v != 0
+        return bool(v)
+
+    def _sma_arr(vals, period):
+        out = [None] * len(vals)
+        for i in range(period - 1, len(vals)):
+            window = vals[i - period + 1:i + 1]
+            if any(v is None for v in window):
+                continue
+            out[i] = sum(window) / period
+        return out
+
+    def _ema_arr(vals, period):
+        kk = 2 / (period + 1)
+        out = [None] * len(vals)
+        seed, cnt, total = None, 0, 0.0
+        for i, v in enumerate(vals):
+            if v is None:
+                continue
+            if seed is None:
+                total += v
+                cnt += 1
+                if cnt == period:
+                    seed = total / period
+                    out[i] = seed
+            else:
+                seed = v * kk + seed * (1 - kk)
+                out[i] = seed
+        return out
+
+    def _rsi_arr(vals, period):
+        out = [None] * len(vals)
+        g = l = 0.0
+        cnt = 0
+        seeded = False
+        prev = None
+        for i, v in enumerate(vals):
+            if v is None or prev is None:
+                prev = v
+                continue
+            d = v - prev
+            prev = v
+            if not seeded:
+                g += max(d, 0.0)
+                l += max(-d, 0.0)
+                cnt += 1
+                if cnt == period:
+                    g /= period
+                    l /= period
+                    seeded = True
+                    out[i] = 100.0 if l == 0 else 100 - 100 / (1 + g / l)
+            else:
+                g = (g * (period - 1) + max(d, 0.0)) / period
+                l = (l * (period - 1) + max(-d, 0.0)) / period
+                out[i] = 100.0 if l == 0 else 100 - 100 / (1 + g / l)
+        return out
+
+    def _roll(vals, period, fn):
+        out = [None] * len(vals)
+        for i in range(period - 1, len(vals)):
+            window = vals[i - period + 1:i + 1]
+            if any(v is None for v in window):
+                continue
+            out[i] = fn(window)
+        return out
+
+    def parse_expr():
+        return parse_or()
+
+    def parse_or():
+        node = parse_and()
+        while peek() == "OR":
+            eat("OR")
+            rhs = parse_and()
+            node = binop(node, rhs, lambda a, b: _truth(a) or _truth(b))
+        return node
+
+    def parse_and():
+        node = parse_not()
+        while peek() == "AND":
+            eat("AND")
+            rhs = parse_not()
+            node = binop(node, rhs, lambda a, b: _truth(a) and _truth(b))
+        return node
+
+    def parse_not():
+        if peek() == "NOT":
+            eat("NOT")
+            return binop(parse_not(), False, lambda a, b: not _truth(a))
+        return parse_cmp()
+
+    def parse_cmp():
+        left = parse_add()
+        if peek() in ("<", "<=", ">", ">=", "==", "!="):
+            op = eat()
+            right = parse_add()
+            f = {"<": lambda a, b: a < b, "<=": lambda a, b: a <= b,
+                 ">": lambda a, b: a > b, ">=": lambda a, b: a >= b,
+                 "==": lambda a, b: a == b, "!=": lambda a, b: a != b}[op]
+            return binop(left, right, f)
+        return left
+
+    def parse_add():
+        node = parse_mul()
+        while peek() in ("+", "-"):
+            op = eat()
+            rhs = parse_mul()
+            node = binop(node, rhs, (lambda a, b: a + b) if op == "+" else (lambda a, b: a - b))
+        return node
+
+    def parse_mul():
+        node = parse_factor()
+        while peek() in ("*", "/"):
+            op = eat()
+            rhs = parse_factor()
+            node = binop(node, rhs, (lambda a, b: a * b) if op == "*" else (lambda a, b: a / b if b != 0 else None))
+        return node
+
+    def parse_factor():
+        tk = peek()
+        if tk is None:
+            raise ValueError("unexpected end of expression")
+        if tk == "-":
+            eat("-")
+            return binop(parse_factor(), -1, lambda a, b: a * b)
+        if tk == "(":
+            eat("(")
+            v = parse_expr()
+            eat(")")
+            return v
+        if isinstance(tk, tuple) and tk[0] == "num":
+            eat()
+            return tk[1]
+        if isinstance(tk, tuple) and tk[0] == "id":
+            eat()
+            name = tk[1]
+            if peek() == "(":
+                eat("(")
+                args = []
+                if peek() != ")":
+                    args.append(parse_expr())
+                    while peek() == ",":
+                        eat(",")
+                        args.append(parse_expr())
+                eat(")")
+                return _apply_fn(name, args)
+            if name not in fields:
+                raise ValueError(f"unknown field: {name}")
+            return fields[name]
+        raise ValueError(f"unexpected token: {tk}")
+
+    def _apply_fn(name, args):
+        if name in ("crossover", "crossunder"):
+            if len(args) != 2:
+                raise ValueError(f"{name} needs 2 arguments")
+            A, B = as_arr(args[0]), as_arr(args[1])
+            out = []
+            for i in range(n):
+                if i == 0 or A[i] is None or B[i] is None or A[i - 1] is None or B[i - 1] is None:
+                    out.append(None)
+                elif name == "crossover":
+                    out.append(A[i] > B[i] and A[i - 1] <= B[i - 1])
+                else:
+                    out.append(A[i] < B[i] and A[i - 1] >= B[i - 1])
+            return out
+        if not args or not isinstance(args[0], list):
+            raise ValueError(f"{name} needs a series argument")
+        arr = args[0]
+        if name == "abs":
+            return [None if v is None else abs(v) for v in arr]
+        if len(args) < 2 or not isinstance(args[1], (int, float)) or isinstance(args[1], bool):
+            raise ValueError(f"{name} needs a numeric period")
+        period = args[1]
+        if not float(period).is_integer() or not 1 <= period <= 500:
+            raise ValueError(f"{name} period must be an integer 1..500")
+        period = int(period)
+        if name == "sma":
+            return _sma_arr(arr, period)
+        if name == "ema":
+            return _ema_arr(arr, period)
+        if name == "rsi":
+            return _rsi_arr(arr, period)
+        if name == "highest":
+            return _roll(arr, period, max)
+        if name == "lowest":
+            return _roll(arr, period, min)
+        raise ValueError(f"unknown function: {name}")
+
+    result = parse_expr()
+    if state["i"] != len(toks):
+        raise ValueError("trailing characters in expression")
+    return result
+
+
+def _to_bool_series(value, n):
+    arr = list(value) if isinstance(value, list) else [value] * n
+    out = []
+    for v in arr:
+        if v is None:
+            out.append(False)
+        elif isinstance(v, bool):
+            out.append(v)
+        elif isinstance(v, (int, float)):
+            out.append(v != 0)
+        else:
+            out.append(bool(v))
+    return out
+
+
+def custom_strategy(dated_closes, entry_expr, exit_expr="", fee_pct=0.1,
+                    initial=100.0, max_points=500, slippage_pct=0.0):
+    """Buy when entry_expr is true, sell when exit_expr is true (default:
+    entry false), evaluated at close and executed next close. Expressions
+    use fields close/open/high/low/volume (=close, no OHLCV in dated
+    tuples) and sma/ema/rsi/highest/lowest/abs/crossover/crossunder."""
+    if not (entry_expr or "").strip():
+        raise ValueError("entry expression is required")
+    closes = [float(c) for _, c in dated_closes]
+    fields = {"close": closes, "open": list(closes), "high": list(closes),
+              "low": list(closes), "volume": [0.0] * len(closes)}
+    entry = _to_bool_series(eval_strategy_expr(entry_expr, fields), len(closes))
+    if (exit_expr or "").strip():
+        exit_ = _to_bool_series(eval_strategy_expr(exit_expr, fields), len(closes))
+    else:
+        exit_ = [not e for e in entry]
+
+    def signal_at(i, position):
+        if position:
+            return "sell" if exit_[i] else None
+        return "buy" if entry[i] else None
+
+    result = _simulate(dated_closes, signal_at, 1, fee_pct, initial,
+                       max_points, "Insufficient history for custom strategy",
+                       slippage_pct=slippage_pct)
+    return {"strategy": "custom", "entry": entry_expr, "exit": exit_expr or "", **result}
 
 
 def _split_half(dated_closes, param_sets, runner, fee_pct=0.1, slippage_pct=0.0,
