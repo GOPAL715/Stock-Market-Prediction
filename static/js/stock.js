@@ -294,7 +294,7 @@ document.querySelector("#cstmPlot").addEventListener("click", async () => {
   loadChart();
 });
 async function loadPrediction() {
-  const p = await (await fetch(`/api/stocks/${symbol}/prediction`)).json();
+  const p = await (await fetch(`/api/stocks/${symbol}/prediction?refresh=1`)).json();
   forecastPath = p.forecast_path || [];
   fanData = p.monte_carlo_fan || [];
   earnDaysTo = p.earnings?.days_to ?? null;

@@ -875,7 +875,7 @@ class Store:
             conn.execute("DELETE FROM pending_digest WHERE user_id = ?", (user_id,))
 
     # -- prediction disk cache -----------------------------------------------------
-    def get_cached_prediction(self, symbol, max_age_seconds=60):
+    def get_cached_prediction(self, symbol, max_age_seconds=900):
         from datetime import datetime, timedelta
 
         with self._connect() as conn:

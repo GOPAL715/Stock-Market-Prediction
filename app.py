@@ -1279,7 +1279,7 @@ def create_app(db_path=None, market=None, start_live=True,
                 basket = hit[1]
             else:
                 basket = predict_symbol("SECTOR", closes)
-                _sector_cache[key] = (time.time() + 60, basket)
+                _sector_cache[key] = (time.time() + 900, basket)
             # Suppress signals at horizons where measured relative-signal
             # accuracy is poor (<45% with enough origins) — evidence first.
             try:
@@ -1418,16 +1418,17 @@ def create_app(db_path=None, market=None, start_live=True,
                 e["high"] = round(pred * math.exp(math.log(e["high"] / pred) * factor), 2)
         return payload
 
-    def get_prediction(symbol):
-        hit = _pred_cache.get(symbol)
-        if hit and hit[0] > time.time():
-            return hit[1]
-        try:  # disk cache survives restarts (same 60s TTL as memory)
-            disk = store.get_cached_prediction(symbol)
+    def get_prediction(symbol, fresh=False):
+        if not fresh:
+            hit = _pred_cache.get(symbol)
+            if hit and hit[0] > time.time():
+                return hit[1]
+        try:  # disk cache survives restarts (same 900s TTL as memory)
+            disk = None if fresh else store.get_cached_prediction(symbol)
         except Exception:
             disk = None
         if disk is not None:
-            _pred_cache[symbol] = (time.time() + 60, disk)
+            _pred_cache[symbol] = (time.time() + 900, disk)
             return disk
         quote = market.get(symbol)
         payload = predict_symbol(symbol, market.closes(symbol),
@@ -1446,7 +1447,7 @@ def create_app(db_path=None, market=None, start_live=True,
                     user_id=current_user_id()))
         except Exception:
             pass
-        _pred_cache[symbol] = (time.time() + 60, payload)
+        _pred_cache[symbol] = (time.time() + 900, payload)
         try:
             store.set_cached_prediction(symbol, payload)
         except Exception:
@@ -1639,7 +1640,8 @@ def create_app(db_path=None, market=None, start_live=True,
         if horizon not in HORIZONS:
             return jsonify(error=f"horizon must be one of {list(HORIZONS)}"), 400
         try:
-            payload = get_prediction(symbol.upper())
+            payload = get_prediction(symbol.upper(),
+                                     fresh=request.args.get("refresh") == "1")
         except ValueError as exc:
             return jsonify(error=str(exc)), 422
         payload = {**payload, "selected_horizon_days": horizon,
