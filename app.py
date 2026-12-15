@@ -53,6 +53,9 @@ from fundamentals import (FundamentalsCache, fetch_dividends as _fetch_dividends
                           fetch_options_chain as _fetch_options_chain_yahoo,
                           fetch_index_options_chain as _fetch_index_options_chain_yahoo,
                           fetch_corporate_actions as _fetch_corp_actions_yahoo,
+                          fetch_quarterly_financials as _fetch_quarterly_yahoo,
+                          fetch_insider_transactions as _fetch_insider_yahoo,
+                          fetch_institutional_holders as _fetch_holders_yahoo,
                           fetch_options_summary as _fetch_options_yahoo)
 from market import MarketEngine
 from realdata import INDEX_OPTIONS
@@ -186,7 +189,8 @@ def create_app(db_path=None, market=None, start_live=True,
                dividends_fetcher=None,
                indices_fetcher=None, intraday_fetcher=None, news_fetcher=None,
                options_fetcher=None, options_chain_fetcher=None,
-               corp_actions_fetcher=None,
+               corp_actions_fetcher=None, quarterly_fetcher=None,
+               insider_fetcher=None, holders_fetcher=None,
                webpush_sender=None):
     db_path = db_path or os.environ.get("STOCK_DB_PATH", "stock.db")
     app = Flask(__name__)
@@ -293,6 +297,48 @@ def create_app(db_path=None, market=None, start_live=True,
             fundamentals_cache.save_corp_actions(sym, row)
         cached = fundamentals_cache.corp_actions(sym)
         return cached or {"dividends": [], "splits": [], "fetched_at": None}
+
+    def refresh_quarterly(symbol):
+        """Fetch+cache quarterly statements; returns {"quarterly": rows}."""
+        sym = symbol.upper()
+        currency = market.get(sym)["currency"]
+        fetcher = quarterly_fetcher or _fetch_quarterly_yahoo
+        try:
+            data = fetcher({sym: currency}) or {}
+        except Exception:
+            data = {}
+        rows = data.get(sym) or []
+        if rows:
+            fundamentals_cache.save_quarterly_financials(sym, rows)
+        return {"quarterly": fundamentals_cache.quarterly_financials(sym)}
+
+    def refresh_insider(symbol):
+        sym = symbol.upper()
+        currency = market.get(sym)["currency"]
+        fetcher = insider_fetcher or _fetch_insider_yahoo
+        try:
+            data = fetcher({sym: currency}) or {}
+        except Exception:
+            data = {}
+        rows = data.get(sym) or []
+        if rows:
+            fundamentals_cache.save_insider(sym, rows)
+        cached = fundamentals_cache.insider(sym)
+        return cached or {"transactions": [], "fetched_at": None}
+
+    def refresh_holders(symbol):
+        sym = symbol.upper()
+        currency = market.get(sym)["currency"]
+        fetcher = holders_fetcher or _fetch_holders_yahoo
+        try:
+            data = fetcher({sym: currency}) or {}
+        except Exception:
+            data = {}
+        rows = data.get(sym) or []
+        if rows:
+            fundamentals_cache.save_holders(sym, rows)
+        cached = fundamentals_cache.holders(sym)
+        return cached or {"holders": [], "fetched_at": None}
 
     def refresh_fundamentals(symbol):
         fetcher = fundamentals_fetcher or _fetch_fundamentals_yahoo
@@ -2442,6 +2488,52 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error="Unknown symbol"), 404
         return jsonify(symbol=sym, **refresh_corp_actions(sym))
 
+    @app.get("/api/stocks/<symbol>/quarterly")
+    def api_quarterly(symbol):
+        if not market.has(sym := symbol.upper()):
+            return jsonify(error="Unknown symbol"), 404
+        if not fundamentals_cache.quarterly_financials(sym):
+            payload = refresh_quarterly(sym)
+        else:
+            payload = {"quarterly": fundamentals_cache.quarterly_financials(sym)}
+        return jsonify(symbol=sym, **payload)
+
+    @app.post("/api/stocks/<symbol>/quarterly/refresh")
+    def api_quarterly_refresh(symbol):
+        if not market.has(sym := symbol.upper()):
+            return jsonify(error="Unknown symbol"), 404
+        return jsonify(symbol=sym, **refresh_quarterly(sym))
+
+    @app.get("/api/stocks/<symbol>/insider")
+    def api_insider(symbol):
+        if not market.has(sym := symbol.upper()):
+            return jsonify(error="Unknown symbol"), 404
+        payload = fundamentals_cache.insider(sym)
+        if payload is None:
+            payload = refresh_insider(sym)
+        return jsonify(symbol=sym, **payload)
+
+    @app.post("/api/stocks/<symbol>/insider/refresh")
+    def api_insider_refresh(symbol):
+        if not market.has(sym := symbol.upper()):
+            return jsonify(error="Unknown symbol"), 404
+        return jsonify(symbol=sym, **refresh_insider(symbol))
+
+    @app.get("/api/stocks/<symbol>/holders")
+    def api_holders(symbol):
+        if not market.has(sym := symbol.upper()):
+            return jsonify(error="Unknown symbol"), 404
+        payload = fundamentals_cache.holders(sym)
+        if payload is None:
+            payload = refresh_holders(symbol)
+        return jsonify(symbol=sym, **payload)
+
+    @app.post("/api/stocks/<symbol>/holders/refresh")
+    def api_holders_refresh(symbol):
+        if not market.has(sym := symbol.upper()):
+            return jsonify(error="Unknown symbol"), 404
+        return jsonify(symbol=sym, **refresh_holders(symbol))
+
     _flows_cache = {"at": 0.0, "data": []}
 
     @app.get("/api/market-flows")
@@ -4272,6 +4364,12 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Fundamentals", "POST", "/api/stocks/<symbol>/financials/refresh", "Refresh statements/shareholding from providers"),
         ("Fundamentals", "GET", "/api/stocks/<symbol>/corporate-actions", "Full dividend + split history (cached)"),
         ("Fundamentals", "POST", "/api/stocks/<symbol>/corporate-actions/refresh", "Refresh dividend/split history"),
+        ("Fundamentals", "GET", "/api/stocks/<symbol>/quarterly", "Quarterly statements history (cached)"),
+        ("Fundamentals", "POST", "/api/stocks/<symbol>/quarterly/refresh", "Refresh quarterly statements"),
+        ("Fundamentals", "GET", "/api/stocks/<symbol>/insider", "Insider transactions (cached, best-effort)"),
+        ("Fundamentals", "POST", "/api/stocks/<symbol>/insider/refresh", "Refresh insider transactions"),
+        ("Fundamentals", "GET", "/api/stocks/<symbol>/holders", "Top institutional holders (cached, best-effort)"),
+        ("Fundamentals", "POST", "/api/stocks/<symbol>/holders/refresh", "Refresh institutional holders"),
         ("Fundamentals", "POST", "/api/stocks/<symbol>/fundamentals/refresh", "Refresh from Yahoo"),
         ("Fundamentals", "POST", "/api/fundamentals/refresh?market=", "Bulk refresh"),
         ("Earnings", "GET", "/api/stocks/<symbol>/earnings", "Next/last earnings, surprise stats (cached)"),
