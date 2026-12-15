@@ -6,7 +6,8 @@ from app import create_app
 from backtest import (bollinger_breakout, custom_strategy,
                       custom_strategy_ohlc, eval_strategy_expr, macd_strategy,
                       optimize_bollinger, optimize_macd, optimize_rsi,
-                      optimize_sma, rsi_mean_reversion, sma_crossover)
+                      optimize_sma, rsi_mean_reversion, sma_crossover,
+                      walk_forward_sma)
 from market import MarketEngine
 
 
@@ -371,6 +372,62 @@ class TestOhlcPrecision(unittest.TestCase):
             custom_strategy_ohlc(bars, "close > 0", "", fee_pct=0.0,
                                  stop_loss_pct=100.0)
 
+    def test_limit_entry_fills_at_limit(self):
+        # Signal bar1 close 100 -> 2% limit at 98 for bar2 only.
+        # Bar2 opens 101, low 97 -> fills at the 98 limit, not the open.
+        rows = [(100, 101, 99, 99), (99, 101, 98, 100),
+                (101, 102, 97, 100), (100, 101, 99, 100), (100, 101, 99, 100)]
+        out = custom_strategy_ohlc(ohlc_bars(rows), "close >= 100",
+                                   "close > 10000", fee_pct=0.0,
+                                   limit_entry_pct=2.0)
+        self.assertEqual(out["limit_entry_pct"], 2.0)
+        buys = [t for t in out["trades"] if t["action"] == "buy"]
+        self.assertTrue(buys)
+        self.assertEqual(buys[0]["price"], 98.0)
+
+    def test_limit_entry_expires_when_not_reached(self):
+        # Every next bar's low stays above the 2% limit -> never fills.
+        rows = [(100, 101, 99, 99), (99, 101, 98, 100),
+                (101, 103, 99, 102), (102, 103, 101, 102), (102, 103, 101, 102)]
+        out = custom_strategy_ohlc(ohlc_bars(rows), "close >= 100",
+                                   "close > 10000", fee_pct=0.0,
+                                   limit_entry_pct=2.0)
+        self.assertEqual([t for t in out["trades"] if t["action"] == "buy"], [])
+
+    def test_commission_per_share(self):
+        rows = []
+        prev = 100.0
+        for c in range(100, 160):
+            rows.append((prev, prev + 1, prev - 1, float(c)))
+            prev = float(c)
+        bars = ohlc_bars(rows)
+        plain = custom_strategy_ohlc(bars, "close > 100", "close > 10000",
+                                     fee_pct=0.0)
+        with_cps = custom_strategy_ohlc(bars, "close > 100", "close > 10000",
+                                        fee_pct=0.0, commission_per_share=0.5)
+        self.assertEqual(with_cps["commission_per_share"], 0.5)
+        self.assertLess(with_cps["final_value"], plain["final_value"])
+        with self.assertRaises(ValueError):
+            custom_strategy_ohlc(bars, "close > 100", "", fee_pct=0.0,
+                                 commission_per_share=-0.1)
+
+    def test_walk_forward(self):
+        out = walk_forward_sma(series(range(100, 700)), fee_pct=0.0, windows=3)
+        self.assertGreaterEqual(out["evaluated"], 1)
+        self.assertEqual(len(out["adaptive_windows"]), 3)
+        self.assertEqual(out["windows_evaluated"], 3)
+        for w in out["adaptive_windows"]:
+            self.assertIn("chosen", w)
+            self.assertIn("test_return_pct", w)
+            self.assertLess(w["test_start_date"], w["test_end_date"] + "z")
+        s = out["adaptive_summary"]
+        self.assertTrue({"mean_test_return_pct", "median_test_return_pct",
+                         "worst_test_return_pct", "positive_windows"} <= set(s))
+        means = [r["mean_test_return_pct"] for r in out["fixed_top"]]
+        self.assertEqual(means, sorted(means, reverse=True))
+        with self.assertRaises(ValueError):
+            walk_forward_sma(series(range(100, 150)), fee_pct=0.0, windows=5)
+
     def test_exec_open_endpoint(self):
         f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
         f.close()
@@ -385,6 +442,22 @@ class TestOhlcPrecision(unittest.TestCase):
         bad = client.get("/api/stocks/AAPL/backtest?strategy=custom"
                          "&entry=close%20%3E%200&exec=open&sl=100")
         self.assertEqual(bad.status_code, 400)
+        # Limit + per-share commission params echo through.
+        lim = client.get("/api/stocks/AAPL/backtest?strategy=custom"
+                         "&entry=close%20%3E%200&exec=open&limit=2&cps=0.05").get_json()
+        self.assertEqual(lim["limit_entry_pct"], 2.0)
+        self.assertEqual(lim["commission_per_share"], 0.05)
+        # Walk-forward endpoint.
+        wf = client.get("/api/stocks/AAPL/backtest/walkforward"
+                        "?strategy=sma&fee=0.1&windows=3")
+        self.assertEqual(wf.status_code, 200, wf.get_data(as_text=True)[:200])
+        wf_data = wf.get_json()
+        self.assertEqual(len(wf_data["adaptive_windows"]), 3)
+        self.assertIn("mean_test_return_pct", wf_data["adaptive_summary"])
+        self.assertEqual(client.get(
+            "/api/stocks/AAPL/backtest/walkforward?windows=99").status_code, 400)
+        self.assertEqual(client.get(
+            "/api/stocks/NOPE/backtest/walkforward").status_code, 404)
 
 
 class TestStrategyOptimizers(unittest.TestCase):

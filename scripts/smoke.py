@@ -62,6 +62,13 @@ def main():
     check("btc quote", c.get("/api/stocks/BTCUSD").status_code == 200)
     check("corp actions unknown 404",
           c.get("/api/stocks/NOPE/corporate-actions").status_code == 404)
+    wf = c.get("/api/stocks/AAPL/backtest/walkforward?strategy=sma&windows=3").get_json()
+    check("walk-forward endpoint", "adaptive_summary" in wf
+          and len(wf["adaptive_windows"]) == 3)
+    lim = c.get("/api/stocks/AAPL/backtest?strategy=custom&entry=close%3E0"
+                "&exec=open&limit=2&cps=0.05").get_json()
+    check("ohlc limit/cps params", lim.get("limit_entry_pct") == 2.0
+          and lim.get("commission_per_share") == 0.05)
     check("unknown index 404",
           c.get("/api/indices/FOO/options/chain").status_code == 404)
     scr_csv = c.get("/api/screener?sector=Technology&format=csv")

@@ -184,20 +184,28 @@ def _simulate(dated_closes, signal_at, start, fee_pct=0.1, initial=100.0,
 def _simulate_ohlc(dated_ohlc, signal_at, start=1, fee_pct=0.1, initial=100.0,
                    max_points=500, insufficient="Insufficient history",
                    slippage_pct=0.0, allow_short=False, pyramiding=False,
-                   stop_loss_pct=0.0, take_profit_pct=0.0, trailing_pct=0.0):
+                   stop_loss_pct=0.0, take_profit_pct=0.0, trailing_pct=0.0,
+                   limit_entry_pct=0.0, commission_per_share=0.0):
     """OHLC-precision variant: signals at close i execute at the OPEN of
     bar i+1. Optional stop-loss / take-profit / trailing-stop exits are
     checked intrabar against high/low; if SL and TP both trigger on the
     same bar the stop wins (conservative). Gap-through fills use the open.
+    limit_entry_pct>0 turns entries into next-bar-only limit orders at
+    signal_close*(1-/+pct) (buy fills at min(open, limit) if the bar's low
+    reaches it; unfilled orders expire). commission_per_share adds a
+    flat per-share fee on every fill (on top of fee_pct).
     dated_ohlc: [(date, open, high, low, close), ...]. Same result shape
     as _simulate, plus per-trade "reason" on protective exits."""
     for name, v in (("stop_loss_pct", stop_loss_pct),
                     ("take_profit_pct", take_profit_pct),
-                    ("trailing_pct", trailing_pct)):
+                    ("trailing_pct", trailing_pct),
+                    ("limit_entry_pct", limit_entry_pct)):
         if v < 0 or v >= 100:
             raise ValueError(f"{name} must be in [0, 100)")
     if slippage_pct < 0:
         raise ValueError("slippage_pct must be >= 0")
+    if commission_per_share < 0:
+        raise ValueError("commission_per_share must be >= 0")
     dates = [d for d, *_ in dated_ohlc]
     opens = [float(o) for _, o, _, _, _ in dated_ohlc]
     highs = [float(h) for _, _, h, _, _ in dated_ohlc]
@@ -208,6 +216,7 @@ def _simulate_ohlc(dated_ohlc, signal_at, start=1, fee_pct=0.1, initial=100.0,
 
     cash, shares = initial, 0.0
     pending = None
+    pending_limit = None
     trades, equity, closed_pnls = [], [], []
     exposed_bars = 0
     entry_cost = 0.0
@@ -217,7 +226,7 @@ def _simulate_ohlc(dated_ohlc, signal_at, start=1, fee_pct=0.1, initial=100.0,
     def _close_long(fill, reason):
         nonlocal cash, shares, entry_cost, peak
         adj = fill * (1 - slippage_pct / 100)
-        cash += shares * adj * (1 - fee_pct / 100)
+        cash += shares * adj * (1 - fee_pct / 100) - shares * commission_per_share
         trades.append({"date": dates[i], "action": "sell",
                        "price": round(adj, 2), "reason": reason})
         if entry_cost > 0:
@@ -227,7 +236,8 @@ def _simulate_ohlc(dated_ohlc, signal_at, start=1, fee_pct=0.1, initial=100.0,
     def _cover_short(fill, reason):
         nonlocal cash, shares, entry_cost, peak
         adj = fill * (1 + slippage_pct / 100)
-        cost = (-shares) * adj / max(1e-9, 1 - fee_pct / 100)
+        cost = ((-shares) * adj / max(1e-9, 1 - fee_pct / 100)
+                + (-shares) * commission_per_share)
         cash = entry_cost - cost
         trades.append({"date": dates[i], "action": "buy",
                        "price": round(adj, 2), "reason": reason})
@@ -238,35 +248,46 @@ def _simulate_ohlc(dated_ohlc, signal_at, start=1, fee_pct=0.1, initial=100.0,
     for i in range(start, len(closes)):
         o, h, l, c = opens[i], highs[i], lows[i], closes[i]
         if pending == "buy":
-            exec_price = o * (1 + slippage_pct / 100)
             if shares < 0:
                 _cover_short(o, "signal")
             elif shares == 0 or pyramiding:
-                invest = cash * 0.5 if pyramiding else cash
-                if invest > 0:
-                    shares += invest * (1 - fee_pct / 100) / exec_price
-                    entry_cost += invest
-                    cash -= invest
-                    trades.append({"date": dates[i], "action": "buy",
-                                   "price": round(exec_price, 2),
-                                   "reason": "signal"})
-                    if peak is None:
-                        peak = exec_price
+                fill = o
+                if pending_limit is not None:
+                    fill = min(o, pending_limit) if l <= pending_limit else None
+                if fill is not None:
+                    exec_price = fill * (1 + slippage_pct / 100)
+                    invest = cash * 0.5 if pyramiding else cash
+                    if invest > 0:
+                        shares += (invest * (1 - fee_pct / 100)
+                                   / (exec_price + commission_per_share))
+                        entry_cost += invest
+                        cash -= invest
+                        trades.append({"date": dates[i], "action": "buy",
+                                       "price": round(exec_price, 2),
+                                       "reason": "signal"})
+                        if peak is None:
+                            peak = exec_price
         elif pending == "sell":
-            exec_price = o * (1 - slippage_pct / 100)
             if shares > 0:
                 _close_long(o, "signal")
             elif shares == 0 and allow_short:
-                qty = cash * (1 - fee_pct / 100) / exec_price
-                if qty > 0:
-                    shares = -qty
-                    entry_cost = cash
-                    cash = 0.0
-                    peak = exec_price
-                    trades.append({"date": dates[i], "action": "sell",
-                                   "price": round(exec_price, 2),
-                                   "reason": "signal"})
+                fill = o
+                if pending_limit is not None:
+                    fill = max(o, pending_limit) if h >= pending_limit else None
+                if fill is not None:
+                    exec_price = fill * (1 - slippage_pct / 100)
+                    qty = (cash * (1 - fee_pct / 100)
+                           / (exec_price + commission_per_share))
+                    if qty > 0:
+                        shares = -qty
+                        entry_cost = cash
+                        cash = 0.0
+                        peak = exec_price
+                        trades.append({"date": dates[i], "action": "sell",
+                                       "price": round(exec_price, 2),
+                                       "reason": "signal"})
         pending = None
+        pending_limit = None
         # Intrabar protective exits (SL before TP when both hit).
         if shares > 0 and entry_cost > 0:
             avg = entry_cost / shares
@@ -297,8 +318,12 @@ def _simulate_ohlc(dated_ohlc, signal_at, start=1, fee_pct=0.1, initial=100.0,
         want = signal_at(i, shares > 0)
         if want == "buy" and (shares <= 0 or pyramiding):
             pending = "buy"
+            if limit_entry_pct and shares >= 0:  # entry (not a cover)
+                pending_limit = c * (1 - limit_entry_pct / 100)
         elif want == "sell" and (shares > 0 or (shares == 0 and allow_short)):
             pending = "sell"
+            if limit_entry_pct and shares == 0 and allow_short:
+                pending_limit = c * (1 + limit_entry_pct / 100)
         if shares != 0:
             exposed_bars += 1
         equity.append({
@@ -828,7 +853,8 @@ def custom_strategy_ohlc(dated_ohlc, entry_expr, exit_expr="", fee_pct=0.1,
                          initial=100.0, max_points=500, slippage_pct=0.0,
                          allow_short=False, pyramiding=False,
                          stop_loss_pct=0.0, take_profit_pct=0.0,
-                         trailing_pct=0.0):
+                         trailing_pct=0.0, limit_entry_pct=0.0,
+                         commission_per_share=0.0):
     """Custom DSL strategy on real OHLC bars: signals at close execute at
     the next bar's open; optional intrabar SL/TP/trailing exits. Fields
     open/high/low/close/volume(=close in tuple input) are true fields."""
@@ -853,11 +879,15 @@ def custom_strategy_ohlc(dated_ohlc, entry_expr, exit_expr="", fee_pct=0.1,
         "Insufficient history for custom strategy",
         slippage_pct=slippage_pct, allow_short=allow_short,
         pyramiding=pyramiding, stop_loss_pct=stop_loss_pct,
-        take_profit_pct=take_profit_pct, trailing_pct=trailing_pct)
+        take_profit_pct=take_profit_pct, trailing_pct=trailing_pct,
+        limit_entry_pct=limit_entry_pct,
+        commission_per_share=commission_per_share)
     return {"strategy": "custom", "entry": entry_expr, "exit": exit_expr or "",
             "execution": "next_open", "allow_short": allow_short,
             "pyramiding": pyramiding, "stop_loss_pct": stop_loss_pct,
             "take_profit_pct": take_profit_pct, "trailing_pct": trailing_pct,
+            "limit_entry_pct": limit_entry_pct,
+            "commission_per_share": commission_per_share,
             **result}
 
 
@@ -912,6 +942,121 @@ def _split_half(dated_closes, param_sets, runner, fee_pct=0.1, slippage_pct=0.0,
         "warning": "Only parameters that also held up on the second half "
                    "(test) deserve trust; train-only winners are overfit.",
     }
+
+
+def _walk_forward(dated_closes, param_sets, runner, fee_pct=0.1,
+                  slippage_pct=0.0, windows=5):
+    """Expanding-window walk-forward: the series is cut into windows+1
+    blocks; window w trains on blocks [0..w) and tests on block w.
+    Reports (a) fixed-parameter rankings by mean out-of-sample return
+    across windows and (b) the adaptive result: re-pick the best
+    train performer each window and measure its test block — the honest
+    estimate of what parameter re-optimization actually earns."""
+    n = len(dated_closes)
+    windows = max(2, min(int(windows or 5), 10))
+    block = n // (windows + 1)
+    if block < 30:
+        raise ValueError("Insufficient history for walk-forward")
+    spans = []
+    for w in range(1, windows + 1):
+        start = w * block
+        end = (w + 1) * block if w < windows else n
+        spans.append((1, start, start, end))  # (unused, train_end, test_start, test_end)
+    per_param = []
+    for params in param_sets:
+        trains, tests = [], []
+        ok = True
+        for _, train_end, test_start, test_end in spans:
+            try:
+                tr = runner(dated_closes[:train_end], fee_pct=fee_pct,
+                            max_points=10, slippage_pct=slippage_pct, **params)
+                te = runner(dated_closes[test_start:test_end],
+                            fee_pct=fee_pct, max_points=10,
+                            slippage_pct=slippage_pct, **params)
+            except ValueError:
+                ok = False
+                break
+            trains.append(tr["total_return_pct"])
+            tests.append({"return_pct": te["total_return_pct"],
+                          "sharpe": te.get("sharpe_ratio")})
+        if not ok or len(tests) < windows:
+            continue
+        rets = sorted(t["return_pct"] for t in tests)
+        mid = len(rets) // 2
+        median = rets[mid] if len(rets) % 2 else (rets[mid - 1] + rets[mid]) / 2
+        per_param.append({
+            **params,
+            "mean_test_return_pct": round(sum(rets) / len(rets), 2),
+            "median_test_return_pct": round(median, 2),
+            "worst_test_return_pct": round(rets[0], 2),
+            "positive_windows": sum(1 for r in rets if r > 0),
+            "_trains": trains, "_tests": tests,
+        })
+    if not per_param:
+        raise ValueError("Insufficient history for walk-forward")
+    adaptive_windows = []
+    for wi, (_, train_end, test_start, test_end) in enumerate(spans):
+        best = max(per_param, key=lambda p: p["_trains"][wi])
+        adaptive_windows.append({
+            "window": wi + 1,
+            "train_end_date": dated_closes[train_end - 1][0],
+            "test_start_date": dated_closes[test_start][0],
+            "test_end_date": dated_closes[test_end - 1][0],
+            "chosen": {k: v for k, v in best.items() if not k.startswith("_")},
+            "train_return_pct": best["_trains"][wi],
+            "test_return_pct": best["_tests"][wi]["return_pct"],
+            "test_sharpe": best["_tests"][wi]["sharpe"],
+        })
+    arets = sorted(w["test_return_pct"] for w in adaptive_windows)
+    amid = len(arets) // 2
+    amedian = arets[amid] if len(arets) % 2 else (arets[amid - 1] + arets[amid]) / 2
+    fixed_top = []
+    for p in sorted(per_param, key=lambda r: r["mean_test_return_pct"],
+                    reverse=True)[:5]:
+        fixed_top.append({k: v for k, v in p.items() if not k.startswith("_")})
+    return {
+        "evaluated": len(per_param),
+        "windows_evaluated": windows,
+        "adaptive_windows": adaptive_windows,
+        "adaptive_summary": {
+            "mean_test_return_pct": round(sum(arets) / len(arets), 2),
+            "median_test_return_pct": round(amedian, 2),
+            "worst_test_return_pct": round(arets[0], 2),
+            "positive_windows": sum(1 for r in arets if r > 0),
+        },
+        "fixed_top": fixed_top,
+        "warning": "Adaptive (re-picked each window) is the honest number; "
+                   "a fixed parameter set that only wins in one window is fragile.",
+    }
+
+
+def walk_forward_sma(dated_closes, fee_pct=0.1, slippage_pct=0.0, windows=5,
+                     fasts=(5, 10, 20, 30), slows=(20, 50, 100, 200)):
+    combos = [{"fast": f, "slow": s} for f in fasts for s in slows if f < s]
+    return _walk_forward(dated_closes, combos, sma_crossover, fee_pct,
+                         slippage_pct, windows=windows)
+
+
+def walk_forward_rsi(dated_closes, fee_pct=0.1, slippage_pct=0.0, windows=5,
+                     periods=(7, 14, 21), oversolds=(25, 30), overbought=70.0):
+    combos = [{"period": p, "oversold": o, "overbought": overbought}
+              for p in periods for o in oversolds]
+    return _walk_forward(dated_closes, combos, rsi_mean_reversion, fee_pct,
+                         slippage_pct, windows=windows)
+
+
+def walk_forward_macd(dated_closes, fee_pct=0.1, slippage_pct=0.0, windows=5,
+                      pairs=((8, 21), (12, 26), (19, 39)), signal=9):
+    combos = [{"fast": f, "slow": s, "signal": signal} for f, s in pairs]
+    return _walk_forward(dated_closes, combos, macd_strategy, fee_pct,
+                         slippage_pct, windows=windows)
+
+
+def walk_forward_bollinger(dated_closes, fee_pct=0.1, slippage_pct=0.0,
+                           windows=5, periods=(15, 20, 30), mults=(1.5, 2.0, 2.5)):
+    combos = [{"period": p, "mult": m} for p in periods for m in mults]
+    return _walk_forward(dated_closes, combos, bollinger_breakout, fee_pct,
+                         slippage_pct, windows=windows)
 
 
 def optimize_sma(dated_closes, fee_pct=0.1, slippage_pct=0.0, sort_by="return",

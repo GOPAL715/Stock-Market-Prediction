@@ -548,7 +548,7 @@ function renderBtStats(bt) {
 
 async function loadBacktest() {
   const data = Object.fromEntries(new FormData(document.querySelector("#backtestForm")));
-  const res = await fetch(`/api/stocks/${symbol}/backtest?fast=${data.fast}&slow=${data.slow}&fee=${data.fee}&strategy=${data.strategy || "sma"}&slippage=${data.slippage ?? 0}&entry=${encodeURIComponent(data.entry || "")}&exit=${encodeURIComponent(data.exit || "")}&short=${data.short ? 1 : 0}&pyramid=${data.pyramid ? 1 : 0}&exec=${data.exec || "close"}&sl=${data.sl || 0}&tp=${data.tp || 0}&trail=${data.trail || 0}`);
+  const res = await fetch(`/api/stocks/${symbol}/backtest?fast=${data.fast}&slow=${data.slow}&fee=${data.fee}&strategy=${data.strategy || "sma"}&slippage=${data.slippage ?? 0}&entry=${encodeURIComponent(data.entry || "")}&exit=${encodeURIComponent(data.exit || "")}&short=${data.short ? 1 : 0}&pyramid=${data.pyramid ? 1 : 0}&exec=${data.exec || "close"}&sl=${data.sl || 0}&tp=${data.tp || 0}&trail=${data.trail || 0}&limit=${data.limit || 0}&cps=${data.cps || 0}`);
   const bt = await res.json();
   if (!res.ok) { document.querySelector("#backtestStats").innerHTML = `<p class="down">${bt.error}</p>`; return; }
   renderBtStats(bt);
@@ -558,7 +558,7 @@ async function loadBacktest() {
 document.querySelector("#intraBtBtn").addEventListener("click", async () => {
   const data = Object.fromEntries(new FormData(document.querySelector("#backtestForm")));
   const interval = document.querySelector("#intraInterval").value;
-  const res = await fetch(`/api/stocks/${symbol}/backtest/intraday?interval=${interval}&days=5&fast=${data.fast}&slow=${data.slow}&fee=${data.fee}&strategy=${data.strategy || "sma"}&slippage=${data.slippage ?? 0}&entry=${encodeURIComponent(data.entry || "")}&exit=${encodeURIComponent(data.exit || "")}&short=${data.short ? 1 : 0}&pyramid=${data.pyramid ? 1 : 0}&exec=${data.exec || "close"}&sl=${data.sl || 0}&tp=${data.tp || 0}&trail=${data.trail || 0}`);
+  const res = await fetch(`/api/stocks/${symbol}/backtest/intraday?interval=${interval}&days=5&fast=${data.fast}&slow=${data.slow}&fee=${data.fee}&strategy=${data.strategy || "sma"}&slippage=${data.slippage ?? 0}&entry=${encodeURIComponent(data.entry || "")}&exit=${encodeURIComponent(data.exit || "")}&short=${data.short ? 1 : 0}&pyramid=${data.pyramid ? 1 : 0}&exec=${data.exec || "close"}&sl=${data.sl || 0}&tp=${data.tp || 0}&trail=${data.trail || 0}&limit=${data.limit || 0}&cps=${data.cps || 0}`);
   const bt = await res.json();
   const stats = document.querySelector("#backtestStats");
   if (!res.ok) { stats.innerHTML = `<p class="down">${bt.error}</p>`; return; }
@@ -677,6 +677,35 @@ document.querySelector("#optimizeBtn").addEventListener("click", async () => {
       <td class="${r.test_return_pct >= 0 ? "up" : "down"}">${sign(r.test_return_pct)}%</td>
       <td class="${r.full_return_pct >= 0 ? "up" : "down"}">${sign(r.full_return_pct)}%</td>
       <td>${r.max_drawdown_pct}%</td></tr>`).join("")}</tbody></table>`;
+});
+
+document.querySelector("#wfBtn").addEventListener("click", async () => {
+  const form = document.querySelector("#backtestForm");
+  const fee = form.querySelector("[name=fee]").value;
+  const slip = form.querySelector("[name=slippage]").value;
+  const strategy = form.querySelector("[name=strategy]").value || "sma";
+  const out = document.querySelector("#wfResults");
+  out.innerHTML = `<p class="muted">Running walk-forward (${strategy.toUpperCase()}, 5 windows)…</p>`;
+  const d = await (await fetch(`/api/stocks/${symbol}/backtest/walkforward?fee=${fee}&strategy=${strategy}&slippage=${slip}&windows=5`)).json();
+  if (d.error) { out.innerHTML = `<p class="down">${d.error}</p>`; return; }
+  const label = (r) => r.period != null && r.oversold != null ? `RSI${r.period} ${r.oversold}/${r.overbought}`
+    : r.period != null && r.mult != null ? `BB${r.period} ${r.mult}σ`
+    : r.signal != null ? `${r.fast}/${r.slow}/${r.signal}`
+    : `${r.fast}/${r.slow}`;
+  const s = d.adaptive_summary || {};
+  out.innerHTML = `<p class="muted">Walk-forward (${d.windows_evaluated} expanding windows, ${d.evaluated} parameter sets). Adaptive re-pick: mean test ${sign(s.mean_test_return_pct ?? 0)}% · median ${sign(s.median_test_return_pct ?? 0)}% · worst ${sign(s.worst_test_return_pct ?? 0)}% · positive ${s.positive_windows ?? 0}/${d.windows_evaluated}. ${d.warning || ""}</p>
+    <table class="stocks"><thead><tr><th>Window</th><th>Test period</th><th>Chosen params</th><th>Train %</th><th>Test %</th><th>Test Sharpe</th></tr></thead>
+    <tbody>${(d.adaptive_windows || []).map((w) => `<tr><td>${w.window}</td><td>${w.test_start_date} → ${w.test_end_date}</td><td>${label(w.chosen)}</td>
+      <td class="${w.train_return_pct >= 0 ? "up" : "down"}">${sign(w.train_return_pct)}%</td>
+      <td class="${w.test_return_pct >= 0 ? "up" : "down"}">${sign(w.test_return_pct)}%</td>
+      <td>${w.test_sharpe ?? "—"}</td></tr>`).join("")}</tbody></table>
+    <p class="muted">Best fixed parameters by mean out-of-sample return:</p>
+    <table class="stocks"><thead><tr><th>Params</th><th>Mean test %</th><th>Median %</th><th>Worst %</th><th>Positive windows</th></tr></thead>
+    <tbody>${(d.fixed_top || []).map((r) => `<tr><td>${label(r)}</td>
+      <td class="${r.mean_test_return_pct >= 0 ? "up" : "down"}">${sign(r.mean_test_return_pct)}%</td>
+      <td class="${r.median_test_return_pct >= 0 ? "up" : "down"}">${sign(r.median_test_return_pct)}%</td>
+      <td class="${r.worst_test_return_pct >= 0 ? "up" : "down"}">${sign(r.worst_test_return_pct)}%</td>
+      <td>${r.positive_windows}/${d.windows_evaluated}</td></tr>`).join("")}</tbody></table>`;
 });
 
 document.querySelector("#alertForm").addEventListener("submit", async (e) => {
