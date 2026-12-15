@@ -3060,7 +3060,7 @@ def create_app(db_path=None, market=None, start_live=True,
         symbols = [q["symbol"] for q in market.list_all(market=market_filter)]
         payload = {"market": market_filter,
                    **relative_accuracy(market, symbols)}
-        _rel_acc_cache[market_filter] = (time.time() + 300, payload)
+        _rel_acc_cache[market_filter] = (time.time() + 3600, payload)
         return payload
 
     _rel_state = {"running": False, "at": 0.0}
@@ -3072,11 +3072,10 @@ def create_app(db_path=None, market=None, start_live=True,
         if _rel_state["running"]:
             return False
         now = time.time()
-        if not force and now - _rel_state["at"] < 300:
+        if not force and now - _rel_state["at"] < 3600:
             return False
         fresh = (not force) and all(
             (_rel_acc_cache.get(c) or (0,))[0] > now for c in ("US", "IN"))
-        _rel_state["at"] = now
         if fresh:
             return False
 
@@ -3090,6 +3089,7 @@ def create_app(db_path=None, market=None, start_live=True,
                 pass
             finally:
                 _rel_state["running"] = False
+                _rel_state["at"] = time.time()  # throttle from completion
 
         if threaded:
             _rel_state["running"] = True
@@ -3110,7 +3110,9 @@ def create_app(db_path=None, market=None, start_live=True,
 
     def ensure_earnings_histories(symbols):
         histories = earnings_histories_data
-        missing = [s for s in symbols if s not in histories]
+        # Cap each fetch batch: at 3k+ symbols a full-history Yahoo sweep
+        # takes hours; histories accumulate in cache across calls instead.
+        missing = [s for s in symbols if s not in histories][:200]
         if missing:
             fetcher = earnings_history_fetcher or _fetch_earnings_history_yahoo
             try:
