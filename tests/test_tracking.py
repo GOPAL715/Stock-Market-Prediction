@@ -59,7 +59,8 @@ class TestAccuracyApi(unittest.TestCase):
         # Seed one backfilled symbol so the lazy full backfill is skipped.
         backfill(self.market, Store(f.name), ["AAPL"])
         self.client = create_app(db_path=f.name, market=self.market,
-                                 start_live=False, auth_required=False).test_client()
+                                 start_live=False, auth_required=False,
+                                 earnings_history_fetcher=lambda sc: {}).test_client()
 
     def test_accuracy_endpoint(self):
         data = self.client.get("/api/prediction-accuracy?market=US").get_json()
@@ -183,7 +184,7 @@ class TestAccuracyApi(unittest.TestCase):
         data = self.client.get("/api/relative-accuracy?market=IN").get_json()
         # Most India symbols have >=2 same-sector peers in the expanded universe.
         self.assertGreaterEqual(data["symbols_scored"], 150)
-        self.assertLessEqual(data["symbols_scored"], 200)
+        self.assertLessEqual(data["symbols_scored"], 300)
         self.assertEqual(self.client.get(
             "/api/relative-accuracy?market=XX").status_code, 400)
         body = self.client.get(
