@@ -131,6 +131,11 @@ class TestApp(unittest.TestCase):
             self.assertGreaterEqual(r["news_headlines"], 0)
 
     def test_digest_endpoint(self):
+        # Pre-seed one symbol's backfill so digest doesn't seed the whole
+        # (now 3,100+ symbol) universe synchronously in-test.
+        seeded = self.client.post(
+            "/api/prediction-accuracy/backfill?symbol=AAPL").get_json()
+        self.assertGreater(seeded["inserted"], 0)
         self.client.post("/api/watchlist", json={"symbol": "AAPL"})
         self.client.post("/api/portfolio", json={"symbol": "RELIANCE", "qty": 2, "buy_price": 2000})
         data = self.client.get("/api/digest?horizon=7").get_json()
