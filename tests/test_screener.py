@@ -396,7 +396,8 @@ class TestScreenerApi(unittest.TestCase):
 
     def test_beta_vol_analyst_sorts(self):
         for key in ("beta_vs_country", "volatility_percentile", "analyst_count",
-                    "mtf_score", "volatility_30d_annualized_pct"):
+                    "mtf_score", "volatility_30d_annualized_pct",
+                    "target_revision_pct"):
             data = self.get(f"sort={key}").get_json()
             vals = [r[key] for r in data["results"]]
             known = [v for v in vals if v is not None]
@@ -435,6 +436,51 @@ class TestScreenerApi(unittest.TestCase):
             if r["symbol"] == "NVDA")
         self.assertIsNone(rep["industry"])  # absent fields stay None, no crash
         self.assertEqual(rep["return_on_equity_pct"], 90.0)
+
+    def test_screener_dsl(self):
+        from tracking import eval_screener_dsl, parse_screener_dsl
+
+        # Precedence: AND binds tighter than OR; NOT tightest.
+        ast = parse_screener_dsl("pe_ratio > 1 OR pe_ratio > 2 AND pe_ratio > 3")
+        self.assertEqual(ast[0], "or")
+        self.assertEqual(ast[2][0], "and")
+        row = {"pe_ratio": 2.5, "return_on_equity_pct": 10.0}
+        self.assertTrue(eval_screener_dsl(
+            parse_screener_dsl("return_on_equity_pct > 5 AND NOT pe_ratio > 3"), row))
+        self.assertFalse(eval_screener_dsl(
+            parse_screener_dsl("return_on_equity_pct > 50 OR pe_ratio > 3"), row))
+
+        def fake_fund(sc):
+            rows = {
+                "AAPL": {"return_on_equity_pct": 150.0, "debt_to_equity": 180.0,
+                         "revenue_growth_pct": 6.0},
+                "MSFT": {"return_on_equity_pct": 35.0, "debt_to_equity": 30.0,
+                         "revenue_growth_pct": 12.0},
+                "NVDA": {"return_on_equity_pct": 90.0, "debt_to_equity": 15.0,
+                         "revenue_growth_pct": 3.0},
+            }
+            return {s: {"market_cap": 1e11, "pe_ratio": 20.0,
+                        "dividend_yield": 0.5, **rows[s]}
+                    for s in sc if s in rows}
+
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        client = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                            auth_required=False,
+                            fundamentals_fetcher=fake_fund).test_client()
+        client.post("/api/fundamentals/refresh?market=US")
+        q = lambda dsl: client.get(f"/api/screener?market=US&dsl={dsl}").get_json()
+        import urllib.parse as _up
+        got = q(_up.quote("return_on_equity_pct > 50"))
+        self.assertEqual({r["symbol"] for r in got["results"]}, {"AAPL", "NVDA"})
+        got = q(_up.quote("return_on_equity_pct > 50 AND debt_to_equity < 40"))
+        self.assertEqual([r["symbol"] for r in got["results"]], ["NVDA"])
+        got = q(_up.quote("return_on_equity_pct > 200 OR revenue_growth_pct > 10"))
+        self.assertEqual([r["symbol"] for r in got["results"]], ["MSFT"])
+        self.assertEqual(client.get(
+            "/api/screener?dsl=bogus_field > 1").status_code, 400)
+        self.assertEqual(client.get(
+            "/api/screener?dsl=pe_ratio >>").status_code, 400)
 
     def test_screener_page_loads(self):
         self.assertEqual(self.client.get("/screener").status_code, 200)

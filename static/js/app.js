@@ -104,6 +104,45 @@ async function loadFlows() {
   } catch { /* flows strip is best-effort */ }
 }
 
+function drawRRG(canvas, sectors) {
+  const wrap = document.querySelector("#rrgWrap");
+  wrap.hidden = !sectors.length;
+  if (!sectors.length) return;
+  const ctx = canvas.getContext("2d"), W = canvas.width, H = canvas.height;
+  const xs = sectors.map((s) => s.rs_ratio), ys = sectors.map((s) => s.rs_momentum);
+  let minX = Math.min(100, ...xs), maxX = Math.max(100, ...xs);
+  let minY = Math.min(100, ...ys), maxY = Math.max(100, ...ys);
+  const padX = (maxX - minX) * 0.12 || 1, padY = (maxY - minY) * 0.12 || 1;
+  minX -= padX; maxX += padX; minY -= padY; maxY += padY;
+  const X = (v) => 8 + ((v - minX) / (maxX - minX)) * (W - 72);
+  const Y = (v) => 10 + (1 - (v - minY) / (maxY - minY)) * (H - 36);
+  ctx.clearRect(0, 0, W, H);
+  ctx.strokeStyle = "#2a343f"; ctx.fillStyle = "#8b98a5"; ctx.font = "12px system-ui";
+  ctx.beginPath(); ctx.moveTo(X(100), Y(minY)); ctx.lineTo(X(100), Y(maxY)); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(X(minX), Y(100)); ctx.lineTo(X(maxX), Y(100)); ctx.stroke();
+  ctx.fillText("Leading", X(100) + 6, Y(maxY) + 12);
+  ctx.fillText("Weakening", X(100) + 6, Y(minY) - 6);
+  ctx.fillText("Lagging", X(minX) + 6, Y(minY) - 6);
+  ctx.fillText("Improving", X(minX) + 6, Y(maxY) + 12);
+  ctx.fillText("RS-Ratio →", W - 120, H - 4);
+  const colors = { Leading: "#2ea043", Weakening: "#d29922", Lagging: "#f85149", Improving: "#58a6ff" };
+  for (const s of sectors) {
+    ctx.beginPath(); ctx.arc(X(s.rs_ratio), Y(s.rs_momentum), 5, 0, Math.PI * 2);
+    ctx.fillStyle = colors[s.quadrant] || "#8b98a5"; ctx.fill();
+    ctx.fillStyle = "#e6edf3";
+    ctx.fillText(s.sector, X(s.rs_ratio) + 8, Y(s.rs_momentum) + 4);
+  }
+}
+
+async function loadRRG() {
+  try {
+    const sel = document.querySelector("#marketFilter")?.value;
+    const mkt = sel === "US" ? "US" : "IN";
+    const d = await (await fetch(`/api/sector-rotation?market=${mkt}`)).json();
+    drawRRG(document.querySelector("#rrgChart"), d.sectors || []);
+  } catch { /* RRG is best-effort */ }
+}
+
 async function loadBreadth() {
   try {
     const d = await (await fetch(`/api/market-breadth?market=${$("#marketFilter").value}`)).json();
@@ -161,7 +200,7 @@ $("#rows").addEventListener("click", async (e) => {
 });
 $("#search").addEventListener("input", load);
 $("#sort").addEventListener("change", load);
-$("#marketFilter").addEventListener("change", () => { load(); loadBreadth(); });
+$("#marketFilter").addEventListener("change", () => { load(); loadBreadth(); loadRRG(); });
 $("#watchedOnly").addEventListener("change", (e) => { watchedOnly = e.target.checked; load(); });
 $("#wlImportBtn").addEventListener("click", async () => {
   const file = $("#wlImportFile").files[0];
@@ -249,6 +288,7 @@ loadDigest();
 loadGroups();
 loadBreadth();
 loadFlows();
+loadRRG();
 document.querySelector("#newsRefreshAllBtn").addEventListener("click", async () => {
   const msg = document.querySelector("#newsRefreshMsg");
   msg.textContent = "Refreshing headlines…";

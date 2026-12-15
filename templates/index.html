@@ -12,6 +12,11 @@
 <div class="cards" id="trendingStrip"><p class="muted">Loading…</p></div>
 <div class="cards" id="breadthCards"></div>
 <div class="cards" id="flowsStrip"><p class="muted">FII/DII flows loading…</p></div>
+<h2>Sector rotation (RRG)</h2>
+<div id="rrgWrap" hidden>
+  <canvas id="rrgChart" width="1000" height="420" role="img" aria-label="Sector rotation chart"></canvas>
+  <p class="muted">RS-Ratio (x, 100 = average relative strength) vs RS-Momentum (y). Leading top-right, Weakening bottom-right, Lagging bottom-left, Improving top-left.</p>
+</div>
 <div class="toolbar">
   <input id="search" type="search" placeholder="Search symbol or company…" autocomplete="off">
   <select id="marketFilter">

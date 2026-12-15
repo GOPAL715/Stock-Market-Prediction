@@ -78,6 +78,7 @@ change and trend. Runs on the same ensemble forecasts as the Predictions page.</
   <label>IV percentile ≥ <input name="min_iv_percentile" type="number" step="any" min="0" max="100" placeholder="0-100"></label>
   <label>Last EPS surprise ≥ % <input name="min_last_eps_surprise_pct" type="number" step="any" placeholder="beats only: 0"></label>
   <label>Surprise streak ≥ <input name="min_surprise_streak" type="number" step="1" placeholder="e.g. 2"></label>
+  <label>Custom query (DSL) <input name="dsl" type="text" size="42" placeholder="return_on_equity_pct > 15 AND pe_ratio < 20"></label>
   <label>Sort
     <select name="sort">
       <option value="change_pct">Predicted %</option>
@@ -110,6 +111,7 @@ change and trend. Runs on the same ensemble forecasts as the Predictions page.</
       <option value="return_on_equity_pct">ROE %</option>
       <option value="debt_to_equity">Debt/Equity</option>
       <option value="revenue_growth_pct">Revenue growth %</option>
+      <option value="target_revision_pct">Analyst target revision %</option>
     </select>
   </label>
   <label>Order

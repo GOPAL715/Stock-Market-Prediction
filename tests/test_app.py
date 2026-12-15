@@ -15,7 +15,7 @@ class TestApp(unittest.TestCase):
         self.client = app.test_client()
 
     def test_pages_load(self):
-        for path in ("/", "/portfolio", "/predictions", "/stock/AAPL"):
+        for path in ("/", "/portfolio", "/predictions", "/learn", "/stock/AAPL"):
             self.assertEqual(self.client.get(path).status_code, 200, path)
         self.assertEqual(self.client.get("/stock/NOPE").status_code, 404)
 

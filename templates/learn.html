@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}Learn — Stock Tracker{% endblock %}
+{% block content %}
+<h1>Learn</h1>
+<p class="muted">Short, practical lessons tied to the tools on this site. Work top-to-bottom the first time; each lesson ends with something to try on live data. Nothing here is financial advice.</p>
+
+<nav class="toolbar">
+  <a href="#candles">Candles &amp; trends</a>
+  <a href="#indicators">Indicators</a>
+  <a href="#screener">Screening</a>
+  <a href="#backtest">Backtesting</a>
+  <a href="#forecasts">Forecasts &amp; accuracy</a>
+  <a href="#options">Options &amp; IV</a>
+  <a href="#risk">Risk &amp; portfolio</a>
+</nav>
+
+<h2 id="candles">Candles &amp; trends</h2>
+<p>Each candle summarizes one period: <strong>open</strong> (left tick), <strong>high/low</strong> (wick extremes), <strong>close</strong> (right tick). Green = close above open, red = below. A market is in an <em>uptrend</em> when closes make higher highs and higher lows; averages like SMA-50/SMA-200 smooth the noise so the trend is visible. Try it: open any <a href="/stock/AAPL">stock page</a>, switch Line/Candles, toggle SMA-50/200, and use Replay to step bar-by-bar — notice how the trend looks obvious only in hindsight.</p>
+<p><strong>Pitfall:</strong> a single big candle is news, not a trend. Trends are sequences.</p>
+
+<h2 id="indicators">Indicators (RSI, MACD, Stochastic, ATR)</h2>
+<p>Indicators are just math over past prices — they repackage the same data, they don't predict the future.</p>
+<ul>
+  <li><strong>RSI (0–100):</strong> speed of recent gains vs losses. Above 70 = stretched up, below 30 = stretched down. In strong trends RSI can sit at extremes for weeks — extremes alone are not signals.</li>
+  <li><strong>MACD:</strong> difference between fast/slow EMAs minus its own EMA (signal). Crossings mark momentum shifts.</li>
+  <li><strong>Stochastic %K/%D:</strong> where the close sits inside the recent high–low range.</li>
+  <li><strong>ATR:</strong> average true range — a volatility ruler. Position sizing with ATR (risk a fixed % per trade ÷ ATR) is more robust than fixed quantities.</li>
+  <li><strong>Custom formulas:</strong> the stock-page formula box accepts expressions like <code>close / sma(close,50)</code> or <code>rsi(close,14) - 70</code>. Keep formulas simple enough to explain in one sentence.</li>
+</ul>
+
+<h2 id="screener">Screening without fooling yourself</h2>
+<p>A screener narrows 3,000+ candidates to a watchlist — it is a <em>starting</em> filter, not a buy list. Combine one quality filter (e.g. ROE ≥ 15%), one valuation filter (P/E or debt/equity sane), and one timing filter (trend/RSI) rather than stacking five correlated ones. Use the <a href="/screener">screener DSL</a> for compound rules like <code>return_on_equity_pct &gt; 15 AND debt_to_equity &lt; 100 AND mtf_score &gt;= 2</code>, save presets, and revisit survivors on their stock pages. Beware survivorship bias: today's index members are yesterday's winners.</p>
+
+<h2 id="backtest">Backtesting: how not to lie to yourself</h2>
+<ul>
+  <li><strong>Look-ahead:</strong> signals computed at today's close must execute at the <em>next</em> bar. Our simulator enforces this; most spreadsheet backtests cheat here.</li>
+  <li><strong>Costs:</strong> fees + slippage compound. A strategy that trades daily needs a real edge; test with pessimistic costs.</li>
+  <li><strong>Overfitting:</strong> optimizing 20 parameters on the same data guarantees a beautiful, useless curve. Use split-half validation — train on the first half, trust only parameters that also work on the second (the Optimizer's <em>Robust</em> ranking does exactly this).</li>
+  <li><strong>One curve is an anecdote:</strong> check win rate, average win/loss, max drawdown *and its duration*, Sharpe/Sortino, and the Monte-Carlo shuffle band before believing any result.</li>
+</ul>
+<p>Try it: run the <a href="/stock/AAPL">stock-page backtester</a> with SMA crossover, then re-run with slippage 0.5% and watch fragile edges die.</p>
+
+<h2 id="forecasts">Forecasts &amp; accuracy literacy</h2>
+<p>Our ensemble publishes 1/7/30/90-day forecasts with 80% intervals. An 80% interval should contain the actual outcome about 80% of the time — check the <a href="/accuracy">Accuracy page</a> calibration chart before trusting any horizon. Directional accuracy in the 50s% is normal for daily equity moves; anyone promising 70%+ on direction is fitting noise. Per-model accuracy shows <em>which</em> model earns weight per horizon on this symbol — drift-like models often win at short horizons, trend models at longer ones.</p>
+<p><strong>Rule:</strong> trade size should shrink as measured accuracy approaches coin-flip, whatever the point forecast says.</p>
+
+<h2 id="options">Options &amp; implied volatility</h2>
+<p>An option's price embeds the market's expected move: the ATM straddle ≈ expected move over the option's life. Our <strong>IV percentile</strong> records where today's ATM IV sits inside its own history — buying options at the 90th percentile means paying peak insurance; selling premium there is the opposite bet. Greeks summarize sensitivities: <strong>Δ</strong> (direction), <strong>γ</strong> (Δ's acceleration), <strong>θ</strong> (daily time decay — long options bleed θ), <strong>vega</strong> (IV sensitivity). The <a href="/stock/AAPL">strategy builder</a> shows payoff at expiry for multi-leg combos; remember real P&amp;L also includes the path (early assignment, IV changes), not just expiry.</p>
+<p><strong>Pitfall:</strong> max-pain and put/call ratios are positioning trivia, not predictions.</p>
+
+<h2 id="risk">Risk &amp; portfolio basics</h2>
+<ul>
+  <li><strong>Diversification:</strong> correlated holdings are one bet wearing costumes. The <a href="/portfolio">portfolio page</a> shows sector drift, concentration (HHI), and pairwise-correlation benefit.</li>
+  <li><strong>Drawdown:</strong> a 50% loss needs a 100% gain to recover — asymmetric math is why position sizing beats stock picking.</li>
+  <li><strong>Rebalancing:</strong> periodic equal-weight resets harvest volatility but cost fees; test it with the rebalance backtester before adopting a schedule.</li>
+  <li><strong>Paper first:</strong> use the paper journal and alert-following trades to validate any system forward before risking capital.</li>
+</ul>
+<p class="muted">Educational content only — not financial advice. Data may be delayed; verify before acting.</p>
+{% endblock %}

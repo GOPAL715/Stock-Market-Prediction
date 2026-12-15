@@ -37,6 +37,7 @@
   <input type="range" id="replayRange" min="0" max="100" value="100" style="width:10rem" aria-label="Replay position">
   <button type="button" id="replayNext" title="Step forward">›</button>
   <span id="replayLabel" class="muted"></span>
+  <button type="button" id="chartPngBtn">Save chart PNG</button>
   <input id="cstmFormula" placeholder="custom: close / sma(close,50)" size="26" aria-label="Custom indicator formula">
   <button type="button" id="cstmPlot">Plot</button>
   <span id="cstmMsg" class="muted"></span>
@@ -71,6 +72,10 @@
 <div id="ivHistoryWrap" hidden>
   <h3>ATM IV history (vs realized vol)</h3>
   <canvas id="ivChart" width="1000" height="180" role="img" aria-label="Implied volatility history chart"></canvas>
+</div>
+<div id="ivSurfaceWrap" hidden>
+  <h3>IV surface (IV % by strike, per expiry)</h3>
+  <canvas id="ivSurfaceChart" width="1000" height="220" role="img" aria-label="IV surface chart"></canvas>
 </div>
 
 <h3>Options strategy builder (payoff at expiry)</h3>
@@ -113,11 +118,14 @@
     <option value="rsi">RSI mean-reversion</option>
     <option value="macd">MACD momentum</option>
     <option value="bollinger">Bollinger breakout</option>
+    <option value="custom">Custom (formula)</option>
   </select></label>
   <label>Fast <input name="fast" type="number" min="2" max="249" value="20"></label>
   <label>Slow <input name="slow" type="number" min="3" max="250" value="50"></label>
   <label>Fee % <input name="fee" type="number" step="any" min="0" max="5" value="0.1"></label>
   <label>Slippage % <input name="slippage" type="number" step="any" min="0" max="5" value="0"></label>
+  <label>Entry <input name="entry" type="text" size="26" placeholder="crossover(sma(close,5), sma(close,20))"></label>
+  <label>Exit <input name="exit" type="text" size="26" placeholder="crossunder(sma(close,5), sma(close,20))"></label>
   <label>Optimizer ranks by <select name="optSort">
     <option value="return">Train return</option>
     <option value="sharpe">Train Sharpe</option>
@@ -130,6 +138,8 @@
   <button type="button" id="saveBacktestBtn">Save run</button>
   <button type="button" id="btShareBtn">Copy share link</button>
   <span id="btShareMsg" class="muted"></span>
+  <label>Import run <input type="file" id="btImportFile" accept=".json,application/json"></label>
+  <span id="btImportMsg" class="muted"></span>
   <label>Intraday <select id="intraInterval">
     <option value="5m">5m</option>
     <option value="15m" selected>15m</option>

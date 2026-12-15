@@ -60,5 +60,20 @@ Use “Reactivate” to arm it again.</p>
   <thead><tr><th>Symbol</th><th>Metric</th><th>Threshold</th><th>Last value</th><th>Status</th><th></th></tr></thead>
   <tbody id="fundAlertRows"><tr><td colspan="6">Loading…</td></tr></tbody>
 </table>
+
+<h2>Formula alerts</h2>
+<p class="muted">Fires once when your expression crosses above 0. Fields: close/open/high/low/volume.
+Functions: sma(x,n), ema(x,n), rsi(x,n), highest/lowest(x,n), abs(x), crossover(a,b), crossunder(a,b).
+Example: <code>rsi(close, 14) - 70</code> or <code>close - sma(close, 50)</code>.</p>
+<form id="formulaAlertForm" class="inline-form">
+  <input name="symbol" list="symbols" placeholder="Symbol" required>
+  <input name="formula" type="text" size="42" placeholder="close - sma(close, 50)" required>
+  <button type="submit">Create formula alert</button>
+</form>
+<p id="formulaAlertMsg" class="muted"></p>
+<table class="stocks">
+  <thead><tr><th>Symbol</th><th>Formula</th><th>Last value</th><th>Status</th><th></th></tr></thead>
+  <tbody id="formulaAlertRows"><tr><td colspan="5">Loading…</td></tr></tbody>
+</table>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='js/alerts.js') }}"></script>{% endblock %}

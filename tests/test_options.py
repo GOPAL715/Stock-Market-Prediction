@@ -193,5 +193,35 @@ class TestOptions(unittest.TestCase):
         self.assertFalse(fn())
 
 
+    def test_iv_surface_endpoint(self):
+        def fake_surface(sc, expiry=None):
+            if "AAPL" not in sc:
+                return {}
+            exp = expiry or "2026-12-18"
+            base_iv = 40.0 if exp == "2026-12-18" else 35.0
+            rows_c = [{"strike": float(k), "implied_volatility_pct": base_iv + (k - 340) / 100}
+                      for k in (330, 340, 350)]
+            rows_p = [{"strike": float(k), "implied_volatility_pct": base_iv + 2}
+                      for k in (330, 340, 350)]
+            return {"AAPL": {"expiry": exp, "expiries": ["2026-12-18", "2027-01-15"],
+                             "current_price": 340.0, "calls": rows_c, "puts": rows_p}}
+
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        client = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                            auth_required=False,
+                            options_chain_fetcher=fake_surface).test_client()
+        data = client.get("/api/stocks/AAPL/options/iv-surface?expiries=2").get_json()
+        self.assertEqual(len(data["surface"]), 2)
+        self.assertEqual(data["surface"][0]["expiry"], "2026-12-18")
+        self.assertEqual([p["strike"] for p in data["surface"][0]["points"]],
+                         [330.0, 340.0, 350.0])
+        self.assertEqual(data["surface"][1]["points"][1]["call_iv_pct"], 35.0)
+        self.assertEqual(client.get(
+            "/api/stocks/AAPL/options/iv-surface?expiries=9").status_code, 400)
+        self.assertEqual(client.get(
+            "/api/stocks/NOPE/options/iv-surface").status_code, 404)
+
+
 if __name__ == "__main__":
     unittest.main()

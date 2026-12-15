@@ -430,6 +430,8 @@ function renderBtStats(bt) {
     card("Trades", `${bt.n_trades} <small>(${bt.exposure_pct}% time in market)</small>`),
     ...(bt.closed_trades ? [card("Win rate",
       `${bt.win_rate_pct}% <small>(${bt.closed_trades} closed · avg win ${bt.avg_win_pct ?? "—"}% / avg loss ${bt.avg_loss_pct ?? "—"}%)</small>`)] : []),
+    ...(bt.mc_final_p50 != null ? [card("Trade Monte Carlo",
+      `${bt.mc_final_p50} <small>(p5 ${bt.mc_final_p5} – p95 ${bt.mc_final_p95}, shuffled closed trades)</small>`)] : []),
     ...(bt.sharpe_ratio != null ? [card("Sharpe / Sortino",
       `${bt.sharpe_ratio}${bt.sortino_ratio != null ? ` / ${bt.sortino_ratio}` : ""}${bt.cagr_pct != null && bt.max_drawdown_pct < 0 ? ` <small>(Calmar ${(bt.cagr_pct / Math.abs(bt.max_drawdown_pct)).toFixed(2)})</small>` : ""}`)] : []),
   ].join("");
@@ -437,7 +439,7 @@ function renderBtStats(bt) {
 
 async function loadBacktest() {
   const data = Object.fromEntries(new FormData(document.querySelector("#backtestForm")));
-  const res = await fetch(`/api/stocks/${symbol}/backtest?fast=${data.fast}&slow=${data.slow}&fee=${data.fee}&strategy=${data.strategy || "sma"}&slippage=${data.slippage ?? 0}`);
+  const res = await fetch(`/api/stocks/${symbol}/backtest?fast=${data.fast}&slow=${data.slow}&fee=${data.fee}&strategy=${data.strategy || "sma"}&slippage=${data.slippage ?? 0}&entry=${encodeURIComponent(data.entry || "")}&exit=${encodeURIComponent(data.exit || "")}`);
   const bt = await res.json();
   if (!res.ok) { document.querySelector("#backtestStats").innerHTML = `<p class="down">${bt.error}</p>`; return; }
   renderBtStats(bt);
@@ -447,7 +449,7 @@ async function loadBacktest() {
 document.querySelector("#intraBtBtn").addEventListener("click", async () => {
   const data = Object.fromEntries(new FormData(document.querySelector("#backtestForm")));
   const interval = document.querySelector("#intraInterval").value;
-  const res = await fetch(`/api/stocks/${symbol}/backtest/intraday?interval=${interval}&days=5&fast=${data.fast}&slow=${data.slow}&fee=${data.fee}&strategy=${data.strategy || "sma"}&slippage=${data.slippage ?? 0}`);
+  const res = await fetch(`/api/stocks/${symbol}/backtest/intraday?interval=${interval}&days=5&fast=${data.fast}&slow=${data.slow}&fee=${data.fee}&strategy=${data.strategy || "sma"}&slippage=${data.slippage ?? 0}&entry=${encodeURIComponent(data.entry || "")}&exit=${encodeURIComponent(data.exit || "")}`);
   const bt = await res.json();
   const stats = document.querySelector("#backtestStats");
   if (!res.ok) { stats.innerHTML = `<p class="down">${bt.error}</p>`; return; }
@@ -493,10 +495,10 @@ async function loadSavedBacktests() {
           const strat = b.strategy || "sma";
           const label = strat === "sma" ? `${b.fast}/${b.slow} SMA`
             : strat === "macd" ? `${b.fast}/${b.slow} MACD`
-            : strat === "rsi" ? `RSI${b.fast}` : `BB${b.fast}`;
+            : strat === "rsi" ? `RSI${b.fast}` : strat === "custom" ? "Custom" : `BB${b.fast}`;
           return `${label} → ${sign(b.total_return_pct)}%` +
             `${b.win_rate_pct != null ? ` (win ${b.win_rate_pct}%)` : ""}${b.sharpe_ratio != null ? ` · Sharpe ${b.sharpe_ratio}` : ""} ` +
-            `(<button data-delbt="${b.id}">delete</button>)`;
+            `(<button data-btexport="${b.id}">export</button> <button data-delbt="${b.id}">delete</button>)`;
         }).join(" · ")
       : "";
   } catch { /* saved list is best-effort */ }
@@ -508,10 +510,42 @@ document.querySelector("#saveBacktestBtn").addEventListener("click", async () =>
   loadSavedBacktests();
 });
 document.querySelector("#savedBacktests").addEventListener("click", async (e) => {
+  const exp = e.target.closest("[data-btexport]");
+  if (exp) {
+    const d = await (await fetch(`/api/backtests/${exp.dataset.btexport}/export`)).json();
+    const blob = new Blob([JSON.stringify(d, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `backtest-${d.symbol || symbol}.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    return;
+  }
   const b = e.target.closest("[data-delbt]");
   if (!b) return;
   await fetch(`/api/backtests/${b.dataset.delbt}`, { method: "DELETE" });
   loadSavedBacktests();
+});
+document.querySelector("#btImportFile").addEventListener("change", async (e) => {
+  const msg = document.querySelector("#btImportMsg");
+  const file = e.target.files[0];
+  if (!file) return;
+  try {
+    const payload = JSON.parse(await file.text());
+    const res = await fetch("/api/backtests/import", { method: "POST",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+    const out = await res.json();
+    msg.textContent = res.ok ? "Run imported and saved." : out.error;
+    if (res.ok) loadSavedBacktests();
+  } catch {
+    msg.textContent = "Could not parse that JSON file.";
+  }
+});
+document.querySelector("#chartPngBtn").addEventListener("click", () => {
+  const a = document.createElement("a");
+  a.href = document.querySelector("#chart").toDataURL("image/png");
+  a.download = `${symbol}-chart.png`;
+  a.click();
 });
 document.querySelector("#optimizeBtn").addEventListener("click", async () => {
   const form = document.querySelector("#backtestForm");
@@ -801,6 +835,55 @@ async function loadIvHistory() {
   } catch { /* best-effort */ }
 }
 
+function drawIvSurface(canvas, surface) {
+  const usable = (surface || []).filter((s) => (s.points || []).length >= 2);
+  canvas.hidden = !usable.length;
+  document.querySelector("#ivSurfaceWrap").hidden = !usable.length;
+  if (!usable.length) return;
+  const ctx = canvas.getContext("2d"), W = canvas.width, H = canvas.height;
+  const strikes = usable.flatMap((s) => s.points.map((p) => p.strike));
+  const ivs = usable.flatMap((s) => s.points.flatMap((p) => [p.call_iv_pct, p.put_iv_pct]).filter((v) => v != null));
+  if (!ivs.length) { canvas.hidden = true; document.querySelector("#ivSurfaceWrap").hidden = true; return; }
+  const minX = Math.min(...strikes), maxX = Math.max(...strikes);
+  let minY = Math.min(...ivs), maxY = Math.max(...ivs);
+  const pad = (maxY - minY) * 0.15 || 1;
+  minY -= pad; maxY += pad;
+  const X = (v) => 8 + ((v - minX) / (maxX - minX || 1)) * (W - 72);
+  const Y = (v) => 10 + (1 - (v - minY) / (maxY - minY)) * (H - 36);
+  ctx.clearRect(0, 0, W, H);
+  ctx.strokeStyle = "#2a343f"; ctx.fillStyle = "#8b98a5"; ctx.font = "12px system-ui";
+  [minY, (minY + maxY) / 2, maxY].forEach((v) => {
+    ctx.beginPath(); ctx.moveTo(8, Y(v)); ctx.lineTo(W - 64, Y(v)); ctx.stroke();
+    ctx.fillText(v.toFixed(0) + "%", W - 56, Y(v) + 4);
+  });
+  const colors = ["#388bfd", "#d29922", "#2ea043", "#bc8cff"];
+  usable.forEach((s, ei) => {
+    const color = colors[ei % colors.length];
+    const line = (key, dashed) => {
+      ctx.beginPath(); ctx.setLineDash(dashed ? [5, 4] : []);
+      let started = false;
+      for (const p of s.points) {
+        if (p[key] == null) { started = false; continue; }
+        started ? ctx.lineTo(X(p.strike), Y(p[key])) : ctx.moveTo(X(p.strike), Y(p[key]));
+        started = true;
+      }
+      ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.stroke(); ctx.setLineDash([]);
+    };
+    line("call_iv_pct", false);
+    line("put_iv_pct", true);
+    ctx.fillStyle = color;
+    ctx.fillText(`${s.expiry} (${s.days_to_expiry ?? "?"}d)`, 12, 20 + ei * 16);
+  });
+}
+
+async function loadIvSurface() {
+  try {
+    const d = await (await fetch(`/api/stocks/${symbol}/options/iv-surface?expiries=3`)).json();
+    if (!d.surface) return;
+    drawIvSurface(document.querySelector("#ivSurfaceChart"), d.surface);
+  } catch { /* surface is best-effort */ }
+}
+
 function drawIvSkew(chain) {
   const canvas = document.querySelector("#ivSkew");
   if (!canvas) return;
@@ -880,6 +963,7 @@ async function loadOptionsChain(expiry) {
       <p class="muted">Spot ${chain.current_price} · expiry ${chain.expiry}${chain.max_pain_strike != null ? ` · max pain ${chain.max_pain_strike}` : ""}${earnInside ? ` · <strong>earnings inside this expiry</strong>` : ""} · OI calls ${(chain.calls || []).reduce((s, r) => s + (r.open_interest || 0), 0).toLocaleString()} / puts ${(chain.puts || []).reduce((s, r) => s + (r.open_interest || 0), 0).toLocaleString()}${(chain.calls || []).reduce((s, r) => s + (r.open_interest || 0), 0) ? ` (P/C ${((chain.puts || []).reduce((s, r) => s + (r.open_interest || 0), 0) / (chain.calls || []).reduce((s, r) => s + (r.open_interest || 0), 0)).toFixed(2)})` : ""} · Δ at r=0 from each contract's IV — hover a Δ for γ/θ/vega/IV</p>
       <canvas id="ivSkew" width="1000" height="160" role="img" aria-label="IV skew chart" hidden></canvas>`;
     drawIvSkew(chain);
+    loadIvSurface();
   } catch { panel.innerHTML = `<p class="muted">Options chain unavailable.</p>`; }
 }
 document.querySelector("#ivRefreshBtn").addEventListener("click", async () => {

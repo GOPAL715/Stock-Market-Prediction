@@ -210,7 +210,7 @@ function drawMonthlyReturns(canvas, equity) {
 
 async function loadPortBacktest() {
   const data = Object.fromEntries(new FormData(document.querySelector("#portBacktestForm")));
-  const res = await fetch(`/api/portfolio/backtest?fast=${data.fast}&slow=${data.slow}&fee=${data.fee}&strategy=${data.strategy || "sma"}&slippage=${data.slippage ?? 0}`);
+  const res = await fetch(`/api/portfolio/backtest?fast=${data.fast}&slow=${data.slow}&fee=${data.fee}&strategy=${data.strategy || "sma"}&slippage=${data.slippage ?? 0}&entry=${encodeURIComponent(data.entry || "")}&exit=${encodeURIComponent(data.exit || "")}`);
   const d = await res.json();
   const stats = document.querySelector("#portBacktestStats");
   if (!res.ok) { stats.innerHTML = `<p class="down">${d.error}</p>`; return; }
@@ -227,6 +227,28 @@ async function loadPortBacktest() {
 }
 document.querySelector("#portBacktestForm").addEventListener("submit", (e) => {
   e.preventDefault(); loadPortBacktest();
+});
+document.querySelector("#portRebalBtn").addEventListener("click", async () => {
+  const form = document.querySelector("#portBacktestForm");
+  const fee = form.querySelector("[name=fee]").value;
+  const slip = form.querySelector("[name=slippage]").value;
+  const freq = document.querySelector("#rebalFreq").value;
+  const out = document.querySelector("#portOptResults");
+  out.innerHTML = `<p class="muted">Running rebalance backtest…</p>`;
+  const d = await (await fetch(`/api/portfolio/rebalance-backtest?freq=${freq}&fee=${fee}&slippage=${slip}`)).json();
+  if (d.error) { out.innerHTML = `<p class="down">${d.error}</p>`; return; }
+  const stats = document.querySelector("#portBacktestStats");
+  const card = (k, v) => `<div class="card"><h3>${k}</h3><div class="value">${v}</div></div>`;
+  const groups = Object.entries(d.by_currency || {});
+  stats.innerHTML = groups.length
+    ? groups.map(([cur, g]) => card(`${cur} rebalance (${freq})`,
+        `${sign(g.total_return_pct)}% (B&H ${sign(g.buyhold_return_pct)}%, ${g.n_rebalances} rebalances)`)).join("")
+    : `<p class="muted">No currency group with 2+ holdings long enough to rebalance-test.</p>`;
+  out.innerHTML = "";
+  if (groups.length) {
+    drawRiskCurve(document.querySelector("#portBacktestChart"), groups[0][1].equity);
+    drawMonthlyReturns(document.querySelector("#portBtMonthly"), groups[0][1].equity);
+  }
 });
 document.querySelector("#portOptBtn").addEventListener("click", async () => {
   const form = document.querySelector("#portBacktestForm");
@@ -390,6 +412,8 @@ async function loadPaper() {
         card(`${c} realized P&L`, `<span class="${v >= 0 ? "up" : "down"}">${sign(v)}</span>`)),
       ...Object.entries(d.unrealized_by_currency || {}).map(([c, v]) =>
         card(`${c} unrealized P&L`, `<span class="${v >= 0 ? "up" : "down"}">${sign(v)}</span>`)),
+      ...Object.entries(d.fifo_realized_by_currency || {}).map(([c, v]) =>
+        card(`${c} FIFO realized P&L`, `<span class="${v >= 0 ? "up" : "down"}">${sign(v)}</span>`)),
     ];
     document.querySelector("#paperSummary").innerHTML = [...posCards, ...totCards].join("")
       || `<p class="muted">No paper positions yet.</p>`;

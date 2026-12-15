@@ -141,7 +141,7 @@ class TestFundamentals(unittest.TestCase):
         res = self.client.post("/api/fundamentals/refresh?market=ALL").get_json()
         self.assertEqual(res["updated"], 3)
         # P/E >= 25 keeps AAPL (30) only; NVDA unknown P/E is excluded.
-        data = self.client.get("/api/screener?min_pe=25").get_json()
+        data = self.client.get("/api/screener?market=US&min_pe=25").get_json()
         self.assertEqual([r["symbol"] for r in data["results"]], ["AAPL"])
         # Market-cap floor in listing currency: only RELIANCE (INR 1.7e13) >= 1e13.
         data = self.client.get("/api/screener?min_market_cap=1e13").get_json()

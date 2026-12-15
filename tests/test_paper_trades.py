@@ -32,6 +32,9 @@ class TestPaperTrades(unittest.TestCase):
         self.assertEqual(pos["MSFT"]["qty"], 0)
         self.assertEqual(pos["MSFT"]["realized_pnl"], 200.0)
         self.assertEqual(data["realized_by_currency"]["USD"], 400.0)
+        # FIFO: AAPL sell 5@150 closes the 100-lot first -> +250 (vs avg-cost 200).
+        self.assertEqual(pos["AAPL"]["fifo_realized_pnl"], 250.0)
+        self.assertEqual(data["fifo_realized_by_currency"]["USD"], 450.0)
 
     def test_validation_and_delete(self):
         self.assertEqual(self.add(symbol="NOPE", side="buy", qty=1).status_code, 400)

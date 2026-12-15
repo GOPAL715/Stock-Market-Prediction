@@ -137,8 +137,38 @@ document.querySelector("#fundAlertRows").addEventListener("click", async (e) => 
   await fetch(`/api/fundamental-alerts/${b.dataset.funddel}`, { method: "DELETE" });
   loadFundAlerts();
 });
+async function loadFormulaAlerts() {
+  try {
+    const rows = await (await fetch("/api/formula-alerts")).json();
+    document.querySelector("#formulaAlertRows").innerHTML = Array.isArray(rows) && rows.length
+      ? rows.map((a) => `<tr><td><a href="/stock/${a.symbol}">${a.symbol}</a></td>
+          <td><code>${a.formula}</code></td>
+          <td>${a.last_value == null ? "—" : Number(a.last_value).toFixed(4)}</td>
+          <td>${a.triggered_at ? "Triggered" : a.active ? "Watching" : "Inactive"}</td>
+          <td><button data-formuladel="${a.id}">Delete</button></td></tr>`).join("")
+      : "<tr><td colspan='5'>No formula alerts.</td></tr>";
+  } catch { /* best-effort */ }
+}
+document.querySelector("#formulaAlertForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const data = Object.fromEntries(new FormData(e.target));
+  data.symbol = (data.symbol || "").toUpperCase();
+  const res = await fetch("/api/formula-alerts", { method: "POST",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+  document.querySelector("#formulaAlertMsg").textContent =
+    res.ok ? "Formula alert created." : (await res.json()).error;
+  if (res.ok) loadFormulaAlerts();
+});
+document.querySelector("#formulaAlertRows").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-formuladel]");
+  if (!b) return;
+  await fetch(`/api/formula-alerts/${b.dataset.formuladel}`, { method: "DELETE" });
+  loadFormulaAlerts();
+});
+
 loadSymbols();
 loadTemplates();
 loadFundAlerts();
+loadFormulaAlerts();
 load();
 setInterval(load, 10000);
