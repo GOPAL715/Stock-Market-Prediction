@@ -625,28 +625,47 @@ class MarketEngine:
                  and UNIVERSE[s][2] == currency]
         if len(peers) < 2:
             return None, peers
-        cache_key = (symbol, self._basket_gen)
-        if cache_key in _BASKET_CACHE:
-            return list(_BASKET_CACHE[cache_key]), peers
-        # Cap basket size for computation (huge fallback sectors like the
-        # expanded universe's "Other" would otherwise build 2,600-peer maps
-        # per symbol); the returned peer list stays complete.
-        basket_peers = peers
-        if len(peers) > 60:
-            stride = (len(peers) + 59) // 60
-            basket_peers = peers[::stride]
-        peer_dated = {p: self.dated_closes(p) for p in basket_peers}
-        maps = [dict(peer_dated[p]) for p in basket_peers]
-        common = sorted(set.intersection(*[set(m) for m in maps]))
+        # Shared sector aggregate (all members incl. self, stride-capped at
+        # 60 sampled members), cached per generation: per-date sums of
+        # base-normalized closes. The self-excluded basket is then
+        # (sum - self_norm) / (n - 1) per date — algebraically the same
+        # equal-weight peer basket, at O(dates) per symbol instead of
+        # O(peers x dates). Common dates are over all sampled members
+        # (a superset constraint vs peers-only; identical for full histories).
+        agg_key = ("sectoragg", sector, currency, self._basket_gen)
+        agg = _BASKET_CACHE.get(agg_key)
+        if agg is None:
+            members = [s for s in UNIVERSE
+                       if UNIVERSE[s][1] == sector and UNIVERSE[s][2] == currency]
+            sampled = members
+            if len(members) > 60:
+                stride = (len(members) + 59) // 60
+                sampled = members[::stride]
+            maps = {p: dict(self.dated_closes(p) or []) for p in sampled}
+            common = sorted(set.intersection(*[set(m) for m in maps.values()])) if maps else []
+            if len(common) >= 340:
+                base = {p: maps[p][common[0]] for p in sampled}
+                sums = [sum(maps[p][d] / base[p] for p in sampled) for d in common]
+                agg = (common, sums, base, sampled)
+            else:
+                agg = (common, [], {}, sampled)
+            if len(_BASKET_CACHE) >= 1024:
+                _BASKET_CACHE.pop(next(iter(_BASKET_CACHE)))
+            _BASKET_CACHE[agg_key] = agg
+        common, sums, base, sampled = agg
         if len(common) < 340:  # prediction needs ~340 sessions minimum
             return None, peers
-        base = {p: m[common[0]] for p, m in zip(basket_peers, maps)}
-        dated = [(d, round(sum(m[d] / base[p] for p, m in zip(basket_peers, maps))
-                            / len(basket_peers) * 100, 4)) for d in common]
-        if len(_BASKET_CACHE) >= 1024:
-            _BASKET_CACHE.pop(next(iter(_BASKET_CACHE)))
-        _BASKET_CACHE[cache_key] = dated
-        return list(dated), peers
+        if symbol in base and len(sampled) > 1:
+            self_map = dict(self.dated_closes(symbol) or [])
+            n = len(sampled)
+            dated = [(d, round((sums[i] - self_map[d] / base[symbol]) / (n - 1) * 100, 4))
+                     for i, d in enumerate(common) if d in self_map]
+        else:
+            dated = [(d, round(sums[i] / len(sampled) * 100, 4))
+                     for i, d in enumerate(common)]
+        if len(dated) < 340:
+            return None, peers
+        return dated, peers
 
     def country_basket_dated(self, country):
         """Equal-weight basket (base 100) of ALL symbols in a country
