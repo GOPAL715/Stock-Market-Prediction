@@ -93,6 +93,31 @@ class TestMarketEngine(unittest.TestCase):
         self.assertGreater(len(dated), 340)
         self.assertAlmostEqual(dated[0][1], 100.0, places=3)
 
+    def test_asset_universe(self):
+        for sym in ("BTCUSD", "ETHUSD", "EURUSD", "USDJPY", "ES1", "GC1",
+                    "NIFTY", "BANKNIFTY", "SPX", "VIX"):
+            self.assertTrue(self.market.has(sym), sym)
+            q = self.market.get(sym)
+            self.assertIsNotNone(q, sym)
+            self.assertGreater(q["price"], 0, sym)
+        sectors = MarketEngine.sectors()
+        for s in ("Crypto", "Forex", "Futures", "Indices"):
+            self.assertIn(s, sectors)
+        self.assertEqual(UNIVERSE["BTCUSD"][1], "Crypto")
+        self.assertEqual(UNIVERSE["NIFTY"][1], "Indices")
+        # JPY/CHF quotes must not break list_all market filtering.
+        rows = self.market.list_all(market="ALL", query="USDJPY")
+        self.assertEqual([r["symbol"] for r in rows], ["USDJPY"])
+        self.assertEqual(rows[0]["currency"], "JPY")
+
+    def test_asset_yahoo_mapping(self):
+        from realdata import yahoo_symbol
+        self.assertEqual(yahoo_symbol("BTCUSD", "USD"), "BTC-USD")
+        self.assertEqual(yahoo_symbol("EURUSD", "USD"), "EURUSD=X")
+        self.assertEqual(yahoo_symbol("ES1", "USD"), "ES=F")
+        self.assertEqual(yahoo_symbol("NIFTY", "INR"), "^NSEI")
+        self.assertEqual(yahoo_symbol("VIX", "USD"), "^VIX")
+
     def test_universe_currencies(self):
         self.assertEqual(UNIVERSE["RELIANCE"][2], "INR")
         self.assertEqual(UNIVERSE["AAPL"][2], "USD")

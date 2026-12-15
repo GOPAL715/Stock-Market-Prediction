@@ -647,6 +647,46 @@ def fetch_dividends(symbol_currency):
     return out
 
 
+def fetch_corporate_actions(symbol_currency):
+    """{symbol: currency} -> {symbol: {dividends: [{date, amount}],
+    splits: [{date, ratio}]}} — full paid-dividend and split history
+    from Yahoo (ascending by date). Symbols with neither are absent."""
+    import yfinance as yf  # lazy: only needed when refreshing
+
+    from realdata import yahoo_symbol
+
+    def _series(frame):
+        rows = []
+        try:
+            items = list(frame.items())  # pandas Series of date -> value
+        except Exception:
+            return rows
+        for idx, val in items:
+            try:
+                d = idx.date().isoformat() if hasattr(idx, "date") else str(idx)[:10]
+                v = float(val)
+            except Exception:
+                continue
+            if math.isfinite(v):
+                rows.append((d, v))
+        return sorted(rows)
+
+    out = {}
+    for symbol, currency in symbol_currency.items():
+        try:
+            ticker = yf.Ticker(yahoo_symbol(symbol, currency))
+            divs = _series(ticker.dividends)
+            splits = _series(ticker.splits)
+        except Exception:
+            continue
+        if divs or splits:
+            out[symbol.upper()] = {
+                "dividends": [{"date": d, "amount": v} for d, v in divs],
+                "splits": [{"date": d, "ratio": v} for d, v in splits],
+            }
+    return out
+
+
 def fetch_earnings_history(symbol_currency):
     """{symbol: currency} -> {symbol: [all earnings dates ISO, ascending]}."""
     import yfinance as yf  # lazy: only needed when refreshing
@@ -764,7 +804,10 @@ class FundamentalsCache:
                 "CREATE TABLE IF NOT EXISTS shareholding_cache ("
                 "symbol TEXT NOT NULL, quarter TEXT NOT NULL, promoter_pct REAL, "
                 "fii_pct REAL, dii_pct REAL, public_pct REAL, "
-                "PRIMARY KEY (symbol, quarter));")
+                "PRIMARY KEY (symbol, quarter));"
+                "CREATE TABLE IF NOT EXISTS corp_actions_cache ("
+                "symbol TEXT PRIMARY KEY, payload_json TEXT, "
+                "fetched_at TEXT NOT NULL);")
             cols = [r[1] for r in conn.execute("PRAGMA table_info(earnings_cache)")]
             if "last_earnings_date" not in cols:
                 conn.execute(
@@ -907,6 +950,31 @@ class FundamentalsCache:
                 "SELECT quarter, promoter_pct, fii_pct, dii_pct, public_pct "
                 "FROM shareholding_cache WHERE symbol = ? ORDER BY quarter",
                 (symbol.upper(),))]
+
+    # -- corporate actions (dividend + split history) ------------------------
+    def save_corp_actions(self, symbol, payload):
+        now = datetime.now().isoformat(timespec="seconds")
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO corp_actions_cache "
+                "(symbol, payload_json, fetched_at) VALUES (?, ?, ?)",
+                (symbol.upper(), json.dumps(payload or {}), now))
+        return self.corp_actions(symbol)
+
+    def corp_actions(self, symbol):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT payload_json, fetched_at FROM corp_actions_cache "
+                "WHERE symbol = ?", (symbol.upper(),)).fetchone()
+        if not row:
+            return None
+        try:
+            payload = json.loads(row["payload_json"]) or {}
+        except (TypeError, ValueError):
+            payload = {}
+        return {"dividends": payload.get("dividends") or [],
+                "splits": payload.get("splits") or [],
+                "fetched_at": row["fetched_at"]}
 
     # -- dividends -----------------------------------------------------------
     def save_dividend(self, symbol, row):

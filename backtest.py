@@ -33,6 +33,75 @@ def _sma(closes, period):
     return out
 
 
+def _finalize(equity, closed_pnls, exposed_bars, trades, dates, closes,
+              bh_base, start, fee_pct, slippage_pct, initial, max_points):
+    """Shared stats/return-shape for the close-based and OHLC simulators."""
+    _vals = [p["value"] for p in equity]
+    _rets = [_vals[i] / _vals[i - 1] - 1 for i in range(1, len(_vals)) if _vals[i - 1] > 0]
+    sharpe = sortino = None
+    if len(_rets) >= 20:
+        _sd = _pstdev(_rets)
+        if _sd > 1e-4:  # below this, return variance is rounding noise
+            sharpe = round(statistics.mean(_rets) / _sd * (252 ** 0.5), 2)
+        _down = [min(r, 0.0) for r in _rets]
+        _dsd = _pstdev(_down) if len(_down) >= 20 else 0.0
+        if _dsd > 1e-4:
+            sortino = round(statistics.mean(_rets) / _dsd * (252 ** 0.5), 2)
+    peak, peak_i, max_dd, max_dd_bars = equity[0]["value"], 0, 0.0, 0
+    for i, point in enumerate(equity):
+        if point["value"] > peak:
+            peak, peak_i = point["value"], i
+        if peak > 0:
+            dd_now = (point["value"] / peak - 1) * 100
+            if dd_now < max_dd:
+                max_dd, max_dd_bars = dd_now, i - peak_i
+    if len(equity) > max_points:
+        step = (len(equity) + max_points - 1) // max_points
+        equity = equity[::step] + ([equity[-1]] if (len(equity) - 1) % step else [])
+    final = equity[-1]["value"]
+    wins = [p for p in closed_pnls if p > 0]
+    losses = [p for p in closed_pnls if p < 0]
+    mc_p5 = mc_p50 = mc_p95 = None
+    if len(closed_pnls) >= 5:
+        import random as _random
+
+        _rng = _random.Random(42)
+        _mults = [1 + p / 100 for p in closed_pnls]
+        _finals = []
+        for _ in range(1000):
+            _v = initial
+            for _i in range(len(_mults)):
+                _v *= _mults[_rng.randrange(len(_mults))]
+            _finals.append(_v)
+        _finals.sort()
+        mc_p5 = round(_finals[50], 2)
+        mc_p50 = round(_finals[500], 2)
+        mc_p95 = round(_finals[950], 2)
+    return {
+        "fee_pct": fee_pct, "slippage_pct": slippage_pct, "initial": initial,
+        "closed_trades": len(closed_pnls),
+        "win_rate_pct": (round(len(wins) / len(closed_pnls) * 100, 1)
+                         if closed_pnls else None),
+        "avg_win_pct": round(sum(wins) / len(wins), 2) if wins else None,
+        "avg_loss_pct": round(sum(losses) / len(losses), 2) if losses else None,
+        "start_date": dates[start], "end_date": dates[-1],
+        "final_value": final,
+        "total_return_pct": round((final / initial - 1) * 100, 2),
+        "buyhold_return_pct": round((closes[-1] / bh_base - 1) * 100, 2),
+        "max_drawdown_pct": round(max_dd, 2),
+        "max_dd_duration_bars": max_dd_bars,
+        "exposure_pct": round(exposed_bars / max(1, len(dates) - start) * 100, 1),
+        "sharpe_ratio": sharpe,
+        "sortino_ratio": sortino,
+        "mc_final_p5": mc_p5, "mc_final_p50": mc_p50, "mc_final_p95": mc_p95,
+        "cagr_pct": (round(((final / initial) ** (252 / (len(dates) - start)) - 1) * 100, 2)
+                     if len(dates) - start >= 252 and final > 0 else None),
+        "n_trades": len(trades),
+        "trades": trades,
+        "equity": equity,
+    }
+
+
 def _simulate(dated_closes, signal_at, start, fee_pct=0.1, initial=100.0,
               max_points=500, insufficient="Insufficient history",
               slippage_pct=0.0, allow_short=False, pyramiding=False):
@@ -107,71 +176,139 @@ def _simulate(dated_closes, signal_at, start, fee_pct=0.1, initial=100.0,
             "value": round(cash + shares * price + (entry_cost if shares < 0 else 0.0), 2),
             "buyhold": round(initial * price / bh_base, 2),
         })
+    return _finalize(equity, closed_pnls, exposed_bars, trades, dates,
+                     closes, bh_base, start, fee_pct, slippage_pct,
+                     initial, max_points)
 
-    _vals = [p["value"] for p in equity]
-    _rets = [_vals[i] / _vals[i - 1] - 1 for i in range(1, len(_vals)) if _vals[i - 1] > 0]
-    sharpe = sortino = None
-    if len(_rets) >= 20:
-        _sd = _pstdev(_rets)
-        if _sd > 1e-4:  # below this, return variance is rounding noise
-            sharpe = round(statistics.mean(_rets) / _sd * (252 ** 0.5), 2)
-        _down = [min(r, 0.0) for r in _rets]
-        _dsd = _pstdev(_down) if len(_down) >= 20 else 0.0
-        if _dsd > 1e-4:
-            sortino = round(statistics.mean(_rets) / _dsd * (252 ** 0.5), 2)
-    peak, peak_i, max_dd, max_dd_bars = equity[0]["value"], 0, 0.0, 0
-    for i, point in enumerate(equity):
-        if point["value"] > peak:
-            peak, peak_i = point["value"], i
-        if peak > 0:
-            dd_now = (point["value"] / peak - 1) * 100
-            if dd_now < max_dd:
-                max_dd, max_dd_bars = dd_now, i - peak_i
-    if len(equity) > max_points:
-        step = (len(equity) + max_points - 1) // max_points
-        equity = equity[::step] + ([equity[-1]] if (len(equity) - 1) % step else [])
-    final = equity[-1]["value"]
-    wins = [p for p in closed_pnls if p > 0]
-    losses = [p for p in closed_pnls if p < 0]
-    mc_p5 = mc_p50 = mc_p95 = None
-    if len(closed_pnls) >= 5:
-        import random as _random
 
-        _rng = _random.Random(42)
-        _mults = [1 + p / 100 for p in closed_pnls]
-        _finals = []
-        for _ in range(1000):
-            _v = initial
-            for _i in range(len(_mults)):
-                _v *= _mults[_rng.randrange(len(_mults))]
-            _finals.append(_v)
-        _finals.sort()
-        mc_p5 = round(_finals[50], 2)
-        mc_p50 = round(_finals[500], 2)
-        mc_p95 = round(_finals[950], 2)
-    return {
-        "fee_pct": fee_pct, "slippage_pct": slippage_pct, "initial": initial,
-        "closed_trades": len(closed_pnls),
-        "win_rate_pct": (round(len(wins) / len(closed_pnls) * 100, 1)
-                         if closed_pnls else None),
-        "avg_win_pct": round(sum(wins) / len(wins), 2) if wins else None,
-        "avg_loss_pct": round(sum(losses) / len(losses), 2) if losses else None,
-        "start_date": dates[start], "end_date": dates[-1],
-        "final_value": final,
-        "total_return_pct": round((final / initial - 1) * 100, 2),
-        "buyhold_return_pct": round((closes[-1] / bh_base - 1) * 100, 2),
-        "max_drawdown_pct": round(max_dd, 2),
-        "max_dd_duration_bars": max_dd_bars,
-        "exposure_pct": round(exposed_bars / max(1, len(dates) - start) * 100, 1),
-        "sharpe_ratio": sharpe,
-        "sortino_ratio": sortino,
-        "mc_final_p5": mc_p5, "mc_final_p50": mc_p50, "mc_final_p95": mc_p95,
-        "cagr_pct": (round(((final / initial) ** (252 / (len(dates) - start)) - 1) * 100, 2)
-                     if len(dates) - start >= 252 and final > 0 else None),
-        "n_trades": len(trades),
-        "trades": trades,
-        "equity": equity,
-    }
+def _simulate_ohlc(dated_ohlc, signal_at, start=1, fee_pct=0.1, initial=100.0,
+                   max_points=500, insufficient="Insufficient history",
+                   slippage_pct=0.0, allow_short=False, pyramiding=False,
+                   stop_loss_pct=0.0, take_profit_pct=0.0, trailing_pct=0.0):
+    """OHLC-precision variant: signals at close i execute at the OPEN of
+    bar i+1. Optional stop-loss / take-profit / trailing-stop exits are
+    checked intrabar against high/low; if SL and TP both trigger on the
+    same bar the stop wins (conservative). Gap-through fills use the open.
+    dated_ohlc: [(date, open, high, low, close), ...]. Same result shape
+    as _simulate, plus per-trade "reason" on protective exits."""
+    for name, v in (("stop_loss_pct", stop_loss_pct),
+                    ("take_profit_pct", take_profit_pct),
+                    ("trailing_pct", trailing_pct)):
+        if v < 0 or v >= 100:
+            raise ValueError(f"{name} must be in [0, 100)")
+    if slippage_pct < 0:
+        raise ValueError("slippage_pct must be >= 0")
+    dates = [d for d, *_ in dated_ohlc]
+    opens = [float(o) for _, o, _, _, _ in dated_ohlc]
+    highs = [float(h) for _, _, h, _, _ in dated_ohlc]
+    lows = [float(l) for _, _, _, l, _ in dated_ohlc]
+    closes = [float(c) for _, _, _, _, c in dated_ohlc]
+    if len(closes) <= start + 1:
+        raise ValueError(insufficient)
+
+    cash, shares = initial, 0.0
+    pending = None
+    trades, equity, closed_pnls = [], [], []
+    exposed_bars = 0
+    entry_cost = 0.0
+    peak = None  # highest high (long) / lowest low (short) since entry
+    bh_base = closes[start]
+
+    def _close_long(fill, reason):
+        nonlocal cash, shares, entry_cost, peak
+        adj = fill * (1 - slippage_pct / 100)
+        cash += shares * adj * (1 - fee_pct / 100)
+        trades.append({"date": dates[i], "action": "sell",
+                       "price": round(adj, 2), "reason": reason})
+        if entry_cost > 0:
+            closed_pnls.append((cash / entry_cost - 1) * 100)
+        shares, entry_cost, peak = 0.0, 0.0, None
+
+    def _cover_short(fill, reason):
+        nonlocal cash, shares, entry_cost, peak
+        adj = fill * (1 + slippage_pct / 100)
+        cost = (-shares) * adj / max(1e-9, 1 - fee_pct / 100)
+        cash = entry_cost - cost
+        trades.append({"date": dates[i], "action": "buy",
+                       "price": round(adj, 2), "reason": reason})
+        if entry_cost > 0:
+            closed_pnls.append((cash / entry_cost - 1) * 100)
+        shares, entry_cost, peak = 0.0, 0.0, None
+
+    for i in range(start, len(closes)):
+        o, h, l, c = opens[i], highs[i], lows[i], closes[i]
+        if pending == "buy":
+            exec_price = o * (1 + slippage_pct / 100)
+            if shares < 0:
+                _cover_short(o, "signal")
+            elif shares == 0 or pyramiding:
+                invest = cash * 0.5 if pyramiding else cash
+                if invest > 0:
+                    shares += invest * (1 - fee_pct / 100) / exec_price
+                    entry_cost += invest
+                    cash -= invest
+                    trades.append({"date": dates[i], "action": "buy",
+                                   "price": round(exec_price, 2),
+                                   "reason": "signal"})
+                    if peak is None:
+                        peak = exec_price
+        elif pending == "sell":
+            exec_price = o * (1 - slippage_pct / 100)
+            if shares > 0:
+                _close_long(o, "signal")
+            elif shares == 0 and allow_short:
+                qty = cash * (1 - fee_pct / 100) / exec_price
+                if qty > 0:
+                    shares = -qty
+                    entry_cost = cash
+                    cash = 0.0
+                    peak = exec_price
+                    trades.append({"date": dates[i], "action": "sell",
+                                   "price": round(exec_price, 2),
+                                   "reason": "signal"})
+        pending = None
+        # Intrabar protective exits (SL before TP when both hit).
+        if shares > 0 and entry_cost > 0:
+            avg = entry_cost / shares
+            if stop_loss_pct and l <= avg * (1 - stop_loss_pct / 100):
+                lvl = avg * (1 - stop_loss_pct / 100)
+                _close_long(o if o < lvl else lvl, "stop_loss")
+            elif trailing_pct and peak is not None and l <= peak * (1 - trailing_pct / 100):
+                lvl = peak * (1 - trailing_pct / 100)
+                _close_long(o if o < lvl else lvl, "trailing_stop")
+            elif take_profit_pct and h >= avg * (1 + take_profit_pct / 100):
+                lvl = avg * (1 + take_profit_pct / 100)
+                _close_long(o if o > lvl else lvl, "take_profit")
+        elif shares < 0 and entry_cost > 0:
+            avg = entry_cost / (-shares)
+            if stop_loss_pct and h >= avg * (1 + stop_loss_pct / 100):
+                lvl = avg * (1 + stop_loss_pct / 100)
+                _cover_short(o if o > lvl else lvl, "stop_loss")
+            elif trailing_pct and peak is not None and h >= peak * (1 + trailing_pct / 100):
+                lvl = peak * (1 + trailing_pct / 100)
+                _cover_short(o if o > lvl else lvl, "trailing_stop")
+            elif take_profit_pct and l <= avg * (1 - take_profit_pct / 100):
+                lvl = avg * (1 - take_profit_pct / 100)
+                _cover_short(o if o < lvl else lvl, "take_profit")
+        if shares > 0:
+            peak = h if peak is None else max(peak, h)
+        elif shares < 0:
+            peak = l if peak is None else min(peak, l)
+        want = signal_at(i, shares > 0)
+        if want == "buy" and (shares <= 0 or pyramiding):
+            pending = "buy"
+        elif want == "sell" and (shares > 0 or (shares == 0 and allow_short)):
+            pending = "sell"
+        if shares != 0:
+            exposed_bars += 1
+        equity.append({
+            "date": dates[i],
+            "value": round(cash + shares * c + (entry_cost if shares < 0 else 0.0), 2),
+            "buyhold": round(initial * c / bh_base, 2),
+        })
+    return _finalize(equity, closed_pnls, exposed_bars, trades, dates,
+                     closes, bh_base, start, fee_pct, slippage_pct,
+                     initial, max_points)
 
 
 def sma_crossover(dated_closes, fast=20, slow=50, fee_pct=0.1, initial=100.0,
@@ -470,6 +607,28 @@ def eval_strategy_expr(expr, fields):
             out[i] = fn(window)
         return out
 
+    def _roc_arr(vals, period):
+        out = [None] * len(vals)
+        for i in range(period, len(vals)):
+            if vals[i] is None or vals[i - period] is None or vals[i - period] == 0:
+                continue
+            out[i] = (vals[i] / vals[i - period] - 1) * 100
+        return out
+
+    def _stdev_arr(vals, period):
+        out = [None] * len(vals)
+        for i in range(period - 1, len(vals)):
+            window = vals[i - period + 1:i + 1]
+            if any(v is None for v in window):
+                continue
+            out[i] = _pstdev(window)
+        return out
+
+    def _delay_arr(vals, period):
+        if period >= len(vals):
+            return [None] * len(vals)
+        return [None] * period + list(vals[:len(vals) - period])
+
     def parse_expr():
         return parse_or()
 
@@ -594,6 +753,12 @@ def eval_strategy_expr(expr, fields):
             return _roll(arr, period, max)
         if name == "lowest":
             return _roll(arr, period, min)
+        if name == "roc":
+            return _roc_arr(arr, period)
+        if name == "stdev":
+            return _stdev_arr(arr, period)
+        if name == "delay":
+            return _delay_arr(arr, period)
         raise ValueError(f"unknown function: {name}")
 
     result = parse_expr()
@@ -617,6 +782,20 @@ def _to_bool_series(value, n):
     return out
 
 
+def _custom_signal(entry, exit_, allow_short=False, pyramiding=False):
+    def signal_at(i, position):
+        if position and pyramiding and entry[i] and not exit_[i]:
+            return "buy"  # add a tranche to the long
+        if position:
+            return "sell" if exit_[i] else None
+        if entry[i]:
+            return "buy"  # open long, or cover a short
+        if allow_short and exit_[i]:
+            return "sell"  # open a short from flat
+        return None
+    return signal_at
+
+
 def custom_strategy(dated_closes, entry_expr, exit_expr="", fee_pct=0.1,
                     initial=100.0, max_points=500, slippage_pct=0.0,
                     allow_short=False, pyramiding=False):
@@ -635,16 +814,7 @@ def custom_strategy(dated_closes, entry_expr, exit_expr="", fee_pct=0.1,
     else:
         exit_ = [not e for e in entry]
 
-    def signal_at(i, position):
-        if position and pyramiding and entry[i] and not exit_[i]:
-            return "buy"  # add a tranche to the long
-        if position:
-            return "sell" if exit_[i] else None
-        if entry[i]:
-            return "buy"  # open long, or cover a short
-        if allow_short and exit_[i]:
-            return "sell"  # open a short from flat
-        return None
+    signal_at = _custom_signal(entry, exit_, allow_short, pyramiding)
 
     result = _simulate(dated_closes, signal_at, 1, fee_pct, initial,
                        max_points, "Insufficient history for custom strategy",
@@ -652,6 +822,43 @@ def custom_strategy(dated_closes, entry_expr, exit_expr="", fee_pct=0.1,
                        pyramiding=pyramiding)
     return {"strategy": "custom", "entry": entry_expr, "exit": exit_expr or "",
             "allow_short": allow_short, "pyramiding": pyramiding, **result}
+
+
+def custom_strategy_ohlc(dated_ohlc, entry_expr, exit_expr="", fee_pct=0.1,
+                         initial=100.0, max_points=500, slippage_pct=0.0,
+                         allow_short=False, pyramiding=False,
+                         stop_loss_pct=0.0, take_profit_pct=0.0,
+                         trailing_pct=0.0):
+    """Custom DSL strategy on real OHLC bars: signals at close execute at
+    the next bar's open; optional intrabar SL/TP/trailing exits. Fields
+    open/high/low/close/volume(=close in tuple input) are true fields."""
+    if not (entry_expr or "").strip():
+        raise ValueError("entry expression is required")
+    fields = {
+        "open": [float(o) for _, o, _, _, _ in dated_ohlc],
+        "high": [float(h) for _, _, h, _, _ in dated_ohlc],
+        "low": [float(l) for _, _, _, l, _ in dated_ohlc],
+        "close": [float(c) for _, _, _, _, c in dated_ohlc],
+        "volume": [0.0] * len(dated_ohlc),
+    }
+    n = len(dated_ohlc)
+    entry = _to_bool_series(eval_strategy_expr(entry_expr, fields), n)
+    if (exit_expr or "").strip():
+        exit_ = _to_bool_series(eval_strategy_expr(exit_expr, fields), n)
+    else:
+        exit_ = [not e for e in entry]
+    signal_at = _custom_signal(entry, exit_, allow_short, pyramiding)
+    result = _simulate_ohlc(
+        dated_ohlc, signal_at, 1, fee_pct, initial, max_points,
+        "Insufficient history for custom strategy",
+        slippage_pct=slippage_pct, allow_short=allow_short,
+        pyramiding=pyramiding, stop_loss_pct=stop_loss_pct,
+        take_profit_pct=take_profit_pct, trailing_pct=trailing_pct)
+    return {"strategy": "custom", "entry": entry_expr, "exit": exit_expr or "",
+            "execution": "next_open", "allow_short": allow_short,
+            "pyramiding": pyramiding, "stop_loss_pct": stop_loss_pct,
+            "take_profit_pct": take_profit_pct, "trailing_pct": trailing_pct,
+            **result}
 
 
 def _split_half(dated_closes, param_sets, runner, fee_pct=0.1, slippage_pct=0.0,

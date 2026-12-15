@@ -27,6 +27,7 @@
   <li><strong>Stochastic %K/%D:</strong> where the close sits inside the recent high–low range.</li>
   <li><strong>ATR:</strong> average true range — a volatility ruler. Position sizing with ATR (risk a fixed % per trade ÷ ATR) is more robust than fixed quantities.</li>
   <li><strong>Custom formulas:</strong> the stock-page formula box accepts expressions like <code>close / sma(close,50)</code> or <code>rsi(close,14) - 70</code>. Keep formulas simple enough to explain in one sentence.</li>
+  <li><strong>More DSL functions:</strong> <code>roc(close,5)</code> (rate of change %), <code>stdev(close,20)</code> (rolling volatility — the usual Bollinger ingredient), and <code>delay(close,5)</code> (value 5 bars ago, for momentum comparisons like <code>close &gt; delay(close,5)</code>).</li>
 </ul>
 
 <h2 id="screener">Screening without fooling yourself</h2>
@@ -38,6 +39,7 @@
   <li><strong>Costs:</strong> fees + slippage compound. A strategy that trades daily needs a real edge; test with pessimistic costs.</li>
   <li><strong>Overfitting:</strong> optimizing 20 parameters on the same data guarantees a beautiful, useless curve. Use split-half validation — train on the first half, trust only parameters that also work on the second (the Optimizer's <em>Robust</em> ranking does exactly this).</li>
   <li><strong>One curve is an anecdote:</strong> check win rate, average win/loss, max drawdown *and its duration*, Sharpe/Sortino, and the Monte-Carlo shuffle band before believing any result.</li>
+  <li><strong>Execution precision:</strong> “Next close” fills are optimistic — real orders fill at the next bar's <em>open</em> or worse. Switch a custom backtest to <strong>Next open (OHLC)</strong> execution and add intrabar <strong>stop-loss / take-profit / trailing-stop %</strong>: exits check the bar's high/low, gap-throughs fill at the open, and if stop and target both trigger in one bar the stop wins (the conservative assumption — real markets don't promise the friendly ordering).</li>
 </ul>
 <p>Try it: run the <a href="/stock/AAPL">stock-page backtester</a> with SMA crossover, then re-run with slippage 0.5% and watch fragile edges die.</p>
 
@@ -61,5 +63,6 @@
 <p><strong>Alert at last line</strong> turns your most recent horizontal/trend line into a price alert (above if price is below the line, below if above) — useful for breakouts and support touches. Remember a line drawn today is fitted to today's chart; it says nothing about tomorrow.</p>
 <p><strong>Shorting &amp; pyramiding (custom backtests):</strong> check <em>Allow short</em> to let sell signals open short positions (covered by the next buy signal) and <em>Pyramid</em> to add half-cash tranches on repeated buy signals. Shorts have theoretically unlimited loss risk and borrow costs in real markets — our simulator ignores borrow fees, so treat short backtest profits as an upper bound. Pyramiding increases exposure as a winner grows; size tranches so a reversal can't wipe out the account.</p>
 <p><strong>Index options:</strong> the <a href="/indices/options">Index options page</a> shows NIFTY/BANKNIFTY/SENSEX/S&amp;P chains (best-effort delayed data). Index IV and max-pain describe positioning in the whole market, complementing single-stock IV percentile.</p>
+<p><strong>Beyond stocks:</strong> the universe now includes crypto (<code>BTCUSD</code>, <code>ETHUSD</code>…), forex (<code>EURUSD</code>, <code>USDINR</code>…), futures (<code>ES1</code>, <code>GC1</code>, <code>CL1</code>…) and indices (<code>NIFTY</code>, <code>SPX</code>, <code>VIX</code>) — search for them like any stock. The <a href="/layouts">Layouts page</a> puts four synced charts on one screen; corporate-action history (every dividend and split) sits under Fundamentals on each stock page. Note crypto trades 24/7 and futures roll — daily-bar statistics like RSI behave differently there than in equities.</p>
 <p class="muted">Educational content only — not financial advice. Data may be delayed; verify before acting.</p>
 {% endblock %}

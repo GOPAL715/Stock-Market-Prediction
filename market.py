@@ -57,7 +57,8 @@ UNIVERSE = {
 }
 
 # currency -> (country code, market label)
-MARKETS = {"USD": ("US", "United States"), "INR": ("IN", "India (NSE)")}
+MARKETS = {"USD": ("US", "United States"), "INR": ("IN", "India (NSE)"),
+           "JPY": ("JP", "Japan"), "CHF": ("CH", "Switzerland")}
 
 RANGES = {"1D": 1, "1W": 7, "1M": 30, "6M": 182, "1Y": 365, "5Y": 1825}
 HISTORY_DAYS = 365 * 5 + 10
@@ -267,6 +268,50 @@ def _load_extra_universe():
 
 
 _load_extra_universe()
+
+# --- Non-equity assets (v1.43): crypto, forex, futures, indices -----------
+# App symbols are URL-safe; Yahoo mapping lives in realdata.YAHOO_OVERRIDES /
+# INDEX_OPTIONS. Same (name, sector, currency, base, vol) tuple shape.
+_ASSETS = {
+    # Crypto (USD)
+    "BTCUSD": ("Bitcoin / USD", "Crypto", "USD", 97000.0, 0.035),
+    "ETHUSD": ("Ethereum / USD", "Crypto", "USD", 3400.0, 0.040),
+    "SOLUSD": ("Solana / USD", "Crypto", "USD", 190.0, 0.050),
+    "XRPUSD": ("XRP / USD", "Crypto", "USD", 2.4, 0.050),
+    "ADAUSD": ("Cardano / USD", "Crypto", "USD", 0.95, 0.050),
+    "DOGEUSD": ("Dogecoin / USD", "Crypto", "USD", 0.39, 0.060),
+    "BNBUSD": ("BNB / USD", "Crypto", "USD", 690.0, 0.040),
+    "LINKUSD": ("Chainlink / USD", "Crypto", "USD", 22.0, 0.050),
+    # Forex
+    "EURUSD": ("Euro / USD", "Forex", "USD", 1.08, 0.005),
+    "GBPUSD": ("Pound / USD", "Forex", "USD", 1.27, 0.006),
+    "USDJPY": ("USD / Yen", "Forex", "JPY", 155.0, 0.006),
+    "AUDUSD": ("Aussie / USD", "Forex", "USD", 0.65, 0.007),
+    "USDCHF": ("USD / Franc", "Forex", "CHF", 0.88, 0.005),
+    "USDCAD": ("USD / CAD", "Forex", "USD", 1.40, 0.006),
+    "USDINR": ("USD / Rupee", "Forex", "INR", 86.0, 0.003),
+    # Futures (front month, Yahoo =F symbols)
+    "ES1": ("E-mini S&P 500 Fut", "Futures", "USD", 6000.0, 0.012),
+    "NQ1": ("E-mini Nasdaq-100 Fut", "Futures", "USD", 21000.0, 0.016),
+    "YM1": ("E-mini Dow Fut", "Futures", "USD", 44000.0, 0.012),
+    "GC1": ("Gold Fut", "Futures", "USD", 2650.0, 0.012),
+    "SI1": ("Silver Fut", "Futures", "USD", 31.0, 0.020),
+    "CL1": ("Crude Oil Fut", "Futures", "USD", 71.0, 0.025),
+    "BZ1": ("Brent Crude Fut", "Futures", "USD", 74.0, 0.025),
+    "NG1": ("Natural Gas Fut", "Futures", "USD", 3.2, 0.040),
+    "HG1": ("Copper Fut", "Futures", "USD", 4.1, 0.020),
+    "ZC1": ("Corn Fut", "Futures", "USD", 440.0, 0.015),
+    # Indices
+    "NIFTY": ("NIFTY 50 Index", "Indices", "INR", 26100.0, 0.008),
+    "BANKNIFTY": ("NIFTY Bank Index", "Indices", "INR", 55000.0, 0.011),
+    "SENSEX": ("BSE SENSEX Index", "Indices", "INR", 85500.0, 0.008),
+    "SPX": ("S&P 500 Index", "Indices", "USD", 6000.0, 0.012),
+    "NDX": ("Nasdaq Composite Index", "Indices", "USD", 21000.0, 0.016),
+    "DJI": ("Dow Jones Index", "Indices", "USD", 44000.0, 0.011),
+    "VIX": ("CBOE Volatility Index", "Indices", "USD", 15.0, 0.090),
+}
+for _sym, _meta in _ASSETS.items():
+    UNIVERSE.setdefault(_sym, _meta)
 
 
 def _daily_closes(symbol, days=HISTORY_DAYS):
@@ -611,6 +656,16 @@ class MarketEngine:
             _DATED_CLOSES_CACHE.pop(next(iter(_DATED_CLOSES_CACHE)))
         _DATED_CLOSES_CACHE[cache_key] = result
         return list(result)
+
+    def dated_ohlc(self, symbol):
+        """[(date, open, high, low, close), ...] full daily OHLC history,
+        or None for unknown symbols. Used by OHLC-precision backtests."""
+        symbol = symbol.upper()
+        if symbol not in UNIVERSE:
+            return None
+        bars = self.ohlc(symbol, "5Y") or []
+        return [(b["date"], b["open"], b["high"], b["low"], b["close"])
+                for b in bars]
 
     def peer_basket_dated(self, symbol):
         """[(date, close)] equal-weight peer basket (base 100) for a symbol's

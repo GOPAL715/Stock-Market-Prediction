@@ -7,7 +7,7 @@ falling back to simulated prices per symbol if a fetch fails. Set
 `STOCK_MARKET_MODE=simulated` for fully offline simulated data, or
 `STOCK_MARKET_MODE=real` to require live data.
 
-## Release v1.42
+## Release v1.43
 
 Complete stock platform: real US/India market data (Yahoo Finance, cached
 with simulated fallback), calibrated ensemble forecasts (v6: per-horizon
@@ -31,7 +31,13 @@ structure/skew/max-pain, per-symbol model accuracy and interval
 calibration, historical EPS surprises vs reactions, sentiment-swing
 and IV-jump digest notifications, and backtest slippage + win/loss
 trade statistics.
-Verified by 298 automated tests and `scripts/smoke.py`. v1.42 adds the
+Verified by 309 automated tests and `scripts/smoke.py`. v1.43 adds the
+precision/universe sprint: crypto, forex, futures and index symbols
+(BTCUSD, EURUSD, ES1/GC1/CL1…, NIFTY/SPX/VIX) alongside stocks, an
+OHLC-precision backtest mode (next-open fills, intrabar stop-loss /
+take-profit / trailing-stop with gap-through handling), new strategy-DSL
+functions (`roc`, `stdev`, `delay`), full dividend + split history per
+stock, and a TradingView-style 4-panel synced chart layout page. v1.42 adds the
 TradingView-parity completions: chart drawing tools (trend lines,
 horizontal lines, Fibonacci, boxes, measure, text — persisted per symbol,
 with one-click price alerts at the last drawn line), short-selling and
@@ -197,7 +203,8 @@ python -m unittest discover -s tests -v
 | `GET / POST /api/alerts`, `PATCH`/`DELETE /api/alerts/<id>` | Price alerts (`above`/`below`, fires once, `PATCH {active}` to reactivate) |
 | `GET /api/prediction-accuracy?market=&source=&horizon=` | Score logged forecasts vs actuals (lazy-seeds backfill on first use) |
 | `POST /api/prediction-accuracy/backfill?symbol=` | Backfill walk-forward forecasts from history (idempotent; `?force=true` re-scores with the current model) |
-| `GET /api/stocks/<symbol>/backtest?strategy=sma\|rsi\|macd\|bollinger&fee=&slippage=` | Strategy backtest (next-close execution); `.../optimize?strategy=` split-half grid search |
+| `GET /api/stocks/<symbol>/backtest?strategy=sma\|rsi\|macd\|bollinger\|custom&fee=&slippage=` | Strategy backtest (next-close execution; custom adds `entry/exit/short/pyramid` and `exec=open` OHLC mode with `sl/tp/trail` %); `.../optimize?strategy=` split-half grid search |
+| `GET /api/stocks/<symbol>/corporate-actions`, `POST .../refresh` | Full dividend + split history (cached) |
 | `GET /api/stocks/<symbol>/options`, `POST .../options/refresh`, `POST /api/options/refresh-all?market=` | ATM straddle implied move/IV (+term structure) and refresh (records IV snapshots) |
 | `GET /api/stocks/<symbol>/options/chain?expiry=`, `POST .../chain/refresh` | Near-ATM chain with per-contract IV + BS greeks + max pain |
 | `GET /api/indices/<name>/options/chain?expiry=`, `POST .../chain/refresh` | Index options chain (NIFTY/BANKNIFTY/FINNIFTY/SENSEX/SPX/NDX, best-effort) |

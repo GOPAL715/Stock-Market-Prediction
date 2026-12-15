@@ -548,7 +548,7 @@ function renderBtStats(bt) {
 
 async function loadBacktest() {
   const data = Object.fromEntries(new FormData(document.querySelector("#backtestForm")));
-  const res = await fetch(`/api/stocks/${symbol}/backtest?fast=${data.fast}&slow=${data.slow}&fee=${data.fee}&strategy=${data.strategy || "sma"}&slippage=${data.slippage ?? 0}&entry=${encodeURIComponent(data.entry || "")}&exit=${encodeURIComponent(data.exit || "")}&short=${data.short ? 1 : 0}&pyramid=${data.pyramid ? 1 : 0}`);
+  const res = await fetch(`/api/stocks/${symbol}/backtest?fast=${data.fast}&slow=${data.slow}&fee=${data.fee}&strategy=${data.strategy || "sma"}&slippage=${data.slippage ?? 0}&entry=${encodeURIComponent(data.entry || "")}&exit=${encodeURIComponent(data.exit || "")}&short=${data.short ? 1 : 0}&pyramid=${data.pyramid ? 1 : 0}&exec=${data.exec || "close"}&sl=${data.sl || 0}&tp=${data.tp || 0}&trail=${data.trail || 0}`);
   const bt = await res.json();
   if (!res.ok) { document.querySelector("#backtestStats").innerHTML = `<p class="down">${bt.error}</p>`; return; }
   renderBtStats(bt);
@@ -558,7 +558,7 @@ async function loadBacktest() {
 document.querySelector("#intraBtBtn").addEventListener("click", async () => {
   const data = Object.fromEntries(new FormData(document.querySelector("#backtestForm")));
   const interval = document.querySelector("#intraInterval").value;
-  const res = await fetch(`/api/stocks/${symbol}/backtest/intraday?interval=${interval}&days=5&fast=${data.fast}&slow=${data.slow}&fee=${data.fee}&strategy=${data.strategy || "sma"}&slippage=${data.slippage ?? 0}&entry=${encodeURIComponent(data.entry || "")}&exit=${encodeURIComponent(data.exit || "")}&short=${data.short ? 1 : 0}&pyramid=${data.pyramid ? 1 : 0}`);
+  const res = await fetch(`/api/stocks/${symbol}/backtest/intraday?interval=${interval}&days=5&fast=${data.fast}&slow=${data.slow}&fee=${data.fee}&strategy=${data.strategy || "sma"}&slippage=${data.slippage ?? 0}&entry=${encodeURIComponent(data.entry || "")}&exit=${encodeURIComponent(data.exit || "")}&short=${data.short ? 1 : 0}&pyramid=${data.pyramid ? 1 : 0}&exec=${data.exec || "close"}&sl=${data.sl || 0}&tp=${data.tp || 0}&trail=${data.trail || 0}`);
   const bt = await res.json();
   const stats = document.querySelector("#backtestStats");
   if (!res.ok) { stats.innerHTML = `<p class="down">${bt.error}</p>`; return; }
@@ -761,6 +761,33 @@ document.querySelector("#financialsPanel").addEventListener("click", async (e) =
   await fetch(`/api/stocks/${symbol}/financials/refresh`, { method: "POST" });
   loadFundamentals();
   loadFinancials();
+});
+async function loadCorpActions() {
+  const panel = document.querySelector("#corpActionsPanel");
+  if (!panel) return;
+  try {
+    const d = await (await fetch(`/api/stocks/${symbol}/corporate-actions`)).json();
+    const cur = quote?.currency || "USD";
+    const divs = (d.dividends || []).slice(-8).reverse();
+    const splits = (d.splits || []).slice(-8).reverse();
+    panel.innerHTML = `
+      <h3>Dividends &amp; splits history</h3>
+      ${divs.length ? `<table class="stocks"><thead><tr><th>Ex-date</th><th>Amount</th></tr></thead>
+      <tbody>${divs.map((r) => `<tr><td>${r.date}</td><td>${fmt(r.amount, cur)}</td></tr>`).join("")}</tbody></table>`
+        : `<p class="muted">No dividend history from provider.</p>`}
+      ${splits.length ? `<table class="stocks"><thead><tr><th>Split date</th><th>Ratio</th></tr></thead>
+      <tbody>${splits.map((r) => `<tr><td>${r.date}</td><td>${r.ratio}:1</td></tr>`).join("")}</tbody></table>`
+        : `<p class="muted">No split history from provider.</p>`}
+      <p><button id="corpRefreshBtn" type="button">Refresh history</button>
+      <span id="corpMsg" class="muted"></span></p>`;
+  } catch { panel.innerHTML = `<p class="muted">Dividend/split history unavailable.</p>`; }
+}
+document.querySelector("#corpActionsPanel")?.addEventListener("click", async (e) => {
+  if (!e.target.closest("#corpRefreshBtn")) return;
+  const msg = document.querySelector("#corpMsg");
+  msg.textContent = "Fetching history…";
+  await fetch(`/api/stocks/${symbol}/corporate-actions/refresh`, { method: "POST" });
+  loadCorpActions();
 });
 function drawSentiment(canvas, points) {
   const ctx = canvas.getContext("2d"), W = canvas.width, H = canvas.height;
@@ -1258,5 +1285,5 @@ async function loadEarnEvents() {
   } catch { /* best-effort */ }
 }
 
-Promise.all([loadQuote(), loadPrediction()]).then(() => Promise.all([loadChart(), loadFundamentals(), loadBacktest(), loadNews(), loadPeers(), loadPredHistory(), loadSavedBacktests(), loadOptionsChain(), loadEarnEvents(), loadModelAcc(), loadIvHistory(), loadFinancials()]));
+Promise.all([loadQuote(), loadPrediction()]).then(() => Promise.all([loadChart(), loadFundamentals(), loadBacktest(), loadNews(), loadPeers(), loadPredHistory(), loadSavedBacktests(), loadOptionsChain(), loadEarnEvents(), loadModelAcc(), loadIvHistory(), loadFinancials(), loadCorpActions()]));
 setInterval(loadQuote, 5000);

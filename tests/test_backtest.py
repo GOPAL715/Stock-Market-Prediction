@@ -3,7 +3,8 @@ import unittest
 from datetime import date, timedelta
 
 from app import create_app
-from backtest import (bollinger_breakout, custom_strategy, macd_strategy,
+from backtest import (bollinger_breakout, custom_strategy,
+                      custom_strategy_ohlc, eval_strategy_expr, macd_strategy,
                       optimize_bollinger, optimize_macd, optimize_rsi,
                       optimize_sma, rsi_mean_reversion, sma_crossover)
 from market import MarketEngine
@@ -260,11 +261,130 @@ class TestCustomStrategy(unittest.TestCase):
         self.assertGreaterEqual(len(buys_pyr), 3)
         self.assertGreater(pyramided["final_value"], 100.0)
 
+    def test_dsl_roc_stdev_delay(self):
+        closes = [100.0, 110.0, 121.0, 133.1]
+        roc = eval_strategy_expr("roc(close, 2)", {"close": closes})
+        self.assertIsNone(roc[0])
+        self.assertAlmostEqual(roc[2], 21.0, places=6)
+        self.assertAlmostEqual(roc[3], 21.0, places=6)
+        delayed = eval_strategy_expr("delay(close, 1)", {"close": closes})
+        self.assertEqual(delayed, [None, 100.0, 110.0, 121.0])
+        sd = eval_strategy_expr("stdev(close, 2)", {"close": [1.0, 2.0, 3.0]})
+        self.assertAlmostEqual(sd[1], 0.5, places=9)
+        self.assertAlmostEqual(sd[2], 0.5, places=9)
+        # Usable inside strategies too.
+        prices = series(range(100, 250))
+        out = custom_strategy(prices, "roc(close, 5) > 2 AND close > delay(close, 5)",
+                              "roc(close, 5) < 0", fee_pct=0.0)
+        self.assertEqual(out["strategy"], "custom")
+
     def test_invalid_expressions_raise(self):
         prices = series(range(100, 200))
         for bad in ("", "bogus > 1", "sma(close, 0) > 1", "close >>", "foo(close) > 1"):
             with self.assertRaises(ValueError, msg=bad):
                 custom_strategy(prices, bad, "", fee_pct=0.0)
+
+
+def ohlc_bars(rows):
+    """rows: [(open, high, low, close), ...] -> dated OHLC tuples."""
+    start = date(2024, 1, 1)
+    return [((start + timedelta(days=i)).isoformat(),) + tuple(float(x) for x in r)
+            for i, r in enumerate(rows)]
+
+
+class TestOhlcPrecision(unittest.TestCase):
+    def test_next_open_execution(self):
+        # closes 100..109, opens = prior close (first open 100)
+        rows = []
+        prev = 100.0
+        for c in range(100, 110):
+            rows.append((prev, prev + 1, prev - 1, float(c)))
+            prev = float(c)
+        bars = ohlc_bars(rows)
+        out = custom_strategy_ohlc(bars, "close > 100", "close > 1000",
+                                   fee_pct=0.0)
+        self.assertEqual(out["execution"], "next_open")
+        buys = [t for t in out["trades"] if t["action"] == "buy"]
+        self.assertTrue(buys)
+        # Signal at bar1 close (101) -> executes at bar2 open = 101.
+        self.assertEqual(buys[0]["date"], bars[2][0])
+        self.assertEqual(buys[0]["price"], bars[2][1])
+
+    def test_stop_loss_and_take_profit(self):
+        # Signal at bar1 close (100) -> entry at bar2 open (100). Bar2 low
+        # 90 breaches the 5% stop (95) -> fill at the 95 stop level.
+        rows = [(100, 101, 99, 99), (99, 101, 98, 100),
+                (100, 106, 90, 104), (104, 105, 103, 104), (104, 105, 103, 104)]
+        out = custom_strategy_ohlc(ohlc_bars(rows), "close >= 100",
+                                   "close > 10000", fee_pct=0.0,
+                                   stop_loss_pct=5.0)
+        sl = [t for t in out["trades"] if t.get("reason") == "stop_loss"]
+        self.assertTrue(sl)
+        self.assertAlmostEqual(sl[0]["price"], 95.0, places=2)
+
+        # TP: entry 100, bar2 high 112 >= 100*1.10 -> fill at 110.
+        rows2 = [(100, 101, 99, 99), (99, 101, 98, 100),
+                 (100, 112, 99, 111), (111, 112, 110, 111), (111, 112, 110, 111)]
+        out2 = custom_strategy_ohlc(ohlc_bars(rows2), "close >= 100",
+                                    "close > 10000", fee_pct=0.0,
+                                    take_profit_pct=10.0)
+        tp = [t for t in out2["trades"] if t.get("reason") == "take_profit"]
+        self.assertTrue(tp)
+        self.assertAlmostEqual(tp[0]["price"], 110.0, places=2)
+
+    def test_trailing_stop_and_sl_priority(self):
+        # Entry 100 at bar2 open; peak high 120 (bar3), then bar4 low 112
+        # <= 120*0.95=114 -> trailing exit at 114.
+        rows = [(100, 101, 99, 99), (99, 101, 98, 100),
+                (100, 110, 99, 109), (109, 120, 108, 119),
+                (119, 120, 112, 113), (113, 114, 112, 113)]
+        out = custom_strategy_ohlc(ohlc_bars(rows), "close >= 100",
+                                   "close > 10000", fee_pct=0.0,
+                                   trailing_pct=5.0)
+        ts = [t for t in out["trades"] if t.get("reason") == "trailing_stop"]
+        self.assertTrue(ts)
+        self.assertAlmostEqual(ts[0]["price"], 114.0, places=2)
+
+        # Same bar breaches both SL (low 90) and TP (high 115): SL wins.
+        rows2 = [(100, 101, 99, 99), (99, 101, 98, 100),
+                 (100, 115, 90, 104), (104, 105, 103, 104), (104, 105, 103, 104)]
+        out2 = custom_strategy_ohlc(ohlc_bars(rows2), "close >= 100",
+                                    "close > 10000", fee_pct=0.0,
+                                    stop_loss_pct=5.0, take_profit_pct=10.0)
+        reasons = [t.get("reason") for t in out2["trades"]]
+        self.assertIn("stop_loss", reasons)
+        self.assertNotIn("take_profit", reasons)
+
+    def test_gap_through_stop_fills_at_open(self):
+        rows = [(100, 101, 99, 99), (99, 101, 98, 100),
+                (100, 104, 99, 103), (90, 91, 89, 90), (90, 91, 89, 90)]
+        out = custom_strategy_ohlc(ohlc_bars(rows), "close >= 100",
+                                   "close > 10000", fee_pct=0.0,
+                                   stop_loss_pct=5.0)
+        sl = [t for t in out["trades"] if t.get("reason") == "stop_loss"]
+        self.assertTrue(sl)
+        self.assertEqual(sl[0]["price"], 90.0)  # gapped below the 95 stop
+
+    def test_protective_validation(self):
+        bars = ohlc_bars([(100, 101, 99, 100)] * 5)
+        with self.assertRaises(ValueError):
+            custom_strategy_ohlc(bars, "close > 0", "", fee_pct=0.0,
+                                 stop_loss_pct=100.0)
+
+    def test_exec_open_endpoint(self):
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        client = create_app(db_path=f.name, market=MarketEngine(),
+                            start_live=False, auth_required=False).test_client()
+        res = client.get("/api/stocks/AAPL/backtest?strategy=custom"
+                         "&entry=close%20%3E%200&exec=open&sl=3&tp=8&trail=4")
+        self.assertEqual(res.status_code, 200, res.get_data(as_text=True)[:200])
+        data = res.get_json()
+        self.assertEqual(data["execution"], "next_open")
+        self.assertEqual(data["stop_loss_pct"], 3.0)
+        bad = client.get("/api/stocks/AAPL/backtest?strategy=custom"
+                         "&entry=close%20%3E%200&exec=open&sl=100")
+        self.assertEqual(bad.status_code, 400)
 
 
 class TestStrategyOptimizers(unittest.TestCase):
