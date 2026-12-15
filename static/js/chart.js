@@ -249,6 +249,39 @@ function payoffAt(legs, spot) {
   return p;
 }
 
+function _erf(x) {
+  const s = x < 0 ? -1 : 1;
+  x = Math.abs(x);
+  const t = 1 / (1 + 0.3275911 * x);
+  const poly = ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t;
+  return s * (1 - poly * Math.exp(-x * x));
+}
+
+function _normCdf(x) { return 0.5 * (1 + _erf(x / Math.SQRT2)); }
+
+/* Black-Scholes call/put price (r=0). ivPct like 25 for 25%. */
+function bsPrice(spot, K, days, ivPct, isCall) {
+  const T = Math.max(days, 0) / 365;
+  if (T <= 0 || !(ivPct > 0) || !(spot > 0) || !(K > 0))
+    return isCall ? Math.max(spot - K, 0) : Math.max(K - spot, 0);
+  const sig = ivPct / 100;
+  const d1 = (Math.log(spot / K) + 0.5 * sig * sig * T) / (sig * Math.sqrt(T));
+  const d2 = d1 - sig * Math.sqrt(T);
+  return isCall ? spot * _normCdf(d1) - K * _normCdf(d2)
+    : K * _normCdf(-d2) - spot * _normCdf(-d1);
+}
+
+/* Portfolio value at a future spot when `days` remain to expiry:
+   legs carry the premium paid/received locked at build time. */
+function payoffAtTime(legs, spot, days, ivPct) {
+  let p = 0;
+  for (const leg of legs || []) {
+    const px = bsPrice(spot, leg.strike, days, ivPct, leg.type === "call");
+    p += leg.side * leg.qty * (px - leg.premium);
+  }
+  return p;
+}
+
 function payoffBreakevens(legs, lo, hi) {
   const roots = [];
   const N = 400;

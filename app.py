@@ -4345,6 +4345,8 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Alerts", "DELETE", "/api/fundamental-alerts/<int:fid>", "Delete fundamental alert"),
         ("Alerts", "GET/POST", "/api/formula-alerts", "Custom formula-crossing alerts (fires when expression crosses above 0)"),
         ("Alerts", "DELETE", "/api/formula-alerts/<int:fid>", "Delete formula alert"),
+        ("Alerts", "GET/POST", "/api/strategy-alerts", "Custom-DSL strategy signal alerts (notify on new backtest trade)"),
+        ("Alerts", "DELETE", "/api/strategy-alerts/<int:sid>", "Delete strategy alert"),
         ("Notifications", "GET", "/api/notifications?unread=&limit=&offset=", "Notification center feed"),
         ("Notifications", "POST", "/api/notifications/<int:nid>/read", "Mark one read"),
         ("Notifications", "POST", "/api/notifications/read-all", "Mark all read"),
@@ -4387,6 +4389,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Earnings", "GET", "/api/stocks/<symbol>/options/iv-surface?expiries=", "IV by strike across expiries (surface)"),
         ("Earnings", "GET", "/api/stocks/<symbol>/options/chain?expiry=", "Full options chain (near-ATM)"),
         ("Earnings", "POST", "/api/stocks/<symbol>/options/chain/refresh", "Refresh options chain"),
+        ("Earnings", "GET", "/api/stocks/<symbol>/options/oi-changes?expiry=", "Open-interest changes between last two chain fetches"),
         ("Earnings", "GET", "/api/indices/<name>/options/chain?expiry=", "Index options chain (NIFTY/BANKNIFTY/FINNIFTY/SENSEX/SPX/NDX)"),
         ("Earnings", "POST", "/api/indices/<name>/options/chain/refresh", "Refresh index options chain"),
         ("Dividends", "GET", "/api/stocks/<symbol>/dividend", "Next ex-dividend date (cached)"),
@@ -4788,6 +4791,73 @@ def create_app(db_path=None, market=None, start_live=True,
         store.delete_formula_alert(fid, current_user_id())
         return jsonify(id=fid, removed=True)
 
+    # -- API: strategy signals alerts --------------------------------------------------
+    def _strategy_latest_trade(sym, entry_expr, exit_expr):
+        dated = (market.dated_closes(sym) or [])[-400:]
+        res = custom_strategy(dated, entry_expr, exit_expr, fee_pct=0.1)
+        trades = res.get("trades") or []
+        return trades[-1] if trades else None
+
+    def evaluate_strategy_alerts(uid):
+        """Fire a notification when a strategy alert's backtest produces a
+        trade newer than the last one recorded (seeded at creation)."""
+        fired = []
+        for row in store.strategy_alerts(uid, active_only=True):
+            try:
+                last = _strategy_latest_trade(row["symbol"], row["entry_expr"],
+                                              row["exit_expr"])
+            except (ValueError, TypeError):
+                continue
+            if not last:
+                continue
+            signal = "buy" if last["action"] == "buy" else "sell"
+            if (row.get("last_trade_date") or "") < last["date"]:
+                store.add_notification(
+                    uid, "strategy_alert",
+                    f"{row['symbol']} strategy {signal} signal",
+                    body=f"Custom strategy signal at {last['date']} "
+                         f"({last.get('price')}). Entry: {row['entry_expr'][:120]}",
+                    link=f"/stock/{row['symbol']}")
+                store.strategy_alert_update(row["id"], triggered=True)
+                fired.append(row["id"])
+            store.strategy_alert_update(row["id"], last_signal=signal,
+                                        last_trade_date=last["date"])
+        return fired
+
+    @app.get("/api/strategy-alerts")
+    def api_strategy_alerts():
+        evaluate_strategy_alerts(current_user_id())
+        return jsonify(store.strategy_alerts(current_user_id()))
+
+    @app.post("/api/strategy-alerts")
+    def api_strategy_alert_create():
+        data = request.get_json(silent=True) or {}
+        symbol = str(data.get("symbol", "")).upper()
+        entry_expr = str(data.get("entry") or data.get("entry_expr", "")).strip()
+        exit_expr = str(data.get("exit") or data.get("exit_expr", "")).strip()
+        if not market.has(symbol):
+            return jsonify(error="Unknown symbol"), 400
+        if not entry_expr or len(entry_expr) > 2000 or len(exit_expr) > 2000:
+            return jsonify(error="entry (1..2000 chars) is required"), 400
+        try:
+            last = _strategy_latest_trade(symbol, entry_expr, exit_expr)
+        except ValueError as exc:
+            return jsonify(error=f"Invalid strategy: {exc}"), 400
+        row = store.create_strategy_alert(
+            current_user_id(), symbol, entry_expr, exit_expr,
+            last_signal=("buy" if last and last["action"] == "buy" else
+                         "sell" if last else None),
+            last_trade_date=last["date"] if last else None)
+        return jsonify(row), 201
+
+    @app.delete("/api/strategy-alerts/<int:sid>")
+    def api_strategy_alert_delete(sid):
+        row = store.strategy_alert(sid)
+        if row is None or row["user_id"] != current_user_id():
+            return jsonify(error="Unknown strategy alert"), 404
+        store.delete_strategy_alert(sid, current_user_id())
+        return jsonify(id=sid, removed=True)
+
     # -- API: options-implied move ---------------------------------------------------------
     @app.get("/api/stocks/<symbol>/options")
     def api_options(symbol):
@@ -4928,6 +4998,10 @@ def create_app(db_path=None, market=None, start_live=True,
             return None
         saved = fundamentals_cache.save_options_chain(symbol, row)
         options_chain_data[symbol.upper()] = saved
+        try:
+            fundamentals_cache.save_oi_snapshot(symbol, row)
+        except Exception:
+            pass
         try:  # ATM IV from the chain also feeds IV history/percentile
             spot = row.get("current_price")
             atm = None
@@ -4956,6 +5030,16 @@ def create_app(db_path=None, market=None, start_live=True,
         if row is None:
             return jsonify(error="Options chain unavailable from provider"), 502
         return jsonify(symbol=sym, chain=row, cached=True)
+
+    @app.get("/api/stocks/<symbol>/options/oi-changes")
+    def api_options_oi_changes(symbol):
+        if not market.has(sym := symbol.upper()):
+            return jsonify(error="Unknown symbol"), 404
+        expiry, changes = fundamentals_cache.oi_changes(
+            sym, request.args.get("expiry") or None)
+        return jsonify(symbol=sym, expiry=expiry, changes=changes,
+                       note=None if changes else
+                       "Fetch the chain twice (refresh) to compare OI batches.")
 
     @app.post("/api/stocks/<symbol>/options/chain/refresh")
     def api_options_chain_refresh(symbol):

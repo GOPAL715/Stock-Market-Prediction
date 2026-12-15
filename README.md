@@ -7,7 +7,7 @@ falling back to simulated prices per symbol if a fetch fails. Set
 `STOCK_MARKET_MODE=simulated` for fully offline simulated data, or
 `STOCK_MARKET_MODE=real` to require live data.
 
-## Release v1.46
+## Release v1.47
 
 Complete stock platform: real US/India market data (Yahoo Finance, cached
 with simulated fallback), calibrated ensemble forecasts (v6: per-horizon
@@ -31,7 +31,13 @@ structure/skew/max-pain, per-symbol model accuracy and interval
 calibration, historical EPS surprises vs reactions, sentiment-swing
 and IV-jump digest notifications, and backtest slippage + win/loss
 trade statistics.
-Verified by automated tests and `scripts/smoke.py`. v1.46 adds universe and
+Verified by automated tests and `scripts/smoke.py`. v1.47 is scripting and
+options intelligence: DSL v2 adds `stoch/macd/atr` series functions and
+multi-statement scripts (`fast = sma(...)` … `entry:`/`exit:` lines),
+strategy alerts notify on each new buy/sell trade a custom strategy
+produces, options chains record open-interest snapshots with a
+between-fetches change diff endpoint, and the strategy builder plots
+BS-repriced payoff curves (now / mid-life / expiry). v1.46 adds universe and
 fundamentals depth: 28 ETFs (SPY/QQQ/GLD/INDA…), 14 more crypto pairs and
 6 more forex pairs (NZDUSD, EURJPY, USDSEK…), quarterly statements with an
 annual ROE/Debt-to-Equity trend chart, and insider-transaction +
@@ -222,6 +228,8 @@ python -m unittest discover -s tests -v
 | `GET /api/stocks/<symbol>/backtest/walkforward?strategy=&windows=` | Expanding-window walk-forward (adaptive + fixed-param rankings) |
 | `GET /api/stocks/<symbol>/quarterly`, `POST .../refresh` | Quarterly statements history (cached) |
 | `GET /api/stocks/<symbol>/insider`, `GET .../holders` (+ refresh) | Insider transactions / top institutional holders (cached, best-effort) |
+| `GET/POST /api/strategy-alerts`, `DELETE /api/strategy-alerts/<id>` | Notify on new buy/sell trades from a custom-DSL strategy |
+| `GET /api/stocks/<symbol>/options/oi-changes?expiry=` | OI changes between the last two chain fetches |
 | `GET /api/stocks/<symbol>/options`, `POST .../options/refresh`, `POST /api/options/refresh-all?market=` | ATM straddle implied move/IV (+term structure) and refresh (records IV snapshots) |
 | `GET /api/stocks/<symbol>/options/chain?expiry=`, `POST .../chain/refresh` | Near-ATM chain with per-contract IV + BS greeks + max pain |
 | `GET /api/indices/<name>/options/chain?expiry=`, `POST .../chain/refresh` | Index options chain (NIFTY/BANKNIFTY/FINNIFTY/SENSEX/SPX/NDX, best-effort) |

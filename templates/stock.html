@@ -193,6 +193,14 @@
 </form>
 <p id="alertMsg" class="muted">Manage alerts on the <a href="/alerts">Alerts page</a>.</p>
 
+<h3>Strategy alert (custom DSL)</h3>
+<form id="stratAlertFormStock" class="inline-form">
+  <label>Entry <input name="entry" type="text" size="34" placeholder="crossover(sma(close,5), sma(close,20))"></label>
+  <label>Exit <input name="exit" type="text" size="30" placeholder="crossunder(sma(close,5), sma(close,20))"></label>
+  <button type="submit">Watch for signals</button>
+</form>
+<p id="stratAlertMsgStock" class="muted">Uses the backtester expressions above if left blank. Notifies on each new buy/sell trade the strategy produces.</p>
+
 <h2>Add to portfolio</h2>
 <form id="holdingForm" class="inline-form">
   <input name="symbol" value="{{ quote.symbol }}" readonly>

@@ -930,7 +930,12 @@ class FundamentalsCache:
                 "fetched_at TEXT NOT NULL);"
                 "CREATE TABLE IF NOT EXISTS holders_cache ("
                 "symbol TEXT PRIMARY KEY, payload_json TEXT, "
-                "fetched_at TEXT NOT NULL);")
+                "fetched_at TEXT NOT NULL);"
+                "CREATE TABLE IF NOT EXISTS oi_snapshots ("
+                "symbol TEXT NOT NULL, expiry TEXT NOT NULL, strike REAL NOT NULL, "
+                "kind TEXT NOT NULL, open_interest INTEGER NOT NULL, "
+                "fetched_at TEXT NOT NULL, "
+                "PRIMARY KEY (symbol, expiry, strike, kind, fetched_at));")
             cols = [r[1] for r in conn.execute("PRAGMA table_info(earnings_cache)")]
             if "last_earnings_date" not in cols:
                 conn.execute(
@@ -1152,6 +1157,74 @@ class FundamentalsCache:
 
     def holders(self, symbol):
         return self._load_payload("holders_cache", symbol, "holders")
+
+    # -- open-interest snapshots (change tracking) ---------------------------
+    def save_oi_snapshot(self, symbol, chain_row):
+        """Record one chain fetch's OI rows as a timestamped batch."""
+        if not chain_row or not chain_row.get("expiry"):
+            return
+        now = datetime.now().isoformat(timespec="seconds")
+        rows = []
+        for kind, key in (("call", "calls"), ("put", "puts")):
+            for r in chain_row.get(key) or []:
+                try:
+                    rows.append((symbol.upper(), str(chain_row["expiry"]),
+                                 float(r["strike"]), kind,
+                                 int(r.get("open_interest") or 0), now))
+                except (KeyError, TypeError, ValueError):
+                    continue
+        if rows:
+            with self._connect() as conn:
+                conn.executemany(
+                    "INSERT OR REPLACE INTO oi_snapshots "
+                    "(symbol, expiry, strike, kind, open_interest, fetched_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?)", rows)
+
+    def oi_changes(self, symbol, expiry=None):
+        """Diff latest vs previous OI batch for an expiry (latest expiry
+        by default). Returns (expiry_or_None, changes) with changes sorted
+        by absolute change desc: {strike, kind, open_interest,
+        prev_open_interest, change, change_pct}."""
+        with self._connect() as conn:
+            got = [r[0] for r in conn.execute(
+                "SELECT DISTINCT fetched_at FROM oi_snapshots "
+                "WHERE symbol = ? ORDER BY fetched_at DESC LIMIT 2",
+                (symbol.upper(),))]
+            if len(got) < 2:
+                return None, []
+            latest_ts, prev_ts = got
+            if expiry:
+                exp = str(expiry)
+            else:
+                row = conn.execute(
+                    "SELECT expiry FROM oi_snapshots WHERE symbol = ? "
+                    "AND fetched_at = ? LIMIT 1", (symbol.upper(), latest_ts)).fetchone()
+                if not row:
+                    return None, []
+                exp = row[0]
+            cur = {(r[0], r[1]): r[2] for r in conn.execute(
+                "SELECT strike, kind, open_interest FROM oi_snapshots "
+                "WHERE symbol = ? AND expiry = ? AND fetched_at = ?",
+                (symbol.upper(), exp, latest_ts))}
+            prev = {(r[0], r[1]): r[2] for r in conn.execute(
+                "SELECT strike, kind, open_interest FROM oi_snapshots "
+                "WHERE symbol = ? AND expiry = ? AND fetched_at = ?",
+                (symbol.upper(), exp, prev_ts))}
+        changes = []
+        for key in set(cur) | set(prev):
+            now_oi = cur.get(key, 0)
+            prev_oi = prev.get(key, 0)
+            if now_oi == prev_oi:
+                continue
+            changes.append({
+                "strike": key[0], "kind": key[1],
+                "open_interest": now_oi, "prev_open_interest": prev_oi,
+                "change": now_oi - prev_oi,
+                "change_pct": (round((now_oi - prev_oi) / prev_oi * 100, 1)
+                               if prev_oi else None),
+            })
+        changes.sort(key=lambda c: -abs(c["change"]))
+        return exp, changes
 
     # -- dividends -----------------------------------------------------------
     def save_dividend(self, symbol, row):
