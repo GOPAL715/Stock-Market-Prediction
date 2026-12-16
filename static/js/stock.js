@@ -877,6 +877,16 @@ document.querySelector("#financialsPanel").addEventListener("click", async (e) =
   loadFundamentals();
   loadFinancials();
 });
+async function loadBrokerQuote() {
+  const el = document.querySelector("#brokerQuote");
+  if (!el) return;
+  try {
+    const d = await (await fetch(`/api/broker-quote?symbol=${encodeURIComponent(symbol)}`)).json();
+    if (d.configured && d.price != null)
+      el.textContent = `Your broker (${d.provider}): ${fmt(d.price, quote?.currency)}`;
+  } catch { /* BYOK is optional */ }
+}
+
 async function loadCorpActions() {
   const panel = document.querySelector("#corpActionsPanel");
   if (!panel) return;
@@ -1421,5 +1431,5 @@ async function loadEarnEvents() {
   } catch { /* best-effort */ }
 }
 
-Promise.all([loadQuote(), loadPrediction()]).then(() => Promise.all([loadChart(), loadFundamentals(), loadBacktest(), loadNews(), loadPeers(), loadPredHistory(), loadSavedBacktests(), loadOptionsChain(), loadEarnEvents(), loadModelAcc(), loadIvHistory(), loadFinancials(), loadCorpActions(), loadInsiderHolders()]));
+Promise.all([loadQuote(), loadPrediction()]).then(() => Promise.all([loadChart(), loadFundamentals(), loadBacktest(), loadNews(), loadPeers(), loadPredHistory(), loadSavedBacktests(), loadOptionsChain(), loadEarnEvents(), loadModelAcc(), loadIvHistory(), loadFinancials(), loadCorpActions(), loadInsiderHolders(), loadBrokerQuote()]));
 setInterval(loadQuote, 5000);
