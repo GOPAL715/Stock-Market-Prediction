@@ -39,6 +39,24 @@ class TestApiDocs(unittest.TestCase):
         self.assertEqual(c.get("/api/layouts").get_json(), [])
         self.assertEqual(c.delete(f"/api/layouts/{lid}").status_code, 404)
 
+    def test_screener_warm_status(self):
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        c = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                       auth_required=False).test_client()
+        res = c.post("/api/screener/warm?market=IN")
+        self.assertEqual(res.status_code, 200)
+        self.assertGreater(res.get_json()["total"], 0)
+        st = c.get("/api/screener/warm/status").get_json()
+        self.assertIn("done", st)
+        self.assertEqual(st["market"], "IN")
+        self.assertEqual(c.post("/api/screener/warm?market=XX").status_code, 400)
+        # Scheduler hooks registered for strategy/OI alert checks.
+        app = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                         auth_required=False)
+        self.assertIn("CHECK_STRATEGY_ALERTS", app.config)
+        self.assertIn("CHECK_OI_ALERTS", app.config)
+
     def test_layouts_page_loads(self):
         f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
         f.close()

@@ -210,7 +210,7 @@ function drawMonthlyReturns(canvas, equity) {
 
 async function loadPortBacktest() {
   const data = Object.fromEntries(new FormData(document.querySelector("#portBacktestForm")));
-  const res = await fetch(`/api/portfolio/backtest?fast=${data.fast}&slow=${data.slow}&fee=${data.fee}&strategy=${data.strategy || "sma"}&slippage=${data.slippage ?? 0}&entry=${encodeURIComponent(data.entry || "")}&exit=${encodeURIComponent(data.exit || "")}&short=${data.short ? 1 : 0}&pyramid=${data.pyramid ? 1 : 0}`);
+  const res = await fetch(`/api/portfolio/backtest?fast=${data.fast}&slow=${data.slow}&fee=${data.fee}&strategy=${data.strategy || "sma"}&slippage=${data.slippage ?? 0}&entry=${encodeURIComponent(data.entry || "")}&exit=${encodeURIComponent(data.exit || "")}&short=${data.short ? 1 : 0}&pyramid=${data.pyramid ? 1 : 0}&exec=${data.exec || "close"}&sl=${data.sl || 0}&tp=${data.tp || 0}`);
   const d = await res.json();
   const stats = document.querySelector("#portBacktestStats");
   if (!res.ok) { stats.innerHTML = `<p class="down">${d.error}</p>`; return; }
@@ -389,10 +389,17 @@ document.querySelector("#optAllocBtn").addEventListener("click", loadOptimize);
 document.querySelector("#brokerImportBtn").addEventListener("click", async () => {
   const file = document.querySelector("#brokerCsvFile").files[0];
   const msg = document.querySelector("#brokerMsg");
-  if (!file) { msg.textContent = "Choose a CSV file first."; return; }
-  const res = await fetch("/api/portfolio/import-csv", { method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ csv: await file.text() }) });
+  if (!file) { msg.textContent = "Choose a CSV or Excel file first."; return; }
+  let res;
+  if (/\.xlsx$/i.test(file.name)) {
+    const fd = new FormData();
+    fd.append("file", file);
+    res = await fetch("/api/portfolio/import-csv", { method: "POST", body: fd });
+  } else {
+    res = await fetch("/api/portfolio/import-csv", { method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ csv: await file.text() }) });
+  }
   const out = await res.json();
   msg.textContent = res.ok
     ? `Imported ${out.imported} holding(s), skipped ${out.skipped}${out.unknown.length ? `, unknown: ${out.unknown.join(", ")}` : ""}.`

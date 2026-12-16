@@ -1312,6 +1312,12 @@ def create_app(db_path=None, market=None, start_live=True,
         maybe_daily_digest()
         maybe_check_fundamental_alerts(threaded=True)
         maybe_check_formula_alerts(threaded=True)
+        _fn = app.config.get("CHECK_STRATEGY_ALERTS")
+        if _fn:
+            _fn(threaded=True)
+        _fn = app.config.get("CHECK_OI_ALERTS")
+        if _fn:
+            _fn(threaded=True)
         _publish_event({"type": "tick"})
         maybe_daily_backup(threaded=True)
         maybe_check_target_alerts(threaded=True)
@@ -2264,13 +2270,20 @@ def create_app(db_path=None, market=None, start_live=True,
             def _pflag(v):
                 return v is True or str(v).lower() in ("1", "true", "on")
 
+            def _ppct(name):
+                return float(request.args.get(name, 0) or 0)
+
             result = portfolio_backtest(
                 market, summary["holdings"], fast=fast, slow=slow, fee_pct=fee,
                 strategy=strategy, period=period, oversold=oversold,
                 overbought=overbought, mult=mult, signal=signal,
                 slippage_pct=slip, entry_expr=entry_expr, exit_expr=exit_expr,
                 allow_short=_pflag(request.args.get("short")),
-                pyramiding=_pflag(request.args.get("pyramid")))
+                pyramiding=_pflag(request.args.get("pyramid")),
+                exec_mode=(request.args.get("exec") or "close").lower(),
+                stop_loss_pct=_ppct("sl"), take_profit_pct=_ppct("tp"),
+                trailing_pct=_ppct("trail"), limit_entry_pct=_ppct("limit"),
+                commission_per_share=_ppct("cps"))
         except ValueError as exc:
             return jsonify(error=str(exc)), 400
         return jsonify(generated_at=datetime.now().isoformat(timespec="seconds"),
@@ -2713,6 +2726,42 @@ def create_app(db_path=None, market=None, start_live=True,
         return render_template("layouts.html")
 
     # -- API: screener ---------------------------------------------------------
+    _warm_state = {"running": False, "done": 0, "total": 0,
+                   "started_at": None, "finished_at": None, "market": "ALL"}
+
+    @app.post("/api/screener/warm")
+    def api_screener_warm():
+        """Start background forecast precomputation so the first full
+        screener run is fast (fills memory + disk prediction caches)."""
+        mf = (request.args.get("market") or "ALL").upper()
+        if mf not in {"ALL", "US", "IN"}:
+            return jsonify(error="market must be ALL, US or IN"), 400
+        if _warm_state["running"]:
+            return jsonify(**_warm_state, already_running=True)
+        symbols = [q["symbol"] for q in market.list_all(market=mf)]
+        _warm_state.update(running=True, done=0, total=len(symbols),
+                           started_at=datetime.now().isoformat(timespec="seconds"),
+                           finished_at=None, market=mf)
+
+        def work():
+            try:
+                for sym in symbols:
+                    try:
+                        get_prediction(sym)
+                    except Exception:
+                        pass
+                    _warm_state["done"] += 1
+            finally:
+                _warm_state["running"] = False
+                _warm_state["finished_at"] = datetime.now().isoformat(timespec="seconds")
+
+        threading.Thread(target=work, daemon=True).start()
+        return jsonify(**_warm_state, started=True)
+
+    @app.get("/api/screener/warm/status")
+    def api_screener_warm_status():
+        return jsonify(**_warm_state)
+
     @app.get("/api/screener")
     def api_screener():
         if str(request.args.get("fast", "")).lower() in ("1", "true", "on"):
@@ -3669,7 +3718,7 @@ def create_app(db_path=None, market=None, start_live=True,
             return None, (jsonify(error="fee must be between 0 and 5 (%)"), 400)
         return (fast, slow, fee), None
 
-    def _run_backtest(sym_upper, get, dated=None):
+    def _run_backtest(sym_upper, get, dated=None, dated_ohlc=None):
         """(result, error_response) — shared by GET backtest and save."""
         strategy = (get("strategy") or "sma").lower()
         if strategy not in {"sma", "rsi", "macd", "bollinger", "custom"}:
@@ -3700,7 +3749,9 @@ def create_app(db_path=None, market=None, start_live=True,
             try:
                 if str(get("exec") or "").lower() == "open":
                     return custom_strategy_ohlc(
-                        market.dated_ohlcv(sym_upper), entry_expr, exit_expr,
+                        dated_ohlc if dated_ohlc is not None
+                        else market.dated_ohlcv(sym_upper),
+                        entry_expr, exit_expr,
                         fee_pct=c_fee, slippage_pct=slip,
                         allow_short=_flag(get("short")),
                         pyramiding=_flag(get("pyramid")),
@@ -3801,7 +3852,11 @@ def create_app(db_path=None, market=None, start_live=True,
         if not bars:
             return jsonify(error="Intraday data unavailable"), 502
         dated = [(b["date"], float(b["close"])) for b in bars]
-        result, err = _run_backtest(sym, request.args.get, dated=dated)
+        dated_ohlc = [(b["date"], float(b["open"]), float(b["high"]),
+                       float(b["low"]), float(b["close"]),
+                       float(b.get("volume") or 0)) for b in bars]
+        result, err = _run_backtest(sym, request.args.get, dated=dated,
+                                    dated_ohlc=dated_ohlc)
         if err:
             return err
         return jsonify(symbol=sym, interval=interval, days=days,
@@ -4315,7 +4370,9 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Predictions", "GET", "/api/stocks/<symbol>/prediction?horizon=", "Full forecast: horizons, sector-relative, earnings, MC fan"),
         ("Predictions", "GET", "/api/predictions?market=&horizon=", "Forecasts for all stocks"),
         ("Predictions", "GET", "/api/stocks/<symbol>/prediction-history?horizon=", "Logged forecast history for a symbol"),
-        ("Predictions", "GET", "/api/screener?...", "Filter by signal/RSI/sector/fundamentals/earnings; format=csv downloads CSV"),
+        ("Predictions", "GET", "/api/screener?...", "Filter by signal/RSI/sector/fundamentals/earnings; format=csv downloads CSV; fast=1 quotes-only"),
+        ("Predictions", "POST", "/api/screener/warm?market=", "Start background forecast precomputation"),
+        ("Predictions", "GET", "/api/screener/warm/status", "Forecast warming progress"),
         ("Predictions", "GET", "/api/stocks/<symbol>/backtest?fast=&slow=&fee=&strategy=", "SMA / RSI / MACD / Bollinger backtest strategies"),
         ("Predictions", "GET", "/api/stocks/<symbol>/backtest/intraday?interval=&days=", "Strategy backtest on intraday bars"),
         ("Predictions", "POST", "/api/stocks/<symbol>/backtest/save", "Run and save a backtest"),
@@ -4852,6 +4909,35 @@ def create_app(db_path=None, market=None, start_live=True,
                                         last_trade_date=last["date"])
         return fired
 
+    _strat_alert_state = {"running": False, "at": 0.0}
+
+    def maybe_check_strategy_alerts(force=False, threaded=False):
+        """Hourly background evaluation (also evaluated on list read)."""
+        if _strat_alert_state["running"]:
+            return False
+        now = time.time()
+        if not force and now - _strat_alert_state["at"] < 3600:
+            return False
+        _strat_alert_state["at"] = now
+
+        def work():
+            try:
+                for uid in {r["user_id"] for r in store.all_active_strategy_alerts()}:
+                    evaluate_strategy_alerts(uid)
+            except Exception:
+                pass
+            finally:
+                _strat_alert_state["running"] = False
+
+        if threaded:
+            _strat_alert_state["running"] = True
+            threading.Thread(target=work, daemon=True).start()
+        else:
+            work()
+        return True
+
+    app.config["CHECK_STRATEGY_ALERTS"] = maybe_check_strategy_alerts
+
     @app.get("/api/strategy-alerts")
     def api_strategy_alerts():
         evaluate_strategy_alerts(current_user_id())
@@ -5137,6 +5223,35 @@ def create_app(db_path=None, market=None, start_live=True,
             store.oi_alert_update(row["id"], last_batch=batch)
         return fired
 
+    _oi_alert_state = {"running": False, "at": 0.0}
+
+    def maybe_check_oi_alerts(force=False, threaded=False):
+        """Hourly background evaluation (also evaluated on list read)."""
+        if _oi_alert_state["running"]:
+            return False
+        now = time.time()
+        if not force and now - _oi_alert_state["at"] < 3600:
+            return False
+        _oi_alert_state["at"] = now
+
+        def work():
+            try:
+                for uid in store.oi_alert_user_ids():
+                    evaluate_oi_alerts(uid)
+            except Exception:
+                pass
+            finally:
+                _oi_alert_state["running"] = False
+
+        if threaded:
+            _oi_alert_state["running"] = True
+            threading.Thread(target=work, daemon=True).start()
+        else:
+            work()
+        return True
+
+    app.config["CHECK_OI_ALERTS"] = maybe_check_oi_alerts
+
     @app.get("/api/oi-alerts")
     def api_oi_alerts():
         evaluate_oi_alerts(current_user_id())
@@ -5268,8 +5383,30 @@ def create_app(db_path=None, market=None, start_live=True,
 
     @app.post("/api/portfolio/import-csv")
     def api_portfolio_import_csv():
-        data = request.get_json(silent=True) or {}
-        csv_text = data.get("csv")
+        csv_text = None
+        upload = request.files.get("file") if request.files else None
+        if upload is not None:
+            raw = upload.read()
+            if raw[:2] == b"PK":  # xlsx (zip) upload
+                try:
+                    import openpyxl as _op
+
+                    _wb = _op.load_workbook(io.BytesIO(raw), read_only=True,
+                                            data_only=True)
+                    _buf = io.StringIO()
+                    _w = csv.writer(_buf)
+                    for _row in _wb.active.iter_rows(values_only=True):
+                        _w.writerow(["" if v is None else v for v in _row])
+                    csv_text = _buf.getvalue()
+                except ImportError:
+                    return jsonify(error="Excel import needs the openpyxl package"), 400
+                except Exception as exc:
+                    return jsonify(error=f"Could not read Excel file: {exc}"), 400
+            else:
+                csv_text = raw.decode("utf-8", "replace")
+        else:
+            data = request.get_json(silent=True) or {}
+            csv_text = data.get("csv")
         if not isinstance(csv_text, str) or not csv_text.strip():
             return jsonify(error="csv text is required"), 400
         try:

@@ -800,11 +800,97 @@ def portfolio_backtest(engine, holdings, fast=20, slow=50, fee_pct=0.1,
                        strategy="sma", period=14, oversold=30.0,
                        overbought=70.0, mult=2.0, signal=9, slippage_pct=0.0,
                        entry_expr="", exit_expr="", allow_short=False,
-                       pyramiding=False):
+                       pyramiding=False, exec_mode="close",
+                       stop_loss_pct=0.0, take_profit_pct=0.0, trailing_pct=0.0,
+                       limit_entry_pct=0.0, commission_per_share=0.0):
     """Strategy backtest on each currency group's reconstructed
-    constant-quantity value series (strategy: sma/rsi/macd/bollinger)."""
-    from backtest import (bollinger_breakout, custom_strategy, macd_strategy,
+    constant-quantity value series (strategy: sma/rsi/macd/bollinger).
+    exec_mode="open" (custom only) runs each holding through the
+    OHLC-precision runner (next-open fills, intrabar SL/TP/trailing,
+    limit entries, per-share commission) at equal weight and aligns
+    the equity curves (forward-filled on the union of dates)."""
+    from backtest import (bollinger_breakout, custom_strategy,
+                          custom_strategy_ohlc, macd_strategy,
                           rsi_mean_reversion, sma_crossover)
+
+    if exec_mode == "open" and strategy == "custom":
+        groups = {}
+        for h in holdings:
+            groups.setdefault(h["currency"], []).append(h)
+        out = {}
+        for currency, rows in groups.items():
+            if not rows:
+                continue
+            per = []
+            for h in rows:
+                bars = engine.dated_ohlcv(h["symbol"]) if hasattr(engine, "dated_ohlcv") else None
+                if not bars:
+                    continue
+                try:
+                    r = custom_strategy_ohlc(
+                        bars, entry_expr, exit_expr, fee_pct=fee_pct,
+                        initial=100.0 / len(rows), slippage_pct=slippage_pct,
+                        allow_short=allow_short, pyramiding=pyramiding,
+                        stop_loss_pct=stop_loss_pct,
+                        take_profit_pct=take_profit_pct,
+                        trailing_pct=trailing_pct,
+                        limit_entry_pct=limit_entry_pct,
+                        commission_per_share=commission_per_share)
+                except ValueError:
+                    continue
+                per.append((h["symbol"], r))
+            if not per:
+                continue
+            dates = sorted({p["date"] for _, r in per for p in r["equity"]})
+            curves = [{p["date"]: p["value"] for p in r["equity"]} for _, r in per]
+            bh_curves = [{p["date"]: p["buyhold"] for p in r["equity"]} for _, r in per]
+
+            def _aligned(maps):
+                vals, last = [], [0.0] * len(maps)
+                for d in dates:
+                    for i, m in enumerate(maps):
+                        if d in m:
+                            last[i] = m[d]
+                    vals.append(sum(last))
+                return vals
+
+            totals, bhs = _aligned(curves), _aligned(bh_curves)
+            trades = []
+            for sym, r in per:
+                for t in r["trades"]:
+                    trades.append({**t, "symbol": sym})
+            peak, max_dd = totals[0], 0.0
+            for v in totals:
+                peak = max(peak, v)
+                if peak > 0:
+                    max_dd = min(max_dd, (v / peak - 1) * 100)
+            first = per[0][1]
+            out[currency] = {
+                "strategy": "custom", "execution": "next_open",
+                "entry": entry_expr, "exit": exit_expr or "",
+                "allow_short": allow_short, "pyramiding": pyramiding,
+                "stop_loss_pct": stop_loss_pct,
+                "take_profit_pct": take_profit_pct,
+                "trailing_pct": trailing_pct,
+                "limit_entry_pct": limit_entry_pct,
+                "commission_per_share": commission_per_share,
+                "fee_pct": fee_pct, "slippage_pct": slippage_pct,
+                "initial": 100.0,
+                "final_value": round(totals[-1], 2),
+                "total_return_pct": round(totals[-1] - 100.0, 2),
+                "buyhold_return_pct": round(bhs[-1] - 100.0, 2),
+                "max_drawdown_pct": round(max_dd, 2),
+                "closed_trades": sum(r["closed_trades"] for _, r in per),
+                "n_trades": len(trades), "trades": trades,
+                "equity": [{"date": d, "value": round(v, 2),
+                            "buyhold": round(b, 2)}
+                           for d, v, b in zip(dates, totals, bhs)],
+                "current_value": round(totals[-1], 2),
+                "holdings_run": [sym for sym, _ in per],
+                "start_date": first.get("start_date"),
+                "end_date": dates[-1] if dates else None,
+            }
+        return {"by_currency": out}
 
     runners = {
         "sma": lambda s: sma_crossover(s, fast=fast, slow=slow, fee_pct=fee_pct,

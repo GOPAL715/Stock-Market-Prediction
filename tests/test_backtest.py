@@ -483,6 +483,24 @@ class TestOhlcPrecision(unittest.TestCase):
         with self.assertRaises(ValueError):
             walk_forward_sma(series(range(100, 150)), fee_pct=0.0, windows=5)
 
+    def test_portfolio_ohlc_mode(self):
+        from tracking import portfolio_backtest
+
+        holdings = [{"symbol": "AAPL", "qty": 2, "currency": "USD"},
+                    {"symbol": "MSFT", "qty": 1, "currency": "USD"}]
+        out = portfolio_backtest(
+            MarketEngine(), holdings, strategy="custom",
+            entry_expr="close > sma(close, 5)", exit_expr="close < sma(close, 5)",
+            fee_pct=0.0, exec_mode="open", stop_loss_pct=3.0)
+        self.assertIn("USD", out["by_currency"])
+        usd = out["by_currency"]["USD"]
+        self.assertEqual(usd["execution"], "next_open")
+        self.assertEqual(usd["stop_loss_pct"], 3.0)
+        self.assertEqual(set(usd["holdings_run"]), {"AAPL", "MSFT"})
+        self.assertGreater(len(usd["equity"]), 10)
+        for t in usd["trades"]:
+            self.assertIn(t["symbol"], {"AAPL", "MSFT"})
+
     def test_exec_open_endpoint(self):
         f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
         f.close()
@@ -656,6 +674,12 @@ class TestIntradayBacktest(unittest.TestCase):
             "/api/stocks/AAPL/backtest/intraday?days=99").status_code, 400)
         self.assertEqual(self.client.get(
             "/api/stocks/NOPE/backtest/intraday").status_code, 404)
+        # OHLC precision mode applies to intraday bars too (custom only).
+        oh = self.client.get(
+            "/api/stocks/AAPL/backtest/intraday?interval=15m&days=3"
+            "&strategy=custom&entry=close%20%3E%20sma(close%2C5)&exec=open&sl=2").get_json()
+        self.assertEqual(oh.get("execution"), "next_open")
+        self.assertEqual(oh.get("stop_loss_pct"), 2.0)
 
 
 class TestMonteCarlo(unittest.TestCase):

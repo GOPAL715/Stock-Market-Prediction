@@ -52,6 +52,22 @@
   <main id="main" tabindex="-1">{% block content %}{% endblock %}</main>
   <footer>US &amp; India prices via Yahoo Finance (delayed) when available, simulated fallback otherwise — not investment advice.</footer>
   {% block scripts %}{% endblock %}
+  <button type="button" id="installBtn" hidden>Install app</button>
+  <script>
+    let _deferredInstall = null;
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      _deferredInstall = e;
+      document.querySelector("#installBtn").hidden = false;
+    });
+    document.querySelector("#installBtn").addEventListener("click", async () => {
+      if (!_deferredInstall) return;
+      _deferredInstall.prompt();
+      await _deferredInstall.userChoice;
+      _deferredInstall = null;
+      document.querySelector("#installBtn").hidden = true;
+    });
+  </script>
   <script src="{{ url_for('static', filename='js/search.js') }}"></script>
   <script src="{{ url_for('static', filename='js/notifications.js') }}"></script>
   <script src="{{ url_for('static', filename='js/stream.js') }}"></script>
