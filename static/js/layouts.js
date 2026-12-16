@@ -141,6 +141,7 @@ function layoutParams() {
    the stock page) ---- */
 let layoutDrawTool = null;
 const drawPending = {}; // panel -> {i, v, date}
+let lastDrawSave = null; // {panel, sym} of the most recent saved drawing
 
 function layoutEventPoint(i, e) {
   const { canvas } = panelEls(i);
@@ -188,10 +189,10 @@ function layoutDrawDown(i, e) {
   const stored = loadStoredDrawings(st.sym);
   if (layoutDrawTool === "hline") {
     stored.push({ type: "hline", d1: pt.date, v1: pt.v });
-    saveStoredDrawings(st.sym, stored); drawPanel(i);
+    saveStoredDrawings(st.sym, stored); lastDrawSave = { panel: i, sym: st.sym }; drawPanel(i);
   } else if (layoutDrawTool === "text") {
     const label = prompt("Label text:");
-    if (label) { stored.push({ type: "text", d1: pt.date, v1: pt.v, label }); saveStoredDrawings(st.sym, stored); }
+    if (label) { stored.push({ type: "text", d1: pt.date, v1: pt.v, label }); saveStoredDrawings(st.sym, stored); lastDrawSave = { panel: i, sym: st.sym }; }
     drawPanel(i);
   } else if (!drawPending[i]) {
     drawPending[i] = pt;
@@ -199,7 +200,7 @@ function layoutDrawDown(i, e) {
   } else {
     const p1 = drawPending[i];
     stored.push({ type: layoutDrawTool, d1: p1.date, v1: p1.v, d2: pt.date, v2: pt.v });
-    saveStoredDrawings(st.sym, stored);
+    saveStoredDrawings(st.sym, stored); lastDrawSave = { panel: i, sym: st.sym };
     drawPending[i] = null;
     drawPanel(i);
   }
@@ -223,8 +224,20 @@ document.querySelectorAll("[data-ldraw]").forEach((b) => b.addEventListener("cli
     : "";
 }));
 document.querySelector("#layoutDrawUndo").addEventListener("click", () => {
-  for (const k of Object.keys(drawPending)) drawPending[k] = null;
-  drawAll();
+  if (Object.values(drawPending).some(Boolean)) {
+    for (const k of Object.keys(drawPending)) drawPending[k] = null;
+    drawAll();
+    return;
+  }
+  if (!lastDrawSave) return;
+  const stored = loadStoredDrawings(lastDrawSave.sym);
+  if (stored.length) {
+    stored.pop();
+    saveStoredDrawings(lastDrawSave.sym, stored);
+  }
+  const panel = lastDrawSave.panel;
+  lastDrawSave = stored.length ? lastDrawSave : null;
+  drawPanel(panel);
 });
 
 /* ---- server-saved layouts ---- */

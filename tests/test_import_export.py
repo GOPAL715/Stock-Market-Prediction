@@ -70,6 +70,29 @@ class TestImportExport(unittest.TestCase):
         self.assertEqual(dst.get("/api/watchlist").get_json()[0]["symbol"], "AAPL")
 
 
+    def test_broker_xlsx_import(self):
+        import io as _io
+
+        import openpyxl
+
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.append(["Symbol", "Qty", "Avg. Price"])
+        ws.append(["RELIANCE.NS", 5, 2500.0])
+        ws.append(["AAPL", 3, 200.0])
+        buf = _io.BytesIO()
+        wb.save(buf)
+        client = make_client()
+        res = client.post("/api/portfolio/import-csv", data={
+            "file": (_io.BytesIO(buf.getvalue()), "holdings.xlsx")},
+            content_type="multipart/form-data")
+        self.assertEqual(res.status_code, 200, res.get_data(as_text=True)[:200])
+        data = res.get_json()
+        self.assertEqual(data["imported"], 2)
+        pf = client.get("/api/portfolio").get_json()
+        syms = {h["symbol"] for h in pf["holdings"]}
+        self.assertTrue({"RELIANCE", "AAPL"} <= syms)
+
     def test_broker_csv_import(self):
         import os
         import tempfile

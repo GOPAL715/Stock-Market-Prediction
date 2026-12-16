@@ -7,7 +7,7 @@ falling back to simulated prices per symbol if a fetch fails. Set
 `STOCK_MARKET_MODE=simulated` for fully offline simulated data, or
 `STOCK_MARKET_MODE=real` to require live data.
 
-## Release v1.49
+## Release v1.50
 
 Complete stock platform: real US/India market data (Yahoo Finance, cached
 with simulated fallback), calibrated ensemble forecasts (v6: per-horizon
@@ -31,7 +31,15 @@ structure/skew/max-pain, per-symbol model accuracy and interval
 calibration, historical EPS surprises vs reactions, sentiment-swing
 and IV-jump digest notifications, and backtest slippage + win/loss
 trade statistics.
-Verified by automated tests and `scripts/smoke.py`. v1.49 completes the
+Verified by automated tests and `scripts/smoke.py`. v1.50 clears the
+remaining backlog: fixed layout-draw undo (now removes the last saved
+drawing), strategy/OI alerts evaluated hourly by the background scheduler
+(not just on page reads), OHLC-precision fills for portfolio and intraday
+custom backtests, `vwap()` with real volume, MCX futures symbols, an
+install-app PWA button, Excel (.xlsx) broker imports, and a screener
+forecast-warming job with progress. Two further A/Bs (shrinkage re-tune,
+interval confirmation at n≈3,900/492) both rejected changes — current
+factors/scales stand. v1.49 completes the
 remaining polish: draw directly inside layout panels (shared per-symbol
 storage with the stock page, magnet included), server-saved named layouts,
 OI-change alerts (notify when a strike's open interest jumps between chain

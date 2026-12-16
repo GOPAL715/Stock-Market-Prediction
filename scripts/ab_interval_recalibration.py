@@ -17,6 +17,13 @@ wins, below the keep-rule. Long-horizon intervals run ~88% coverage
 (slightly wide) but the fitted shrink did not generalize at short
 horizons. Current INTERVAL_SCALE=0.9 kept; no production change.
 
+Confirmation (2026-12-16, enlarged sample, 492 origins/horizon):
+REJECTED again — 3/4 horizon wins (30d err 6.2->3.6, 90d 4.1->1.3,
+1d 2.8->1.5, 7d tie) but aggregate gain 1.67pts < 2.0 keep-rule, and
+fitted multipliers moved between samples (30d 0.9->0.85, 90d 0.9->0.95,
+1d 1.2->1.05): the fits are noise-dominated. Long horizons do run wide
+(84-86% coverage) but no stable per-horizon scale exists to ship.
+
 Run: python scripts/ab_interval_recalibration.py
 """
 import sys
@@ -29,12 +36,7 @@ from market import MarketEngine  # noqa: E402
 from prediction import HORIZONS, INTERVAL_SCALE, predict_symbol  # noqa: E402
 from tracking import LOOKBACK, MIN_TRAIN, STEP  # noqa: E402
 
-SYMBOLS = ["AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA", "AVGO",
-           "JPM", "V", "WMT", "AMD", "NFLX", "PLTR", "KO", "XOM", "COST",
-           "UNH", "JNJ", "HD", "BRK-B", "RELIANCE", "TCS", "INFY", "HDFCBANK",
-           "ITC", "SBIN", "TATAMOTORS", "ADANIENT", "HINDUNILVR", "KOTAKBANK",
-           "AXISBANK", "BAJAJFINANCE", "SUNPHARMA", "TITAN", "MARUTI",
-           "NTPC", "POWERGRID", "JSWSTEEL", "ADANIPORTS"]
+MAX_SYMBOLS = 150  # enlarged confirmation sample (was 40 core symbols)
 
 CANDIDATES = [round(0.60 + 0.05 * i, 2) for i in range(19)]  # 0.60..1.50
 
@@ -51,11 +53,15 @@ def main():
     t0 = time.time()
     engine = MarketEngine(mode="auto")
     origins = {h: [] for h in HORIZONS}  # (pred, halfwidth, actual)
-    for sym in SYMBOLS:
+    used = 0
+    for sym in engine.symbols():
+        if used >= MAX_SYMBOLS:
+            break
         dated = engine.dated_closes(sym) or []
         closes = [c for _, c in dated]
         if len(closes) < MIN_TRAIN + max(HORIZONS):
             continue
+        used += 1
         start = max(MIN_TRAIN, len(closes) - LOOKBACK)
         for idx in range(start, len(closes) - max(HORIZONS), STEP):
             try:

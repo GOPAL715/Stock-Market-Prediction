@@ -49,6 +49,9 @@
   <label>Exit <input name="exit" type="text" size="24" placeholder="crossunder(sma(close,5), sma(close,20))"></label>
   <label><input type="checkbox" name="short"> Allow short (custom)</label>
   <label><input type="checkbox" name="pyramid"> Pyramid (custom)</label>
+  <label>Exec <select name="exec"><option value="close">Next close</option><option value="open">Next open per holding (OHLC, custom)</option></select></label>
+  <label>Stop-loss % <input name="sl" type="number" step="any" min="0" max="99" placeholder="OHLC only"></label>
+  <label>Take-profit % <input name="tp" type="number" step="any" min="0" max="99" placeholder="OHLC only"></label>
   <label>Optimizer ranks by <select name="optSort">
     <option value="return">Train return</option>
     <option value="sharpe">Train Sharpe</option>
@@ -138,8 +141,8 @@
   <button type="submit">Add</button>
 </form>
 <p id="formMsg" class="muted"></p>
-<p><label>Broker CSV <input type="file" id="brokerCsvFile" accept=".csv,text/csv"></label>
-<button type="button" id="brokerImportBtn">Import broker CSV</button>
+<p><label>Broker CSV/Excel <input type="file" id="brokerCsvFile" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label>
+<button type="button" id="brokerImportBtn">Import broker file</button>
 <span id="brokerMsg" class="muted"></span></p>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='js/portfolio.js') }}"></script>{% endblock %}

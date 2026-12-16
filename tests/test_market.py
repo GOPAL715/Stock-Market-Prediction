@@ -97,7 +97,8 @@ class TestMarketEngine(unittest.TestCase):
         for sym in ("BTCUSD", "ETHUSD", "EURUSD", "USDJPY", "ES1", "GC1",
                     "NIFTY", "BANKNIFTY", "SPX", "VIX",
                     "SPY", "QQQ", "GLD", "INDA", "LTCUSD", "AVAXUSD",
-                    "NZDUSD", "EURJPY", "USDSEK", "USDNOK"):
+                    "NZDUSD", "EURJPY", "USDSEK", "USDNOK",
+                    "MCXGOLD", "MCXCRUDE"):
             self.assertTrue(self.market.has(sym), sym)
             q = self.market.get(sym)
             self.assertIsNotNone(q, sym)

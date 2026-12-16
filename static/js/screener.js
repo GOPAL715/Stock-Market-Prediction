@@ -100,6 +100,27 @@ document.querySelector("#presetDelete").addEventListener("click", async () => {
   msg.textContent = "Preset deleted.";
   loadPresets();
 });
+let warmTimer = null;
+async function pollWarm() {
+  const msg = document.querySelector("#warmMsg");
+  try {
+    const st = await (await fetch("/api/screener/warm/status")).json();
+    msg.textContent = st.running
+      ? `Warming forecasts… ${st.done}/${st.total} (${st.market})`
+      : st.total ? `Forecasts warm: ${st.done}/${st.total} (${st.market}) — screener will be fast now.` : "";
+    if (!st.running && warmTimer) { clearInterval(warmTimer); warmTimer = null; }
+  } catch { /* best-effort */ }
+}
+document.querySelector("#warmBtn").addEventListener("click", async () => {
+  const mf = document.querySelector("#screenerForm [name=market]")?.value || "ALL";
+  const res = await fetch(`/api/screener/warm?market=${mf}`, { method: "POST" });
+  const d = await res.json();
+  document.querySelector("#warmMsg").textContent = d.error || "";
+  if (!warmTimer) warmTimer = setInterval(pollWarm, 2000);
+  pollWarm();
+});
+pollWarm();
+
 loadPresets();
 // Deep-link: initialize the form from ?params=... when present.
 (function initFromUrl() {

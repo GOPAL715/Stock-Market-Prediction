@@ -322,6 +322,12 @@ _ASSETS = {
     "NG1": ("Natural Gas Fut", "Futures", "USD", 3.2, 0.040),
     "HG1": ("Copper Fut", "Futures", "USD", 4.1, 0.020),
     "ZC1": ("Corn Fut", "Futures", "USD", 440.0, 0.015),
+    # MCX futures (Yahoo .NS continuous tickers, best-effort)
+    "MCXGOLD": ("MCX Gold Fut", "Futures", "INR", 13200.0, 0.010),
+    "MCXSILVER": ("MCX Silver Fut", "Futures", "INR", 155000.0, 0.018),
+    "MCXCRUDE": ("MCX Crude Oil Fut", "Futures", "INR", 5800.0, 0.025),
+    "MCXNGAS": ("MCX Natural Gas Fut", "Futures", "INR", 260.0, 0.040),
+    "MCXCOPPER": ("MCX Copper Fut", "Futures", "INR", 920.0, 0.018),
     # Indices
     "NIFTY": ("NIFTY 50 Index", "Indices", "INR", 26100.0, 0.008),
     "BANKNIFTY": ("NIFTY Bank Index", "Indices", "INR", 55000.0, 0.011),

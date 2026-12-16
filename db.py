@@ -1215,6 +1215,11 @@ class Store:
             r["active"] = bool(r["active"])
         return rows
 
+    def oi_alert_user_ids(self):
+        with self._connect() as conn:
+            return [r[0] for r in conn.execute(
+                "SELECT DISTINCT user_id FROM oi_alerts WHERE active = 1")]
+
     def oi_alert(self, oid):
         with self._connect() as conn:
             row = conn.execute(

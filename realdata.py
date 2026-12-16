@@ -148,6 +148,9 @@ YAHOO_OVERRIDES = {
     # Futures front-month (app symbol -> Yahoo =F ticker)
     "ES1": "ES=F", "NQ1": "NQ=F", "YM1": "YM=F", "GC1": "GC=F", "SI1": "SI=F",
     "CL1": "CL=F", "BZ1": "BZ=F", "NG1": "NG=F", "HG1": "HG=F", "ZC1": "ZC=F",
+    # MCX continuous futures on Yahoo (best-effort tickers)
+    "MCXGOLD": "GOLD1.NS", "MCXSILVER": "SILVER1.NS", "MCXCRUDE": "CRUDEOIL1.NS",
+    "MCXNGAS": "NATURALGAS1.NS", "MCXCOPPER": "COPPER1.NS",
 }
 
 # Index -> Yahoo ticker (index options where Yahoo lists them; best-effort).
