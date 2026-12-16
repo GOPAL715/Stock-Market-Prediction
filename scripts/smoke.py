@@ -93,6 +93,11 @@ def main():
           and lim.get("commission_per_share") == 0.05)
     check("unknown index 404",
           c.get("/api/indices/FOO/options/chain").status_code == 404)
+    brokers = c.get("/api/broker-credentials").get_json()
+    check("broker credentials list", isinstance(brokers, list)
+          and any(b["provider"] == "zerodha" for b in brokers))
+    check("broker quote unconfigured",
+          c.get("/api/broker-quote?symbol=AAPL").get_json().get("configured") is False)
     warm_st = c.get("/api/screener/warm/status").get_json()
     check("warm status shape", "done" in warm_st and "total" in warm_st)
     fast_scr = c.get("/api/screener?fast=1&sector=Technology").get_json()

@@ -169,6 +169,16 @@ CREATE TABLE IF NOT EXISTS oi_alerts (
     triggered_at TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS broker_credentials (
+    user_id INTEGER NOT NULL DEFAULT 0,
+    provider TEXT NOT NULL,
+    api_key_enc TEXT,
+    access_token_enc TEXT,
+    client_id TEXT,
+    extra_json TEXT NOT NULL DEFAULT '{}',
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, provider)
+);
 CREATE TABLE IF NOT EXISTS saved_layouts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL DEFAULT 0,
@@ -1259,6 +1269,47 @@ class Store:
         with self._connect() as conn:
             conn.execute("DELETE FROM oi_alerts WHERE id = ? AND user_id = ?",
                          (oid, user_id))
+
+    # -- BYOK broker credentials (encrypted secrets) -----------------------------
+    def save_broker_cred(self, user_id, provider, api_key_enc, token_enc,
+                         client_id=None, extra=None):
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO broker_credentials "
+                "(user_id, provider, api_key_enc, access_token_enc, client_id, "
+                "extra_json, updated_at) VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
+                (user_id, provider, api_key_enc, token_enc, client_id or "",
+                 json.dumps(extra or {})))
+        return self.broker_cred(user_id, provider)
+
+    def broker_cred(self, user_id, provider):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT user_id, provider, api_key_enc, access_token_enc, "
+                "client_id, extra_json, updated_at FROM broker_credentials "
+                "WHERE user_id = ? AND provider = ?",
+                (user_id, provider)).fetchone()
+        if row is None:
+            return None
+        out = dict(row)
+        try:
+            out["extra"] = json.loads(out.pop("extra_json") or "{}")
+        except (TypeError, ValueError):
+            out["extra"] = {}
+        return out
+
+    def broker_creds(self, user_id):
+        with self._connect() as conn:
+            providers = [r[0] for r in conn.execute(
+                "SELECT provider FROM broker_credentials WHERE user_id = ? "
+                "ORDER BY provider", (user_id,))]
+        return [self.broker_cred(user_id, p) for p in providers]
+
+    def delete_broker_cred(self, user_id, provider):
+        with self._connect() as conn:
+            conn.execute(
+                "DELETE FROM broker_credentials WHERE user_id = ? AND provider = ?",
+                (user_id, provider))
 
     # -- saved chart layouts -----------------------------------------------------
     def save_layout(self, user_id, name, params):

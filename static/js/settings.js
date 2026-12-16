@@ -46,4 +46,44 @@ document.querySelector("#settingsForm").addEventListener("submit", async (e) => 
     headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
   document.querySelector("#msg").textContent = res.ok ? "Saved." : (await res.json()).error;
 });
+async function loadBrokers() {
+  try {
+    const rows = await (await fetch("/api/broker-credentials")).json();
+    document.querySelector("#brokerList").textContent = (rows || [])
+      .map((r) => r.configured ? `${r.provider}: ${r.api_key_masked || "configured"}` : null)
+      .filter(Boolean).join(" · ") || "No broker connected.";
+  } catch { /* best-effort */ }
+}
+function brokerPayload() {
+  const data = Object.fromEntries(new FormData(document.querySelector("#brokerForm")));
+  let secIds = null;
+  if ((data.security_ids || "").trim()) {
+    try { secIds = JSON.parse(data.security_ids); }
+    catch { return { error: "Security ids must be valid JSON." }; }
+  }
+  return { provider: data.provider, api_key: data.api_key, access_token: data.access_token,
+           client_id: data.client_id, security_ids: secIds,
+           test_symbol: (data.test_symbol || "").toUpperCase() };
+}
+document.querySelector("#brokerForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const msg = document.querySelector("#brokerMsg");
+  const payload = brokerPayload();
+  if (payload.error) { msg.textContent = payload.error; return; }
+  const res = await fetch("/api/broker-credentials", { method: "PUT",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+  msg.textContent = res.ok ? "Broker credentials saved (encrypted)." : (await res.json()).error;
+  if (res.ok) loadBrokers();
+});
+document.querySelector("#brokerTestBtn").addEventListener("click", async () => {
+  const msg = document.querySelector("#brokerMsg");
+  const payload = brokerPayload();
+  if (payload.error) { msg.textContent = payload.error; return; }
+  const res = await fetch("/api/broker-credentials/test", { method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ provider: payload.provider, symbol: payload.test_symbol }) });
+  const d = await res.json();
+  msg.textContent = res.ok ? `Connected — ${d.symbol}: ${d.price} via ${d.provider}` : d.error;
+});
+loadBrokers();
 load();

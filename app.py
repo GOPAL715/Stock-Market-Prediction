@@ -191,6 +191,7 @@ def create_app(db_path=None, market=None, start_live=True,
                options_fetcher=None, options_chain_fetcher=None,
                corp_actions_fetcher=None, quarterly_fetcher=None,
                insider_fetcher=None, holders_fetcher=None,
+               broker_fetcher=None,
                webpush_sender=None):
     db_path = db_path or os.environ.get("STOCK_DB_PATH", "stock.db")
     app = Flask(__name__)
@@ -4449,6 +4450,10 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Fundamentals", "POST", "/api/stocks/<symbol>/corporate-actions/refresh", "Refresh dividend/split history"),
         ("Layouts", "GET/POST", "/api/layouts", "Saved chart layouts (per user)"),
         ("Layouts", "DELETE", "/api/layouts/<int:lid>", "Delete saved layout"),
+        ("BrokerData", "GET/PUT", "/api/broker-credentials", "BYOK broker credentials (encrypted, masked in responses)"),
+        ("BrokerData", "DELETE", "/api/broker-credentials/<provider>", "Delete broker credentials"),
+        ("BrokerData", "GET", "/api/broker-quote?symbol=&provider=", "Live quote via user's own broker account"),
+        ("BrokerData", "POST", "/api/broker-credentials/test", "Test broker credentials with a live quote"),
         ("Fundamentals", "GET", "/api/stocks/<symbol>/quarterly", "Quarterly statements history (cached)"),
         ("Fundamentals", "POST", "/api/stocks/<symbol>/quarterly/refresh", "Refresh quarterly statements"),
         ("Fundamentals", "GET", "/api/stocks/<symbol>/insider", "Insider transactions (cached, best-effort)"),
@@ -4995,6 +5000,106 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error="Unknown layout"), 404
         store.delete_layout(lid, current_user_id())
         return jsonify(id=lid, removed=True)
+
+    # -- API: BYOK broker credentials + live quotes ---------------------------------
+    def _broker_creds(uid, provider):
+        from brokerdata import BrokerError, decrypt_secret
+
+        row = store.broker_cred(uid, provider)
+        if row is None:
+            raise BrokerError(f"{provider} credentials not configured")
+        return {
+            "api_key": decrypt_secret(row.get("api_key_enc"), app.secret_key),
+            "access_token": decrypt_secret(row.get("access_token_enc"), app.secret_key),
+            "client_id": row.get("client_id") or "",
+            "security_ids": (row.get("extra") or {}).get("security_ids") or {},
+        }
+
+    def _broker_list(uid):
+        from brokerdata import PROVIDERS, mask
+
+        configured = {r["provider"]: r for r in store.broker_creds(uid)}
+        out = []
+        for p in PROVIDERS:
+            row = configured.get(p)
+            out.append({
+                "provider": p, "configured": row is not None,
+                "api_key_masked": mask(_broker_creds(uid, p)["api_key"]) if row else None,
+                "client_id": (row or {}).get("client_id") or "",
+                "updated_at": (row or {}).get("updated_at"),
+            })
+        return out
+
+    @app.get("/api/broker-credentials")
+    def api_broker_credentials():
+        return jsonify(_broker_list(current_user_id()))
+
+    @app.put("/api/broker-credentials")
+    def api_broker_credential_save():
+        from brokerdata import PROVIDERS, encrypt_secret
+
+        data = request.get_json(silent=True) or {}
+        provider = str(data.get("provider", "")).lower()
+        if provider not in PROVIDERS:
+            return jsonify(error="provider must be one of " + ", ".join(PROVIDERS)), 400
+        sec_ids = data.get("security_ids")
+        if sec_ids is not None and not isinstance(sec_ids, dict):
+            return jsonify(error="security_ids must be an object map"), 400
+        row = store.save_broker_cred(
+            current_user_id(), provider,
+            encrypt_secret(data.get("api_key") or "", app.secret_key),
+            encrypt_secret(data.get("access_token") or "", app.secret_key),
+            client_id=str(data.get("client_id") or ""),
+            extra={"security_ids": sec_ids or {}})
+        return jsonify(provider=row["provider"], configured=True)
+
+    @app.delete("/api/broker-credentials/<provider>")
+    def api_broker_credential_delete(provider):
+        store.delete_broker_cred(current_user_id(), provider.lower())
+        return jsonify(provider=provider.lower(), removed=True)
+
+    @app.get("/api/broker-quote")
+    def api_broker_quote():
+        from brokerdata import BrokerError, DEFAULT_TEST_SYMBOL, fetch_quote
+
+        provider = (request.args.get("provider") or "").lower()
+        symbol = (request.args.get("symbol") or "").upper()
+        if not provider:
+            configured = [r["provider"] for r in _broker_list(current_user_id())
+                          if r["configured"]]
+            if not configured:
+                return jsonify(configured=False)
+            provider = configured[0]
+        if not symbol:
+            symbol = DEFAULT_TEST_SYMBOL.get(provider, "AAPL")
+        if not market.has(symbol):
+            return jsonify(error="Unknown symbol"), 404
+        try:
+            creds = _broker_creds(current_user_id(), provider)
+            fetcher = broker_fetcher or fetch_quote
+            q = fetcher(provider, symbol, creds,
+                        currency=market.get(symbol)["currency"])
+        except (BrokerError, Exception) as exc:  # noqa: BLE001 - surface provider error
+            return jsonify(error=str(exc)), 502
+        return jsonify(configured=True, **q)
+
+    @app.post("/api/broker-credentials/test")
+    def api_broker_credential_test():
+        from brokerdata import BrokerError, DEFAULT_TEST_SYMBOL, fetch_quote
+
+        data = request.get_json(silent=True) or {}
+        provider = str(data.get("provider", "")).lower()
+        symbol = str(data.get("symbol", "")).upper() or DEFAULT_TEST_SYMBOL.get(provider, "AAPL")
+        if not market.has(symbol):
+            return jsonify(error="Unknown symbol"), 400
+        try:
+            creds = _broker_creds(current_user_id(), provider)
+            fetcher = broker_fetcher or fetch_quote
+            q = fetcher(provider, symbol, creds,
+                        currency=market.get(symbol)["currency"])
+        except (BrokerError, Exception) as exc:  # noqa: BLE001
+            return jsonify(error=str(exc)), 502
+        return jsonify(ok=True, **q)
 
     # -- API: options-implied move ---------------------------------------------------------
     @app.get("/api/stocks/<symbol>/options")
