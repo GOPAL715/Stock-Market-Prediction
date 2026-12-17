@@ -1,0 +1,62 @@
+name: claim
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  issues: write
+
+jobs:
+  claim:
+    # Comment must be "I am working on this" (case-insensitive, punctuation
+    # tolerant) on an open issue, not a PR. Leading `!` requires the ${{ }} form.
+    if: ${{ !github.event.issue.pull_request && github.event.issue.state == 'open' && contains(toLower(github.event.comment.body), 'i am working on this') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const login = context.payload.comment.user.login;
+
+            if (context.payload.comment.user.type === 'Bot') {
+              core.info('Ignoring bot comment');
+              return;
+            }
+
+            const { data: issue } = await github.rest.issues.get({
+              owner, repo, issue_number,
+            });
+
+            if (issue.assignees.length > 0) {
+              const others = issue.assignees
+                .map(a => a.login)
+                .filter(a => a !== login);
+              if (others.length > 0) {
+                await github.rest.issues.createComment({
+                  owner, repo, issue_number,
+                  body: `@${login} this is already assigned to ${others
+                    .map(o => '@' + o).join(', ')}. Please coordinate in the thread before taking it over.`,
+                });
+                return;
+              }
+            }
+
+            await github.rest.issues.addAssignees({
+              owner, repo, issue_number, assignees: [login],
+            });
+
+            try {
+              await github.rest.issues.addLabels({
+                owner, repo, issue_number, labels: ['status:in-progress'],
+              });
+            } catch (e) {
+              core.warning(`Could not add status label: ${e.message}`);
+            }
+
+            await github.rest.issues.createComment({
+              owner, repo, issue_number,
+              body: `Assigned to @${login}. Branch name and acceptance checklist are in the issue body — good luck.`,
+            });
