@@ -42,7 +42,7 @@ def _pstdev(vals):
 
 HORIZONS = (1, 7, 30, 90)
 MAX_HORIZON = max(HORIZONS)
-MODEL_VERSION = "v6-shrinkage-horizon-weights"
+MODEL_VERSION = "v7-conformal-blend-intervals"
 # Magnitude shrinkage (A/B on 226 real-data origins, step=10): raw ensemble
 # magnitudes overshoot at every horizon; scaling log-change toward zero
 # preserves direction/sign while cutting MAPE. Factors are deliberately
@@ -179,6 +179,7 @@ def _backtest(closes):
             "ensemble_by_horizon": {h: {"rmse_pct": 0.0, "directional_accuracy_pct": 50.0}
                                     for h in HORIZONS},
             "bias_frac_by_horizon": {h: 0.0 for h in HORIZONS},
+            "conformal_q_by_horizon": {h: None for h in HORIZONS},
         }
         return metrics, dict(equal), (0.0, 50.0), extra
 
@@ -189,7 +190,7 @@ def _backtest(closes):
         paths = _model_paths(closes[: idx + 1], horizon=MAX_HORIZON)
         origin_data.append((base, actuals, paths))
 
-    weights_by_h, ensemble_by_h, bias_by_h = {}, {}, {}
+    weights_by_h, ensemble_by_h, bias_by_h, conformal_q = {}, {}, {}, {}
     for h in HORIZONS:
         rmse = {}
         for m in MODEL_NAMES:
@@ -200,11 +201,22 @@ def _backtest(closes):
         w = {m: x / tot for m, x in w.items()}
         weights_by_h[h] = w
         ens_errs, ens_pct, correct = [], [], 0
+        resid = []
+        _shrink = SHRINK_BY_BUCKET.get(h, 1.0)
         for base, actuals, paths in origin_data:
             pred = math.exp(sum(w[m] * math.log(paths[m][h - 1]) for m in MODEL_NAMES))
             ens_errs.append(pred - actuals[h])
             ens_pct.append((pred - actuals[h]) / actuals[h])
             correct += (pred >= base) == (actuals[h] >= base)
+            pred_shrunk = math.exp(math.log(base)
+                                   + _shrink * (math.log(pred) - math.log(base)))
+            resid.append(abs(math.log(actuals[h] / pred_shrunk)))
+        if len(resid) >= 4:
+            _sorted = sorted(resid)
+            _k = min(len(_sorted), max(1, math.ceil((len(_sorted) + 1) * 0.8)))
+            conformal_q[h] = _sorted[_k - 1]
+        else:
+            conformal_q[h] = None
         mean_actual = _mean([a[h] for _, a, _ in origin_data])
         ensemble_by_h[h] = {
             "rmse_pct": round(math.sqrt(_mean([e * e for e in ens_errs])) / mean_actual * 100, 2),
@@ -228,6 +240,7 @@ def _backtest(closes):
         "weights_by_horizon": weights_by_h,
         "ensemble_by_horizon": ensemble_by_h,
         "bias_frac_by_horizon": bias_by_h,
+        "conformal_q_by_horizon": conformal_q,
     }
     return metrics, weights_by_h[h0], (ens30["rmse_pct"], ens30["directional_accuracy_pct"]), extra
 
@@ -343,12 +356,22 @@ def _predict_symbol_uncached(symbol, closes, current_price=None, quote=None):
     for h in HORIZONS:
         pred = ensemble_path[h - 1]
         sigma_h = min(max(sigma_daily * math.sqrt(h), rmse30_frac * math.sqrt(h / BACKTEST_HORIZON)), 0.6) * INTERVAL_SCALE
+        # Conformal blend (A/B winner, scripts/ab_conformal_intervals.py):
+        # geometric mean of sigma halfwidth and per-symbol conformal q,
+        # clamped to [0.25x, 4x] of the sigma halfwidth for safety.
+        hw = 1.2816 * sigma_h
+        q_conf = (bt_extra.get("conformal_q_by_horizon") or {}).get(h)
+        if q_conf and q_conf > 0 and hw > 0:
+            eff_hw = math.exp(0.5 * (math.log(hw) + math.log(q_conf)))
+            eff_hw = min(max(eff_hw, 0.25 * hw), 4.0 * hw)
+        else:
+            eff_hw = hw
         predictions.append({
             "horizon_days": h,
             "predicted_price": round(pred, 2),
             "change_pct": round((pred / last - 1) * 100, 2),
-            "low": round(pred * math.exp(-1.2816 * sigma_h), 2),   # 80% interval
-            "high": round(pred * math.exp(1.2816 * sigma_h), 2),
+            "low": round(pred * math.exp(-eff_hw), 2),   # 80% interval
+            "high": round(pred * math.exp(eff_hw), 2),
         })
 
     def signal_for(h):

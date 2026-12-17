@@ -1,3 +1,4 @@
+import math
 import unittest
 
 from market import MarketEngine
@@ -46,7 +47,7 @@ class TestPrediction(unittest.TestCase):
 
     def test_horizon_weights_and_bias_correction(self):
         p = self.predict("AAPL")
-        self.assertTrue(p["model_version"].startswith("v6"))
+        self.assertTrue(p["model_version"].startswith("v7"))
         wbh = p["backtest"]["weights_by_horizon"]
         self.assertEqual(set(wbh), {"1", "7", "30", "90"})
         for w in wbh.values():
@@ -82,6 +83,26 @@ class TestPrediction(unittest.TestCase):
         ind = self.predict("AAPL")["indicators"]
         self.assertGreaterEqual(ind["high_52w"], ind["low_52w"])
         self.assertLessEqual(ind["pct_from_52w_high"], 0)
+
+    def test_conformal_intervals_present_and_sane(self):
+        import random as _r
+
+        from prediction import _backtest
+
+        rng = _r.Random(11)
+        price, closes = 100.0, []
+        for _ in range(900):
+            price *= math.exp(rng.gauss(0.0004, 0.015))
+            closes.append(round(price, 2))
+        _m, _w, _s, extra = _backtest(closes)
+        q = extra["conformal_q_by_horizon"]
+        for h in (1, 7, 30, 90):
+            self.assertIsNotNone(q[h], h)
+            self.assertGreater(q[h], 0, h)
+        p = predict_symbol("AAPL", closes)
+        for e in p["predictions"]:
+            self.assertLess(e["low"], e["predicted_price"], e)
+            self.assertGreater(e["high"], e["predicted_price"], e)
 
     def test_insufficient_history_rejected(self):
         with self.assertRaises(ValueError):
