@@ -1,0 +1,7 @@
+# Every PR requests review from the maintainer by default.
+* @GOPAL715
+
+# Roadmap, contribution rules and CI/workflow changes need maintainer sign-off.
+/ROADMAP.md @GOPAL715
+/CONTRIBUTING.md @GOPAL715
+/.github/ @GOPAL715
