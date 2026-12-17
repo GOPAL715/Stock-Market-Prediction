@@ -3,6 +3,10 @@
 Thanks for helping. The roadmap lives in [ROADMAP.md](ROADMAP.md) and every item
 is a GitHub issue numbered in execution order (tracker: #38).
 
+**Using an AI coding agent?** Point it at [AGENTS.md](AGENTS.md) — it holds the
+repo map, testing tiers (fast CI gate vs nightly full suite), schema rules, the
+A/B protocol, known pitfalls and the definition of done.
+
 ## Setup
 
 ```powershell

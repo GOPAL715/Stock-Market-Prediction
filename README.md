@@ -13,7 +13,7 @@ Work is planned in [ROADMAP.md](ROADMAP.md) (Tier 2–6, 37 numbered issues, one
 per deliverable) and the workflow is in [CONTRIBUTING.md](CONTRIBUTING.md).
 Claim an issue by commenting "I am working on this"; the `claim` workflow
 assigns you. Every model change requires an A/B experiment with a recorded
-verdict before it ships.
+verdict before it ships. Coding agents must read [AGENTS.md](AGENTS.md) first.
 
 ## Release v1.54
 
