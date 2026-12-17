@@ -9,9 +9,9 @@ permissions:
 
 jobs:
   claim:
-    # Comment must be "I am working on this" (case-insensitive, punctuation
-    # tolerant) on an open issue, not a PR. Leading `!` requires the ${{ }} form.
-    if: ${{ !github.event.issue.pull_request && github.event.issue.state == 'open' && contains(toLower(github.event.comment.body), 'i am working on this') }}
+    # Run on comments on open issues only (not PRs); the exact phrase match is
+    # done case-insensitively in JS because Actions expressions have no toLower.
+    if: ${{ !github.event.issue.pull_request && github.event.issue.state == 'open' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/github-script@v7
@@ -19,10 +19,12 @@ jobs:
           script: |
             const { owner, repo } = context.repo;
             const issue_number = context.issue.number;
-            const login = context.payload.comment.user.login;
+            const comment = context.payload.comment;
+            const login = comment.user.login;
 
-            if (context.payload.comment.user.type === 'Bot') {
-              core.info('Ignoring bot comment');
+            const claim = /(^|[^a-z])i\s+am\s+working\s+on\s+this([^a-z]|$)/i;
+            if (comment.user.type === 'Bot' || !claim.test(comment.body || '')) {
+              core.info('Not a claim comment; skipping');
               return;
             }
 
