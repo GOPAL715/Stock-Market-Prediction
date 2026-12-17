@@ -214,6 +214,19 @@ def create_app(db_path=None, market=None, start_live=True,
     app.config["MARKET"] = market
     app.config["STORE"] = store
 
+    from jobs import JobQueue
+
+    _n_workers = 2 if start_live else 0
+    try:
+        _n_workers = int(os.environ.get("STOCK_WORKER_THREADS", _n_workers))
+    except ValueError:
+        pass
+    job_queue = JobQueue(store, workers=_n_workers if start_live else 0)
+    job_queue.register("ping", lambda payload, progress: {"pong": True, **(payload or {})})
+    app.config["JOB_QUEUE"] = job_queue
+    if start_live:
+        job_queue.start()
+
     fundamentals_cache = FundamentalsCache(db_path)
     fund_data = fundamentals_cache.load_all()
     app.config["FUNDAMENTALS"] = fund_data
@@ -2773,6 +2786,27 @@ def create_app(db_path=None, market=None, start_live=True,
     _warm_state = {"running": False, "done": 0, "total": 0,
                    "started_at": None, "finished_at": None, "market": "ALL"}
 
+    def _warm_handler(payload, progress):
+        mf = (payload or {}).get("market", "ALL")
+        symbols = [q["symbol"] for q in market.list_all(market=mf)]
+        _warm_state.update(running=True, done=0, total=len(symbols),
+                           started_at=datetime.now().isoformat(timespec="seconds"),
+                           finished_at=None, market=mf)
+        try:
+            for i, sym in enumerate(symbols):
+                try:
+                    get_prediction(sym)
+                except Exception:
+                    pass
+                _warm_state["done"] = i + 1
+                progress(i + 1, len(symbols))
+        finally:
+            _warm_state["running"] = False
+            _warm_state["finished_at"] = datetime.now().isoformat(timespec="seconds")
+        return {"warmed": len(symbols), "market": mf}
+
+    job_queue.register("warm_forecasts", _warm_handler)
+
     @app.post("/api/screener/warm")
     def api_screener_warm():
         """Start background forecast precomputation so the first full
@@ -2782,29 +2816,46 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error="market must be ALL, US or IN"), 400
         if _warm_state["running"]:
             return jsonify(**_warm_state, already_running=True)
-        symbols = [q["symbol"] for q in market.list_all(market=mf)]
-        _warm_state.update(running=True, done=0, total=len(symbols),
+        if job_queue._threads:
+            job = job_queue.enqueue(current_user_id(), "warm_forecasts",
+                                    {"market": mf})
+            return jsonify(**_warm_state, started=True, job_id=job["id"])
+        _warm_state.update(running=True, done=0,
+                           total=len(market.list_all(market=mf)),
                            started_at=datetime.now().isoformat(timespec="seconds"),
                            finished_at=None, market=mf)
-
-        def work():
-            try:
-                for sym in symbols:
-                    try:
-                        get_prediction(sym)
-                    except Exception:
-                        pass
-                    _warm_state["done"] += 1
-            finally:
-                _warm_state["running"] = False
-                _warm_state["finished_at"] = datetime.now().isoformat(timespec="seconds")
-
-        threading.Thread(target=work, daemon=True).start()
+        threading.Thread(target=_warm_handler,
+                         args=({"market": mf}, lambda d, t: None),
+                         daemon=True).start()
         return jsonify(**_warm_state, started=True)
 
     @app.get("/api/screener/warm/status")
     def api_screener_warm_status():
         return jsonify(**_warm_state)
+
+    @app.post("/api/jobs")
+    def api_job_create():
+        data = request.get_json(silent=True) or {}
+        kind = str(data.get("kind", ""))
+        payload = data.get("payload") or {}
+        if not isinstance(payload, dict):
+            return jsonify(error="payload must be an object"), 400
+        try:
+            row = job_queue.enqueue(current_user_id(), kind, payload)
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        return jsonify(row), 201
+
+    @app.get("/api/jobs")
+    def api_jobs():
+        return jsonify(store.jobs(current_user_id()))
+
+    @app.get("/api/jobs/<int:jid>")
+    def api_job_get(jid):
+        row = store.job(jid)
+        if row is None or row["user_id"] != current_user_id():
+            return jsonify(error="Unknown job"), 404
+        return jsonify(row)
 
     @app.get("/api/screener")
     def api_screener():
@@ -4417,6 +4468,9 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Predictions", "GET", "/api/screener?...", "Filter by signal/RSI/sector/fundamentals/earnings; format=csv downloads CSV; fast=1 quotes-only"),
         ("Predictions", "POST", "/api/screener/warm?market=", "Start background forecast precomputation"),
         ("Predictions", "GET", "/api/screener/warm/status", "Forecast warming progress"),
+        ("Jobs", "POST", "/api/jobs", "Enqueue background job (ping, warm_forecasts)"),
+        ("Jobs", "GET", "/api/jobs", "List your background jobs"),
+        ("Jobs", "GET", "/api/jobs/<int:jid>", "Job status/progress/result"),
         ("Predictions", "GET", "/api/stocks/<symbol>/backtest?fast=&slow=&fee=&strategy=", "SMA / RSI / MACD / Bollinger backtest strategies"),
         ("Predictions", "GET", "/api/stocks/<symbol>/backtest/intraday?interval=&days=", "Strategy backtest on intraday bars"),
         ("Predictions", "POST", "/api/stocks/<symbol>/backtest/save", "Run and save a backtest"),

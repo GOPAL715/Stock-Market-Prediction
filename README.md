@@ -7,7 +7,7 @@ falling back to simulated prices per symbol if a fetch fails. Set
 `STOCK_MARKET_MODE=simulated` for fully offline simulated data, or
 `STOCK_MARKET_MODE=real` to require live data.
 
-## Release v1.53
+## Release v1.54
 
 Complete stock platform: real US/India market data (Yahoo Finance, cached
 with simulated fallback), calibrated ensemble forecasts (v6: per-horizon
@@ -31,7 +31,10 @@ structure/skew/max-pain, per-symbol model accuracy and interval
 calibration, historical EPS surprises vs reactions, sentiment-swing
 and IV-jump digest notifications, and backtest slippage + win/loss
 trade statistics.
-Verified by automated tests and `scripts/smoke.py`. v1.53 upgrades forecast
+Verified by automated tests and `scripts/smoke.py`. v1.54 adds a durable
+background job queue (`POST /api/jobs`, status polling; screener warming
+runs on it, 2 workers when live, `STOCK_WORKER_THREADS` to tune).
+v1.53 upgrades forecast
 intervals to a conformal blend (model v7): per-symbol conformal quantiles
 from walk-forward residuals blended (geometric mean, clamped) with the
 sigma band — A/B winner on 1,050 origins/horizon (coverage errors

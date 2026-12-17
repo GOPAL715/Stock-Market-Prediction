@@ -169,6 +169,19 @@ CREATE TABLE IF NOT EXISTS oi_alerts (
     triggered_at TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS jobs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL DEFAULT 0,
+    kind TEXT NOT NULL,
+    payload_json TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL DEFAULT 'queued',
+    progress_done INTEGER NOT NULL DEFAULT 0,
+    progress_total INTEGER NOT NULL DEFAULT 0,
+    result_json TEXT,
+    error TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 CREATE TABLE IF NOT EXISTS broker_credentials (
     user_id INTEGER NOT NULL DEFAULT 0,
     provider TEXT NOT NULL,
@@ -1310,6 +1323,57 @@ class Store:
             conn.execute(
                 "DELETE FROM broker_credentials WHERE user_id = ? AND provider = ?",
                 (user_id, provider))
+
+    # -- background jobs ---------------------------------------------------------
+    def create_job(self, user_id, kind, payload):
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO jobs (user_id, kind, payload_json) VALUES (?, ?, ?)",
+                (user_id, kind, json.dumps(payload or {})))
+            jid = cur.lastrowid
+        return self.job(jid)
+
+    def job(self, jid):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT id, user_id, kind, payload_json, status, progress_done, "
+                "progress_total, result_json, error, created_at, updated_at "
+                "FROM jobs WHERE id = ?", (jid,)).fetchone()
+        if row is None:
+            return None
+        out = dict(row)
+        for key, json_key in (("payload_json", "payload"),
+                              ("result_json", "result")):
+            raw = out.pop(key)
+            try:
+                out[json_key] = json.loads(raw) if raw else None
+            except (TypeError, ValueError):
+                out[json_key] = None
+        return out
+
+    def jobs(self, user_id, limit=20):
+        with self._connect() as conn:
+            ids = [r[0] for r in conn.execute(
+                "SELECT id FROM jobs WHERE user_id = ? ORDER BY id DESC LIMIT ?",
+                (user_id, int(limit)))]
+        return [self.job(i) for i in ids]
+
+    def update_job(self, jid, status=None, progress_done=None,
+                   progress_total=None, result=None, error=None):
+        sets, vals = ["updated_at = CURRENT_TIMESTAMP"], []
+        if status is not None:
+            sets.append("status = ?"); vals.append(status)
+        if progress_done is not None:
+            sets.append("progress_done = ?"); vals.append(int(progress_done))
+        if progress_total is not None:
+            sets.append("progress_total = ?"); vals.append(int(progress_total))
+        if result is not None:
+            sets.append("result_json = ?"); vals.append(json.dumps(result))
+        if error is not None:
+            sets.append("error = ?"); vals.append(str(error)[:500])
+        vals.append(jid)
+        with self._connect() as conn:
+            conn.execute(f"UPDATE jobs SET {', '.join(sets)} WHERE id = ?", vals)
 
     # -- saved chart layouts -----------------------------------------------------
     def save_layout(self, user_id, name, params):
