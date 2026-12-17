@@ -98,6 +98,8 @@ def main():
           and any(b["provider"] == "zerodha" for b in brokers))
     check("broker quote unconfigured",
           c.get("/api/broker-quote?symbol=AAPL").get_json().get("configured") is False)
+    check("bhavcopy bad date 400",
+          c.post("/api/data/bhavcopy", json={"date": "16-12-2026"}).status_code == 400)
     warm_st = c.get("/api/screener/warm/status").get_json()
     check("warm status shape", "done" in warm_st and "total" in warm_st)
     fast_scr = c.get("/api/screener?fast=1&sector=Technology").get_json()

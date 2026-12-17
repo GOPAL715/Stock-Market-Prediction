@@ -191,7 +191,7 @@ def create_app(db_path=None, market=None, start_live=True,
                options_fetcher=None, options_chain_fetcher=None,
                corp_actions_fetcher=None, quarterly_fetcher=None,
                insider_fetcher=None, holders_fetcher=None,
-               broker_fetcher=None,
+               broker_fetcher=None, bhavcopy_fetcher=None,
                webpush_sender=None):
     db_path = db_path or os.environ.get("STOCK_DB_PATH", "stock.db")
     app = Flask(__name__)
@@ -738,6 +738,48 @@ def create_app(db_path=None, market=None, start_live=True,
 
         if threaded:
             _formula_alert_state["running"] = True
+            threading.Thread(target=work, daemon=True).start()
+        else:
+            work()
+        return True
+
+    def _run_bhavcopy_import(date_iso):
+        """Merge one day's official exchange bhavcopy into PriceCache."""
+        from realdata import PriceCache, import_bhavcopy
+
+        cache = PriceCache(db_path)
+        if bhavcopy_fetcher is not None:
+            rows = bhavcopy_fetcher(date_iso) or {}
+            if rows:
+                cache.save_all({s: [r] for s, r in rows.items()})
+            return {"date": date_iso, "imported_symbols": len(rows)}
+        from market import UNIVERSE as _U
+
+        name_map = {re.sub(r"[^A-Z0-9]", "", (meta[0] or "").upper()): sym
+                    for sym, meta in _U.items()}
+        return import_bhavcopy(cache, date_iso, name_to_symbol=name_map)
+
+    _bhav_state = {"running": False, "at": 0.0}
+
+    def maybe_refresh_bhavcopy(force=False, threaded=False):
+        """Daily background bhavcopy import (throttled to 12h)."""
+        if _bhav_state["running"]:
+            return False
+        now = time.time()
+        if not force and now - _bhav_state["at"] < 12 * 3600:
+            return False
+        _bhav_state["at"] = now
+
+        def work():
+            try:
+                _run_bhavcopy_import(datetime.now().date().isoformat())
+            except Exception:
+                pass
+            finally:
+                _bhav_state["running"] = False
+
+        if threaded:
+            _bhav_state["running"] = True
             threading.Thread(target=work, daemon=True).start()
         else:
             work()
@@ -1319,6 +1361,7 @@ def create_app(db_path=None, market=None, start_live=True,
         _fn = app.config.get("CHECK_OI_ALERTS")
         if _fn:
             _fn(threaded=True)
+        maybe_refresh_bhavcopy(threaded=True)
         _publish_event({"type": "tick"})
         maybe_daily_backup(threaded=True)
         maybe_check_target_alerts(threaded=True)
@@ -4454,6 +4497,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("BrokerData", "DELETE", "/api/broker-credentials/<provider>", "Delete broker credentials"),
         ("BrokerData", "GET", "/api/broker-quote?symbol=&provider=", "Live quote via user's own broker account"),
         ("BrokerData", "POST", "/api/broker-credentials/test", "Test broker credentials with a live quote"),
+        ("Data", "POST", "/api/data/bhavcopy", "Import one day of official NSE/BSE bhavcopy EOD bars into the price cache"),
         ("Fundamentals", "GET", "/api/stocks/<symbol>/quarterly", "Quarterly statements history (cached)"),
         ("Fundamentals", "POST", "/api/stocks/<symbol>/quarterly/refresh", "Refresh quarterly statements"),
         ("Fundamentals", "GET", "/api/stocks/<symbol>/insider", "Insider transactions (cached, best-effort)"),
@@ -5100,6 +5144,20 @@ def create_app(db_path=None, market=None, start_live=True,
         except (BrokerError, Exception) as exc:  # noqa: BLE001
             return jsonify(error=str(exc)), 502
         return jsonify(ok=True, **q)
+
+    @app.post("/api/data/bhavcopy")
+    def api_bhavcopy_import():
+        data = request.get_json(silent=True) or {}
+        date_iso = str(data.get("date") or datetime.now().date().isoformat())[:10]
+        try:
+            datetime.strptime(date_iso, "%Y-%m-%d")
+        except ValueError:
+            return jsonify(error="date must be YYYY-MM-DD"), 400
+        try:
+            result = _run_bhavcopy_import(date_iso)
+        except Exception as exc:  # noqa: BLE001 - provider/network surface
+            return jsonify(error=f"Bhavcopy import failed: {exc}"), 502
+        return jsonify(**result)
 
     # -- API: options-implied move ---------------------------------------------------------
     @app.get("/api/stocks/<symbol>/options")
