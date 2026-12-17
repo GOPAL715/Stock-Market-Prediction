@@ -52,6 +52,21 @@ Any change to weights, intervals, regimes, features or model versions must:
 4. Change production behaviour only on a measured win; otherwise close the issue
    with the verdict and leave the model untouched.
 
+## CI
+
+Two workflows run the same code at different depths:
+
+- **`tests`** (every push/PR, required check): the fast offline suite list in
+  `.github/workflows/tests.yml` plus `scripts/smoke.py`. Must stay under a few
+  minutes; if you add a test to it, keep it offline and fast.
+- **`full-tests`** (nightly + manual dispatch): the complete
+  `python -m unittest discover -s tests`. Cold it is slow because the
+  digest/screener tests forecast the whole universe — run it locally before a
+  release tag, not on every commit.
+
+Stuck runs are cancelled automatically by the concurrency group, and both jobs
+have a hard timeout so a hang fails instead of sitting in the queue.
+
 ## Pull requests
 
 Use the PR template. The minimum bar:
