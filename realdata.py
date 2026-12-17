@@ -128,6 +128,136 @@ class PriceCache:
         return datetime.now() - fetched > timedelta(hours=max_age_hours)
 
 
+# --- NSE/BSE bhavcopy (official free EOD files) -----------------------------
+
+def _bhav_num(v):
+    try:
+        f = float(str(v).replace(",", "").strip())
+        return f if math.isfinite(f) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def parse_bhavcopy_csv(text):
+    """NSE equity bhavcopy CSV -> {symbol: OHLCV row} (EQ/BE series).
+    Columns: SYMBOL,SERIES,DATE1,PREVCLOSE,OPEN,HIGH,LOW,CLOSE,..."""
+    import csv as _csv
+    import io as _io
+
+    out = {}
+    for raw in _csv.DictReader(_io.StringIO(text or "")):
+        row = {(k or "").strip().upper(): v for k, v in raw.items()}
+        sym = str(row.get("SYMBOL") or "").strip().upper()
+        series = str(row.get("SERIES") or "").strip().upper()
+        if not sym or series not in ("EQ", "BE"):
+            continue
+        close = _bhav_num(row.get("CLOSE"))
+        if close is None:
+            continue
+        d_raw = str(row.get("DATE1") or "").strip()
+        try:
+            d_iso = datetime.strptime(d_raw, "%d-%b-%Y").date().isoformat()
+        except ValueError:
+            d_iso = d_raw[:10]
+        vol = _bhav_num(row.get("TOTTRDVOL")) or _bhav_num(row.get("NO_OF_SHRS")) or 0
+        out[sym] = {"date": d_iso, "open": _bhav_num(row.get("OPEN")),
+                    "high": _bhav_num(row.get("HIGH")), "low": _bhav_num(row.get("LOW")),
+                    "close": close, "volume": int(vol)}
+    return out
+
+
+def parse_bse_bhavcopy_csv(text, name_to_symbol=None):
+    """BSE equity bhavcopy CSV -> {symbol: OHLCV row}. BSE rows carry
+    SC_NAME (company name) rather than the trading symbol; map names via
+    name_to_symbol {NORMALIZED_NAME: symbol} when provided, else key by
+    the normalized name itself (best-effort)."""
+    import csv as _csv
+    import io as _io
+    import re as _re
+
+    def _norm(s):
+        return _re.sub(r"[^A-Z0-9]", "", str(s or "").upper())
+
+    out = {}
+    for raw in _csv.DictReader(_io.StringIO(text or "")):
+        row = {(k or "").strip().upper(): v for k, v in raw.items()}
+        name = str(row.get("SC_NAME") or "").strip()
+        close = _bhav_num(row.get("CLOSE"))
+        if not name or close is None:
+            continue
+        sym = (name_to_symbol or {}).get(_norm(name))
+        if not sym:
+            continue  # unmapped BSE-only names are skipped (no symbol key)
+        vol = _bhav_num(row.get("NO_OF_SHRS")) or _bhav_num(row.get("TOTTRDVOL")) or 0
+        out[sym] = {"date": None, "open": _bhav_num(row.get("OPEN")),
+                    "high": _bhav_num(row.get("HIGH")), "low": _bhav_num(row.get("LOW")),
+                    "close": close, "volume": int(vol)}
+    return out
+
+
+def _fetch_zip_csv(url, inner_suffix, opener=None):
+    if opener is not None:
+        blob = opener(url)
+    else:
+        import requests
+
+        resp = requests.get(url, headers={
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
+            timeout=30)
+        resp.raise_for_status()
+        blob = resp.content
+    import io as _io
+    import zipfile as _zip
+
+    with _zip.ZipFile(_io.BytesIO(blob)) as zf:
+        for name in zf.namelist():
+            if name.lower().endswith(inner_suffix):
+                return zf.read(name).decode("utf-8", "replace")
+    return ""
+
+
+def fetch_bhavcopy_nse(date_iso, opener=None):
+    """{symbol: row} from NSE's official equity bhavcopy for a date
+    (YYYY-MM-DD). {} when the file is unavailable (holiday/404)."""
+    d = datetime.strptime(date_iso, "%Y-%m-%d").date()
+    mon = d.strftime("%b").upper()
+    fname = f"cm{d.strftime('%d%b%Y').upper()}bhav.csv"
+    url = (f"https://archives.nseindia.com/content/historical/EQUITIES/"
+           f"{d.year}/{mon}/{fname}.zip")
+    try:
+        text = _fetch_zip_csv(url, ".csv", opener=opener)
+    except Exception:
+        return {}
+    return parse_bhavcopy_csv(text)
+
+
+def fetch_bhavcopy_bse(date_iso, name_to_symbol=None, opener=None):
+    """{symbol: row} from BSE's equity bhavcopy (best-effort name map)."""
+    d = datetime.strptime(date_iso, "%Y-%m-%d").date()
+    url = f"https://www.bseindia.com/download/BhavCopy/Equity/EQ{d.strftime('%d%m%y')}_CSV.ZIP"
+    try:
+        text = _fetch_zip_csv(url, ".csv", opener=opener)
+    except Exception:
+        return {}
+    rows = parse_bse_bhavcopy_csv(text, name_to_symbol=name_to_symbol)
+    for r in rows.values():
+        r["date"] = date_iso
+    return rows
+
+
+def import_bhavcopy(cache, date_iso, name_to_symbol=None, opener=None):
+    """Merge one day's NSE (+BSE where mappable) bhavcopy into the price
+    cache. NSE rows win on symbol conflicts. Returns counts."""
+    bse = fetch_bhavcopy_bse(date_iso, name_to_symbol=name_to_symbol, opener=opener)
+    nse = fetch_bhavcopy_nse(date_iso, opener=opener)
+    merged = dict(bse)
+    merged.update(nse)
+    if merged:
+        cache.save_all({s: [r] for s, r in merged.items()})
+    return {"date": date_iso, "nse": len(nse), "bse": len(bse),
+            "imported_symbols": len(merged)}
+
+
 # Post-demerger renames on Yahoo (app symbol stays the familiar one).
 YAHOO_OVERRIDES = {
     "TATAMOTORS": "TMPV.NS",  # Tata Motors Passenger Vehicles

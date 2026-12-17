@@ -69,6 +69,82 @@ class TestRealMode(unittest.TestCase):
             {"Open": 99.0, "High": 101.0, "Low": 98.0, "Adj Close": 50.0}, 100.0)
         self.assertEqual((o, h, l, c), (49.5, 50.5, 49.0, 50.0))
 
+    def test_bhavcopy_parsers_and_import(self):
+        from realdata import (PriceCache, import_bhavcopy, parse_bhavcopy_csv,
+                              parse_bse_bhavcopy_csv)
+
+        nse_csv = (
+            "SYMBOL,SERIES,DATE1,PREVCLOSE,OPEN,HIGH,LOW,CLOSE,LAST,"
+            "TOTTRDVOL,TOTTRDVAL\n"
+            "RELIANCE,EQ,16-Dec-2026,2900.0,2910.0,2950.0,2905.0,2940.5,"
+            "2939.0,1234567,3620000000\n"
+            "TCS,BE,16-Dec-2026,3900.0,3910.0,3920.0,3890.0,3905.0,"
+            "3904.0,2222,8670000\n"
+            "SOMEIDX,XX,16-Dec-2026,1,1,1,1,1,1,1,1\n")
+        rows = parse_bhavcopy_csv(nse_csv)
+        self.assertEqual(set(rows), {"RELIANCE", "TCS"})  # XX series skipped
+        self.assertEqual(rows["RELIANCE"]["close"], 2940.5)
+        self.assertEqual(rows["RELIANCE"]["date"], "2026-12-16")
+        self.assertEqual(rows["RELIANCE"]["volume"], 1234567)
+
+        bse_csv = (
+            "SC_CODE,SC_NAME,SC_GROUP,OPEN,HIGH,LOW,CLOSE,LAST,PREVCLOSE,"
+            "NO_OF_SHRS\n"
+            "500325,RELIANCE INDS.,A,2910,2951,2906,2941,2940,2900,999\n"
+            "999999,UNKNOWN CO,A,10,11,9,10.5,10,10,5\n")
+        brows = parse_bse_bhavcopy_csv(
+            bse_csv, name_to_symbol={"RELIANCEINDS": "RELIANCE"})
+        self.assertEqual(set(brows), {"RELIANCE"})
+        self.assertEqual(brows["RELIANCE"]["close"], 2941.0)
+
+        # Import merges into PriceCache without network (fake opener).
+        import io as _io
+        import zipfile as _zip
+
+        def make_zip(csv_text, inner):
+            buf = _io.BytesIO()
+            with _zip.ZipFile(buf, "w") as zf:
+                zf.writestr(inner, csv_text)
+            return buf.getvalue()
+
+        def opener(url):
+            if "bseindia" in url:
+                return make_zip(bse_csv, "EQ161226_CSV.CSV")
+            return make_zip(nse_csv, "cm16DEC2026bhav.csv")
+
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        cache = PriceCache(f.name)
+        result = import_bhavcopy(cache, "2026-12-16",
+                                 name_to_symbol={"RELIANCEINDS": "RELIANCE"},
+                                 opener=opener)
+        self.assertEqual(result["nse"], 2)
+        self.assertEqual(result["bse"], 1)
+        loaded = cache.load_all(min_rows=1)
+        # NSE row wins over BSE for RELIANCE (2940.5 not 2941.0).
+        rel = [r for r in loaded["RELIANCE"] if r["date"] == "2026-12-16"]
+        self.assertEqual(rel[0]["close"], 2940.5)
+
+    def test_bhavcopy_endpoint(self):
+        def fake_bhav(date_iso):
+            return {"RELIANCE": {"date": date_iso, "open": 2910.0,
+                                 "high": 2950.0, "low": 2905.0,
+                                 "close": 2940.5, "volume": 1234567}}
+
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        client = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                            auth_required=False,
+                            bhavcopy_fetcher=fake_bhav).test_client()
+        res = client.post("/api/data/bhavcopy", json={"date": "2026-12-16"})
+        self.assertEqual(res.status_code, 200, res.get_data(as_text=True)[:200])
+        self.assertEqual(res.get_json()["imported_symbols"], 1)
+        self.assertEqual(client.post("/api/data/bhavcopy", json={
+            "date": "16-12-2026"}).status_code, 400)
+        from realdata import PriceCache
+        loaded = PriceCache(f.name).load_all(min_rows=1)
+        self.assertEqual(loaded["RELIANCE"][0]["close"], 2940.5)
+
     def test_real_symbols_replace_simulated(self):
         self.assertEqual(self.market.real_symbols, ["AAPL", "RELIANCE"])
         q = self.market.get("RELIANCE")

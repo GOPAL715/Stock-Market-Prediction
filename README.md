@@ -7,7 +7,7 @@ falling back to simulated prices per symbol if a fetch fails. Set
 `STOCK_MARKET_MODE=simulated` for fully offline simulated data, or
 `STOCK_MARKET_MODE=real` to require live data.
 
-## Release v1.51
+## Release v1.52
 
 Complete stock platform: real US/India market data (Yahoo Finance, cached
 with simulated fallback), calibrated ensemble forecasts (v6: per-horizon
@@ -31,7 +31,10 @@ structure/skew/max-pain, per-symbol model accuracy and interval
 calibration, historical EPS surprises vs reactions, sentiment-swing
 and IV-jump digest notifications, and backtest slippage + win/loss
 trade statistics.
-Verified by automated tests and `scripts/smoke.py`. v1.51 adds BYOK broker
+Verified by automated tests and `scripts/smoke.py`. v1.52 adds official
+exchange EOD data: NSE/BSE bhavcopy files import into the price cache
+(manual `POST /api/data/bhavcopy` plus a daily background import),
+independent of Yahoo. v1.51 adds BYOK broker
 data: plug your own Zerodha/Upstox/Dhan/Alpaca credentials into Settings
 (encrypted at rest, masked in every response) and the stock page shows a
 live quote through your own broker entitlement — no exchange licence needed
