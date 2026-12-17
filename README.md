@@ -7,6 +7,14 @@ falling back to simulated prices per symbol if a fetch fails. Set
 `STOCK_MARKET_MODE=simulated` for fully offline simulated data, or
 `STOCK_MARKET_MODE=real` to require live data.
 
+## Roadmap & contributing
+
+Work is planned in [ROADMAP.md](ROADMAP.md) (Tier 2–6, 37 numbered issues, one
+per deliverable) and the workflow is in [CONTRIBUTING.md](CONTRIBUTING.md).
+Claim an issue by commenting "I am working on this"; the `claim` workflow
+assigns you. Every model change requires an A/B experiment with a recorded
+verdict before it ships.
+
 ## Release v1.54
 
 Complete stock platform: real US/India market data (Yahoo Finance, cached
