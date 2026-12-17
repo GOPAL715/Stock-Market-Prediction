@@ -1,16 +1,56 @@
 name: tests
+
 on:
   push:
   pull_request:
+
+# A new push to the same ref cancels the older run, so a stuck run can never
+# pile up behind the queue.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt
-      - run: python -m unittest discover -s tests
+
+      # Fast offline suites only. The universe-wide tests (digest/screener/
+      # predictions across 3,100+ symbols) are slow cold and live in the
+      # nightly `full-tests` workflow instead. Add a suite here only if it
+      # runs offline in a few seconds.
+      - name: Fast test suites
+        run: >
+          python -m unittest
+          tests.test_alerts
+          tests.test_api_docs
+          tests.test_api_keys
+          tests.test_audit
+          tests.test_auth
+          tests.test_backtest
+          tests.test_brokerdata
+          tests.test_compare
+          tests.test_formula_alerts
+          tests.test_import_export
+          tests.test_jobs
+          tests.test_market_status
+          tests.test_notification_prefs
+          tests.test_notifications
+          tests.test_paper_trades
+          tests.test_planner
+          tests.test_prediction
+          tests.test_realdata
+          tests.test_settings
+          tests.test_strategy_alerts
+          tests.test_stream
+          tests.test_webhooks
+          tests.test_webpush
+
       - name: Smoke test (offline simulated market)
         run: python scripts/smoke.py

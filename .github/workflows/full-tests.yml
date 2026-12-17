@@ -1,0 +1,28 @@
+name: full-tests
+
+# The complete unittest suite. Cold it is slow (the digest/screener tests
+# compute forecasts across the whole universe), so it runs nightly and on
+# demand instead of blocking every PR. The PR gate is the fast `tests` workflow.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * *"
+
+concurrency:
+  group: full-tests
+  cancel-in-progress: true
+
+jobs:
+  full:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Full unittest suite
+        run: python -m unittest discover -s tests
+      - name: Smoke test (offline simulated market)
+        run: python scripts/smoke.py
