@@ -4004,6 +4004,29 @@ def create_app(db_path=None, market=None, start_live=True,
             return err
         return jsonify(_persist_backtest(sym, result)), 201
 
+    @app.get("/api/billing/plan")
+    def api_billing_plan():
+        from billing import PLANS, get_user_plan
+        plan = get_user_plan(store, current_user_id())
+        return jsonify(plan=plan, limits=PLANS[plan])
+
+    @app.post("/api/billing/webhook")
+    def api_billing_webhook():
+        import os
+        from billing import set_user_plan, verify_stripe_signature
+        secret = app.config.get("STRIPE_WEBHOOK_SECRET") or os.environ.get("STRIPE_WEBHOOK_SECRET", "")
+        raw = request.get_data()
+        sig = request.headers.get("Stripe-Signature", "")
+        if not verify_stripe_signature(raw, sig, secret):
+            return jsonify(error="Invalid Stripe signature"), 400
+        ev = json.loads(raw.decode("utf-8"))
+        if ev.get("type") == "checkout.session.completed":
+            meta = ((ev.get("data") or {}).get("object") or {}).get("metadata") or {}
+            uid = int(meta.get("user_id") or 0)
+            plan = meta.get("plan") or "pro"
+            set_user_plan(store, uid, plan)
+        return jsonify(received=True)
+
     @app.get("/api/backtests")
     def api_backtests_list():
         return jsonify(store.backtests(current_user_id()))
@@ -4509,6 +4532,8 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Predictions", "GET", "/api/stocks/<symbol>/backtest?fast=&slow=&fee=&strategy=", "SMA / RSI / MACD / Bollinger backtest strategies"),
         ("Predictions", "GET", "/api/stocks/<symbol>/backtest/intraday?interval=&days=", "Strategy backtest on intraday bars"),
         ("Predictions", "POST", "/api/stocks/<symbol>/backtest/save", "Run and save a backtest"),
+        ("Settings", "GET", "/api/billing/plan", "Get current user plan and limits"),
+        ("Settings", "POST", "/api/billing/webhook", "Verified Stripe sandbox webhook handler"),
         ("Predictions", "GET", "/api/backtests", "List saved backtests"),
         ("Predictions", "GET", "/api/backtests/<int:bid>/export", "Export a saved backtest's parameters as JSON"),
         ("Predictions", "POST", "/api/backtests/import", "Import backtest parameters (run + save)"),
