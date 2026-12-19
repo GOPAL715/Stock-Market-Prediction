@@ -2041,3 +2041,33 @@ def evaluate(rows, dated_by_symbol, meta_by_symbol):
         "by_market": by_market,
         "by_symbol": by_symbol,
     }
+
+
+def market_breadth(market, symbols=None):
+    """Compute advance/decline counts and % above SMA50 / SMA200."""
+    syms = list(symbols) if symbols is not None else list(market.symbols())[:200]
+    adv = dec = unch = above50 = above200 = n_valid = 0
+    for s in syms:
+        dated = market.dated_closes(s) or []
+        if len(dated) < 2:
+            continue
+        closes = [c for _, c in dated]
+        n_valid += 1
+        if closes[-1] > closes[-2]:
+            adv += 1
+        elif closes[-1] < closes[-2]:
+            dec += 1
+        else:
+            unch += 1
+        if len(closes) >= 50 and closes[-1] > sum(closes[-50:]) / 50.0:
+            above50 += 1
+        if len(closes) >= 200 and closes[-1] > sum(closes[-200:]) / 200.0:
+            above200 += 1
+    return {
+        "total": n_valid,
+        "advancers": adv,
+        "decliners": dec,
+        "unchanged": unch,
+        "pct_above_sma50": round(above50 / n_valid * 100.0, 1) if n_valid else 0.0,
+        "pct_above_sma200": round(above200 / n_valid * 100.0, 1) if n_valid else 0.0,
+    }
