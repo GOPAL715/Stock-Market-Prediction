@@ -1397,3 +1397,26 @@ class FundamentalsCache:
         if len(vals) < 3:
             return None
         return round(sum(1 for v in vals if v <= current) / len(vals) * 100, 1)
+
+
+def peer_comparison(symbol, universe_meta, fundamentals_map, limit=5):
+    """Deterministic sector/country peer comparison with graceful handling of missing metrics."""
+    sym = symbol.upper()
+    target = universe_meta.get(sym) or {}
+    sector = target.get("sector")
+    country = target.get("country")
+    peers = [
+        s for s, m in sorted(universe_meta.items())
+        if s != sym and m.get("sector") == sector and m.get("country") == country
+    ][:limit]
+    rows = []
+    for s in [sym] + peers:
+        f = fundamentals_map.get(s) or {}
+        rows.append({
+            "symbol": s,
+            "pe_ratio": f.get("pe_ratio"),
+            "pb_ratio": f.get("pb_ratio"),
+            "roe_pct": f.get("roe_pct"),
+            "debt_to_equity": f.get("debt_to_equity"),
+        })
+    return {"symbol": sym, "sector": sector, "country": country, "peers": rows}
