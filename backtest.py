@@ -488,7 +488,7 @@ def bollinger_breakout(dated_closes, period=20, mult=2.0, fee_pct=0.1,
     return {"strategy": "bollinger", "period": period, "mult": mult, **result}
 
 
-def eval_strategy_expr(expr, fields):
+def eval_strategy_expr(expr, fields, params=None):
     """Evaluate a strategy expression over per-bar field arrays.
 
     Grammar: OR < AND < NOT < comparison < additive < multiplicative <
@@ -500,7 +500,16 @@ def eval_strategy_expr(expr, fields):
     text = (expr or "").strip()
     if not text or len(text) > 500:
         raise ValueError("expression must be 1..500 chars")
-    n = len(next(iter(fields.values()))) if fields else 0
+    if params:
+        if not isinstance(params, dict):
+            raise ValueError("params must be a dict")
+        merged = dict(fields)
+        for k, v in params.items():
+            if isinstance(v, bool) or not isinstance(v, (int, float)):
+                raise ValueError(f"param '{k}' must be numeric")
+            merged[str(k).lower()] = float(v)
+        fields = merged
+    n = len(next((v for v in fields.values() if isinstance(v, list)), [])) if fields else 0
     toks = []
     pos = 0
     while pos < len(text):
@@ -812,6 +821,25 @@ def eval_strategy_expr(expr, fields):
             elif args and isinstance(args[0], list):
                 raise ValueError("stoch takes periods, not a series (uses high/low/close fields)")
             return _stoch_arr(k_period)
+        if name in ("sma", "ema", "rsi", "atr") and (
+                not args or (isinstance(args[0], (int, float)) and not isinstance(args[0], bool))):
+            defaults = {"sma": 20, "ema": 20, "rsi": 14, "atr": 14}
+            if len(args) > 1:
+                raise ValueError(f"{name} shorthand takes at most 1 period argument")
+            period = defaults[name] if not args else args[0]
+            if not float(period).is_integer() or not 1 <= period <= 500:
+                raise ValueError(f"{name} period must be an integer 1..500")
+            period = int(period)
+            if name == "atr":
+                return _atr_arr(period)
+            arr = fields.get("close")
+            if arr is None:
+                raise ValueError(f"{name} needs a series or close field")
+            if name == "sma":
+                return _sma_arr(arr, period)
+            if name == "ema":
+                return _ema_arr(arr, period)
+            return _rsi_arr(arr, period)
         if not args or not isinstance(args[0], list):
             raise ValueError(f"{name} needs a series argument")
         arr = args[0]
@@ -860,7 +888,7 @@ def eval_strategy_expr(expr, fields):
 _ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*=(?![=<>])\s*(.+)$")
 
 
-def eval_strategy_script(script, fields):
+def eval_strategy_script(script, fields, params=None):
     """Multi-statement strategy script (Pine-lite): lines separated by
     newlines or ';' — `name = expr` assignments into a variable env,
     plus `entry: expr` and optional `exit: expr` lines. Returns
@@ -878,14 +906,14 @@ def eval_strategy_script(script, fields):
             continue
         low = line.lower()
         if low.startswith("entry:"):
-            entry = eval_strategy_expr(line[6:].strip(), env)
+            entry = eval_strategy_expr(line[6:].strip(), env, params=params)
         elif low.startswith("exit:"):
-            exit_ = eval_strategy_expr(line[5:].strip(), env)
+            exit_ = eval_strategy_expr(line[5:].strip(), env, params=params)
         else:
             m = _ASSIGN_RE.match(line)
             if not m:
                 raise ValueError(f"Unsupported script line: {line[:40]}")
-            env[m.group(1).lower()] = eval_strategy_expr(m.group(2).strip(), env)
+            env[m.group(1).lower()] = eval_strategy_expr(m.group(2).strip(), env, params=params)
     if entry is None:
         raise ValueError("script needs an 'entry:' line")
     return entry, exit_, env
@@ -906,22 +934,22 @@ def _to_bool_series(value, n):
     return out
 
 
-def _entry_exit_series(entry_expr, exit_expr, fields, n):
+def _entry_exit_series(entry_expr, exit_expr, fields, n, params=None):
     """(entry, exit) bool series from a single expression pair, or from a
     multi-statement script when entry_expr contains 'entry:' lines."""
     if "entry:" in (entry_expr or "").lower():
-        entry_raw, exit_raw, env = eval_strategy_script(entry_expr, fields)
+        entry_raw, exit_raw, env = eval_strategy_script(entry_expr, fields, params=params)
         entry = _to_bool_series(entry_raw, n)
         if exit_raw is not None:
             exit_ = _to_bool_series(exit_raw, n)
         elif (exit_expr or "").strip():
-            exit_ = _to_bool_series(eval_strategy_expr(exit_expr, env), n)
+            exit_ = _to_bool_series(eval_strategy_expr(exit_expr, env, params=params), n)
         else:
             exit_ = [not e for e in entry]
         return entry, exit_
-    entry = _to_bool_series(eval_strategy_expr(entry_expr, fields), n)
+    entry = _to_bool_series(eval_strategy_expr(entry_expr, fields, params=params), n)
     if (exit_expr or "").strip():
-        exit_ = _to_bool_series(eval_strategy_expr(exit_expr, fields), n)
+        exit_ = _to_bool_series(eval_strategy_expr(exit_expr, fields, params=params), n)
     else:
         exit_ = [not e for e in entry]
     return entry, exit_
@@ -943,7 +971,7 @@ def _custom_signal(entry, exit_, allow_short=False, pyramiding=False):
 
 def custom_strategy(dated_closes, entry_expr, exit_expr="", fee_pct=0.1,
                     initial=100.0, max_points=500, slippage_pct=0.0,
-                    allow_short=False, pyramiding=False):
+                    allow_short=False, pyramiding=False, params=None):
     """Buy when entry_expr is true, sell when exit_expr is true (default:
     entry false), evaluated at close and executed next close. Expressions
     use fields close/open/high/low/volume (=close, no OHLCV in dated
@@ -953,7 +981,7 @@ def custom_strategy(dated_closes, entry_expr, exit_expr="", fee_pct=0.1,
     closes = [float(c) for _, c in dated_closes]
     fields = {"close": closes, "open": list(closes), "high": list(closes),
               "low": list(closes), "volume": [0.0] * len(closes)}
-    entry, exit_ = _entry_exit_series(entry_expr, exit_expr, fields, len(closes))
+    entry, exit_ = _entry_exit_series(entry_expr, exit_expr, fields, len(closes), params=params)
 
     signal_at = _custom_signal(entry, exit_, allow_short, pyramiding)
 
@@ -970,7 +998,7 @@ def custom_strategy_ohlc(dated_ohlc, entry_expr, exit_expr="", fee_pct=0.1,
                          allow_short=False, pyramiding=False,
                          stop_loss_pct=0.0, take_profit_pct=0.0,
                          trailing_pct=0.0, limit_entry_pct=0.0,
-                         commission_per_share=0.0):
+                         commission_per_share=0.0, params=None):
     """Custom DSL strategy on real OHLC bars: signals at close execute at
     the next bar's open; optional intrabar SL/TP/trailing exits. Fields
     open/high/low/close/volume(=close in tuple input) are true fields."""
@@ -984,7 +1012,7 @@ def custom_strategy_ohlc(dated_ohlc, entry_expr, exit_expr="", fee_pct=0.1,
         "volume": [float(r[5]) if len(r) > 5 else 0.0 for r in dated_ohlc],
     }
     n = len(dated_ohlc)
-    entry, exit_ = _entry_exit_series(entry_expr, exit_expr, fields, n)
+    entry, exit_ = _entry_exit_series(entry_expr, exit_expr, fields, n, params=params)
     signal_at = _custom_signal(entry, exit_, allow_short, pyramiding)
     result = _simulate_ohlc(
         dated_ohlc, signal_at, 1, fee_pct, initial, max_points,
@@ -1201,3 +1229,82 @@ def optimize_bollinger(dated_closes, fee_pct=0.1, slippage_pct=0.0, sort_by="ret
     combos = [{"period": p, "mult": m} for p in periods for m in mults]
     return _split_half(dated_closes, combos, bollinger_breakout, fee_pct,
                        slippage_pct, sort_by=sort_by)
+
+
+def walk_forward_custom(dated_closes, entry_expr, exit_expr="", param_grid=None,
+                        fee_pct=0.1, slippage_pct=0.0, sort_by="return",
+                        allow_short=False, pyramiding=False):
+    """Sweep parameterised custom strategies with split-half OOS-only ranking.
+
+    Fits/evaluates each param set on the first half (train) for contrast only,
+    scores independently on the second half (OOS), and ranks strictly by OOS.
+    """
+    import itertools as _itertools
+
+    if len(dated_closes) < 60:
+        raise ValueError("Insufficient history for custom walk-forward sweep")
+    if not param_grid:
+        raise ValueError("param_grid is required")
+    if isinstance(param_grid, dict):
+        keys = [str(k).strip() for k in param_grid.keys()]
+        if not keys or any(not k for k in keys):
+            raise ValueError("param_grid keys must be non-empty")
+        lists = []
+        for k in keys:
+            vals = param_grid[k]
+            if not isinstance(vals, (list, tuple)) or not vals:
+                raise ValueError(f"param_grid['{k}'] must be a non-empty list")
+            for v in vals:
+                if isinstance(v, bool) or not isinstance(v, (int, float)):
+                    raise ValueError(f"param '{k}' values must be numeric")
+            lists.append(vals)
+        combos = [dict(zip(keys, prod)) for prod in _itertools.product(*lists)]
+    elif isinstance(param_grid, list):
+        combos = []
+        for item in param_grid:
+            if not isinstance(item, dict) or not item:
+                raise ValueError("each param_grid item must be a non-empty dict")
+            for k, v in item.items():
+                if isinstance(v, bool) or not isinstance(v, (int, float)):
+                    raise ValueError(f"param '{k}' values must be numeric")
+            combos.append(dict(item))
+    else:
+        raise ValueError("param_grid must be a dict of lists or a list of dicts")
+
+    if len(combos) > 64:
+        raise ValueError("param_grid exceeds maximum of 64 combinations")
+
+    mid = len(dated_closes) // 2
+    train_data, oos_data = dated_closes[:mid], dated_closes[mid:]
+    key = "sharpe_ratio" if sort_by == "sharpe" else "total_return_pct"
+
+    results = []
+    for p in combos:
+        tr = custom_strategy(train_data, entry_expr, exit_expr, fee_pct=fee_pct,
+                             slippage_pct=slippage_pct, allow_short=allow_short,
+                             pyramiding=pyramiding, params=p)
+        oos = custom_strategy(oos_data, entry_expr, exit_expr, fee_pct=fee_pct,
+                              slippage_pct=slippage_pct, allow_short=allow_short,
+                              pyramiding=pyramiding, params=p)
+        results.append({
+            "params": p,
+            "oos_return_pct": oos["total_return_pct"],
+            "oos_sharpe": oos["sharpe_ratio"],
+            "oos_max_drawdown_pct": oos["max_drawdown_pct"],
+            "oos_trades": oos["trades"],
+            "train_return_pct": tr["total_return_pct"],
+            "train_sharpe": tr["sharpe_ratio"],
+            "_sort": oos[key],
+        })
+
+    results.sort(key=lambda r: r["_sort"], reverse=True)
+    for r in results:
+        r.pop("_sort", None)
+
+    return {
+        "strategy": "custom",
+        "sort_by": sort_by,
+        "split_date": dated_closes[mid][0],
+        "best_oos": results[0] if results else None,
+        "results": results,
+    }
