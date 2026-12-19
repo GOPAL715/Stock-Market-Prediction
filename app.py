@@ -30,8 +30,8 @@ from flask import (Flask, Response, g, jsonify, redirect, render_template,
 from alerts import CONDITIONS, condition_met, enrich as enrich_alert
 from backtest import (bollinger_breakout, custom_strategy,
                       custom_strategy_ohlc, eval_strategy_expr,
-                      walk_forward_bollinger, walk_forward_macd,
-                      walk_forward_rsi, walk_forward_sma,
+                      walk_forward_bollinger, walk_forward_custom,
+                      walk_forward_macd, walk_forward_rsi, walk_forward_sma,
                       macd_strategy,
                       optimize_bollinger,
                       optimize_macd, optimize_rsi, optimize_sma,
@@ -4251,6 +4251,41 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error=str(exc)), 400
         return jsonify(symbol=sym, strategy=strategy, **result)
 
+    @app.post("/api/backtest/<symbol>/sweep")
+    def api_backtest_sweep(symbol):
+        sym = symbol.upper()
+        if not market.get(sym):
+            return jsonify(error=f"Unknown symbol: {sym}"), 404
+        body = request.get_json(silent=True) or {}
+        entry_expr = (body.get("entry") or "").strip()
+        exit_expr = (body.get("exit") or "").strip()
+        param_grid = body.get("param_grid")
+        sort_by = (body.get("sort_by") or "return").lower()
+        if sort_by not in ("return", "sharpe"):
+            return jsonify(error="sort_by must be return or sharpe"), 400
+        try:
+            fee = float(body.get("fee", 0.1) if body.get("fee") is not None else 0.1)
+            slip = float(body.get("slippage", 0) or 0)
+        except (TypeError, ValueError):
+            return jsonify(error="fee/slippage must be numbers"), 400
+        if not 0 <= fee <= 5 or not 0 <= slip <= 5:
+            return jsonify(error="fee and slippage must be between 0 and 5 (%)"), 400
+        try:
+            result = walk_forward_custom(
+                market.dated_closes(sym),
+                entry_expr,
+                exit_expr,
+                param_grid=param_grid,
+                fee_pct=fee,
+                slippage_pct=slip,
+                sort_by=sort_by,
+                allow_short=bool(body.get("allow_short", False)),
+                pyramiding=bool(body.get("pyramiding", False)),
+            )
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        return jsonify(symbol=sym, **result)
+
     @app.get("/api/relative-buckets")
     def api_relative_buckets():
         market_filter = request.args.get("market", "ALL").upper()
@@ -4490,6 +4525,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Predictions", "GET", "/api/backtests/<int:bid>/export", "Export a saved backtest's parameters as JSON"),
         ("Predictions", "POST", "/api/backtests/import", "Import backtest parameters (run + save)"),
         ("Predictions", "DELETE", "/api/backtests/<int:bid>", "Delete saved backtest"),
+        ("Predictions", "POST", "/api/backtest/<symbol>/sweep", "Parameterised walk-forward sweep for custom strategies (OOS-ranked)"),
         ("Predictions", "GET", "/api/stocks/<symbol>/backtest/optimize?strategy=&sort=", "Split-half parameter search; rank by return/sharpe/sortino/calmar/robust"),
         ("Predictions", "GET", "/api/stocks/<symbol>/backtest/walkforward?strategy=&windows=", "Expanding-window walk-forward: adaptive + fixed-param out-of-sample ranking"),
         ("Accuracy", "GET", "/api/prediction-accuracy?market=&source=&horizon=", "Score logged forecasts vs actuals"),

@@ -15,7 +15,14 @@ Claim an issue by commenting "I am working on this"; the `claim` workflow
 assigns you. Every model change requires an A/B experiment with a recorded
 verdict before it ships. Coding agents must read [AGENTS.md](AGENTS.md) first.
 
-## Release v1.54
+## Release v1.55
+
+v1.55 adds parameterised custom strategies: shorthand indicators with defaults
+(`sma(n)`, `ema(n)`, `rsi(n)`, `atr(n)`), named parameters threaded through
+expressions (`sma(close, fast) > sma(close, slow)`), and
+`POST /api/backtest/<symbol>/sweep` — a split-half walk-forward sweep ranked
+strictly out-of-sample with train metrics shown for contrast only; malformed
+or unknown parameters return 400.
 
 Complete stock platform: real US/India market data (Yahoo Finance, cached
 with simulated fallback), calibrated ensemble forecasts (v6: per-horizon
