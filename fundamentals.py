@@ -1397,3 +1397,48 @@ class FundamentalsCache:
         if len(vals) < 3:
             return None
         return round(sum(1 for v in vals if v <= current) / len(vals) * 100, 1)
+
+
+def _norm_cdf(x):
+    import math
+    return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
+
+
+def _norm_pdf(x):
+    import math
+    return math.exp(-0.5 * x * x) / math.sqrt(2.0 * math.pi)
+
+
+def black_scholes_greeks(S, K, T, r, sigma, kind="call"):
+    """Exact Black-Scholes price and Greeks (delta, gamma, theta/yr, vega/100%)."""
+    import math
+    if T <= 0 or sigma <= 0 or S <= 0 or K <= 0:
+        intrinsic = max(0.0, S - K) if kind == "call" else max(0.0, K - S)
+        return {"price": intrinsic, "delta": 0.0, "gamma": 0.0, "theta": 0.0, "vega": 0.0}
+    sqT = math.sqrt(T)
+    d1 = (math.log(S / K) + (r + 0.5 * sigma * sigma) * T) / (sigma * sqT)
+    d2 = d1 - sigma * sqT
+    nd1 = _norm_pdf(d1)
+    disc = math.exp(-r * T)
+    if kind == "call":
+        price = S * _norm_cdf(d1) - K * disc * _norm_cdf(d2)
+        delta = _norm_cdf(d1)
+        theta = -(S * nd1 * sigma) / (2.0 * sqT) - r * K * disc * _norm_cdf(d2)
+    else:
+        price = K * disc * _norm_cdf(-d2) - S * _norm_cdf(-d1)
+        delta = _norm_cdf(d1) - 1.0
+        theta = -(S * nd1 * sigma) / (2.0 * sqT) + r * K * disc * _norm_cdf(-d2)
+    gamma = nd1 / (S * sigma * sqT)
+    vega = S * nd1 * sqT
+    return {"price": price, "delta": delta, "gamma": gamma, "theta": theta, "vega": vega}
+
+
+def iv_rank(current_iv, iv_history):
+    """IV Rank (0..100) over iv_history; returns None if range is 0 or empty."""
+    vals = [float(v) for v in (iv_history or []) if v is not None]
+    if not vals:
+        return None
+    lo, hi = min(vals), max(vals)
+    if hi <= lo:
+        return None
+    return round(max(0.0, min(100.0, (float(current_iv) - lo) / (hi - lo) * 100.0)), 2)
