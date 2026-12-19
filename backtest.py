@@ -1201,3 +1201,20 @@ def optimize_bollinger(dated_closes, fee_pct=0.1, slippage_pct=0.0, sort_by="ret
     combos = [{"period": p, "mult": m} for p in periods for m in mults]
     return _split_half(dated_closes, combos, bollinger_breakout, fee_pct,
                        slippage_pct, sort_by=sort_by)
+
+
+def apply_corporate_events(dated_ohlc, splits=None, dividends=None):
+    """Adjust OHLC bars for splits (ratio) and dividends (cash per share) on ex-dates."""
+    splits = dict(splits or {})
+    dividends = dict(dividends or {})
+    out = []
+    for row in dated_ohlc:
+        d, o, h, l, c = row[0], float(row[1]), float(row[2]), float(row[3]), float(row[4])
+        ratio = float(splits.get(d, 1.0))
+        div = float(dividends.get(d, 0.0))
+        if ratio != 1.0 and ratio > 0:
+            o, h, l, c = o / ratio, h / ratio, l / ratio, c / ratio
+        if div != 0.0:
+            c += div
+        out.append((d, round(o, 4), round(h, 4), round(l, 4), round(c, 4)))
+    return out
