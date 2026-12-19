@@ -316,3 +316,26 @@ window.addEventListener("stocktick", load);
 setInterval(loadDigest, 60000);
 setInterval(loadBreadth, 300000);
 setInterval(loadIndices, 300000);
+
+// Reusable bottom-sheet toggle & PWA install prompt helper (3.1)
+window.toggleBottomSheet = function (id, force) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.classList.toggle("open", force);
+};
+(function () {
+  let deferredPrompt = null;
+  window.addEventListener("beforeinstallprompt", function (e) {
+    e.preventDefault();
+    deferredPrompt = e;
+    const btn = document.getElementById("pwa-install-btn");
+    if (btn) btn.style.display = "inline-flex";
+  });
+  window.showPwaInstallPrompt = async function () {
+    if (!deferredPrompt) return false;
+    deferredPrompt.prompt();
+    await deferredPrompt.userChoice;
+    deferredPrompt = null;
+    return true;
+  };
+})();
