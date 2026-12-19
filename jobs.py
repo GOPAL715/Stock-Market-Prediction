@@ -69,3 +69,46 @@ class JobQueue:
                 result=result if isinstance(result, dict) else {"result": result})
         except Exception as exc:  # noqa: BLE001 - record and continue
             self.store.update_job(job_id, status="error", error=str(exc))
+
+
+def format_screener_digest_csv(rows, top_n=10):
+    """Format screener rows into a deterministic CSV string (stable columns & rounding)."""
+    import csv
+    import io
+
+    cols = ("symbol", "name", "market", "price", "change_pct", "score")
+    buf = io.StringIO()
+    writer = csv.writer(buf, lineterminator="\n")
+    writer.writerow(cols)
+    for r in (rows or [])[: int(top_n)]:
+        writer.writerow([
+            str(r.get("symbol") or ""),
+            str(r.get("name") or ""),
+            str(r.get("market") or ""),
+            round(float(r.get("price") or 0.0), 2),
+            round(float(r.get("change_pct") or 0.0), 2),
+            round(float(r.get("score") or 0.0), 4),
+        ])
+    return buf.getvalue()
+
+
+def run_screener_digest(payload, progress, scorer=None, out_dir="backups"):
+    """Job handler for `screener_digest`: idempotent per day, writes deterministic CSV."""
+    from datetime import date as _date
+    from pathlib import Path
+
+    p = payload or {}
+    market_filter = str(p.get("market") or "ALL").upper()
+    top_n = int(p.get("top_n") or 10)
+    day_str = str(p.get("date") or _date.today().isoformat())
+    target_dir = Path(p.get("out_dir") or out_dir)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    out_path = target_dir / f"screener_digest_{market_filter}_{day_str}.csv"
+    if out_path.exists() and not p.get("force"):
+        progress(1, 1)
+        return {"status": "skipped", "reason": "already_produced", "date": day_str, "path": str(out_path)}
+    rows = scorer(market_filter, top_n) if scorer else (p.get("rows") or [])
+    csv_text = format_screener_digest_csv(rows, top_n=top_n)
+    out_path.write_text(csv_text, encoding="utf-8")
+    progress(1, 1)
+    return {"status": "written", "date": day_str, "count": min(len(rows), top_n), "path": str(out_path)}

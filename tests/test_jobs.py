@@ -62,5 +62,33 @@ class TestJobEndpoints(unittest.TestCase):
             "kind": "nope"}).status_code, 400)
 
 
+class ScreenerDigestJobTests(unittest.TestCase):
+    def test_golden_file_and_idempotency(self):
+        import tempfile
+        from pathlib import Path
+        from jobs import format_screener_digest_csv, run_screener_digest
+
+        rows = [
+            {"symbol": "AAPL", "name": "Apple Inc.", "market": "US", "price": 195.1234, "change_pct": 1.567, "score": 0.81234},
+            {"symbol": "MSFT", "name": "Microsoft", "market": "US", "price": 420.0, "change_pct": -0.4, "score": 0.75},
+        ]
+        expected_csv = (
+            "symbol,name,market,price,change_pct,score\n"
+            "AAPL,Apple Inc.,US,195.12,1.57,0.8123\n"
+            "MSFT,Microsoft,US,420.0,-0.4,0.75\n"
+        )
+        self.assertEqual(format_screener_digest_csv(rows, top_n=10), expected_csv)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            payload = {"market": "US", "top_n": 10, "date": "2026-12-19", "out_dir": tmpdir, "rows": rows}
+            r1 = run_screener_digest(payload, lambda d, t: None)
+            self.assertEqual(r1["status"], "written")
+            self.assertEqual(Path(r1["path"]).read_text(encoding="utf-8"), expected_csv)
+            # Idempotent per day
+            r2 = run_screener_digest(payload, lambda d, t: None)
+            self.assertEqual(r2["status"], "skipped")
+            self.assertEqual(r2["reason"], "already_produced")
+
+
 if __name__ == "__main__":
     unittest.main()
