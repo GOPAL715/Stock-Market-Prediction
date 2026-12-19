@@ -3744,6 +3744,55 @@ def create_app(db_path=None, market=None, start_live=True,
         return jsonify(enrich_alert(store.alert(alert["id"]), market.get(symbol))), 201
 
     # -- API: notification center ------------------------------------------------------
+    @app.get("/api/notifications/telegram")
+    def api_telegram_get():
+        from alerts import mask_telegram_token
+        from brokerdata import decrypt_secret
+        uid = current_user_id()
+        raw = store.get_setting(uid, "telegram_creds")
+        if not raw:
+            return jsonify(configured=False, bot_token="", chat_id="")
+        try:
+            creds = json.loads(decrypt_secret(raw, app.secret_key))
+        except Exception:
+            return jsonify(configured=False, bot_token="", chat_id="")
+        return jsonify(
+            configured=True,
+            bot_token=mask_telegram_token(creds.get("bot_token", "")),
+            chat_id=creds.get("chat_id", ""),
+        )
+
+    @app.post("/api/notifications/telegram")
+    def api_telegram_save():
+        from alerts import mask_telegram_token
+        from brokerdata import encrypt_secret
+        body = request.get_json(silent=True) or {}
+        bot_token = (body.get("bot_token") or "").strip()
+        chat_id = str(body.get("chat_id") or "").strip()
+        if not bot_token or not chat_id:
+            return jsonify(error="bot_token and chat_id are required"), 400
+        uid = current_user_id()
+        enc = encrypt_secret(json.dumps({"bot_token": bot_token, "chat_id": chat_id}), app.secret_key)
+        store.set_setting(uid, "telegram_creds", enc)
+        return jsonify(configured=True, bot_token=mask_telegram_token(bot_token), chat_id=chat_id)
+
+    @app.post("/api/notifications/telegram/test")
+    def api_telegram_test():
+        from alerts import send_telegram_message
+        from brokerdata import decrypt_secret
+        uid = current_user_id()
+        raw = store.get_setting(uid, "telegram_creds")
+        if not raw:
+            return jsonify(error="Telegram not configured"), 400
+        creds = json.loads(decrypt_secret(raw, app.secret_key))
+        ok, err = send_telegram_message(
+            creds.get("bot_token"),
+            creds.get("chat_id"),
+            "Test alert from Stock Tracker",
+            transport=app.config.get("TELEGRAM_TRANSPORT"),
+        )
+        return jsonify(ok=ok, error=err)
+
     @app.get("/api/notifications")
     def api_notifications():
         uid = current_user_id()
@@ -4509,6 +4558,9 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Predictions", "GET", "/api/stocks/<symbol>/backtest?fast=&slow=&fee=&strategy=", "SMA / RSI / MACD / Bollinger backtest strategies"),
         ("Predictions", "GET", "/api/stocks/<symbol>/backtest/intraday?interval=&days=", "Strategy backtest on intraday bars"),
         ("Predictions", "POST", "/api/stocks/<symbol>/backtest/save", "Run and save a backtest"),
+        ("Notifications", "GET", "/api/notifications/telegram", "Get masked Telegram alert config"),
+        ("Notifications", "POST", "/api/notifications/telegram", "Save encrypted Telegram bot token and chat_id"),
+        ("Notifications", "POST", "/api/notifications/telegram/test", "Send a test Telegram alert"),
         ("Predictions", "GET", "/api/backtests", "List saved backtests"),
         ("Predictions", "GET", "/api/backtests/<int:bid>/export", "Export a saved backtest's parameters as JSON"),
         ("Predictions", "POST", "/api/backtests/import", "Import backtest parameters (run + save)"),
