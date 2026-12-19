@@ -2041,3 +2041,27 @@ def evaluate(rows, dated_by_symbol, meta_by_symbol):
         "by_market": by_market,
         "by_symbol": by_symbol,
     }
+
+
+def stress_test_portfolio(positions, market_shock_pct, betas=None):
+    """Reproducible beta-adjusted stress test over portfolio positions."""
+    betas = betas or {}
+    shock = float(market_shock_pct)
+    total_before = sum(float(p.get("market_value") or 0.0) for p in positions)
+    stressed = []
+    total_after = 0.0
+    for p in positions:
+        sym = p["symbol"]
+        mv = float(p.get("market_value") or 0.0)
+        beta = float(betas.get(sym, 1.0))
+        impact_pct = round(shock * beta, 2)
+        after = round(mv * (1.0 + impact_pct / 100.0), 2)
+        total_after += after
+        stressed.append({"symbol": sym, "beta": beta, "impact_pct": impact_pct, "after_value": after})
+    return {
+        "market_shock_pct": shock,
+        "total_before": round(total_before, 2),
+        "total_after": round(total_after, 2),
+        "portfolio_impact_pct": round((total_after / total_before - 1.0) * 100.0, 2) if total_before > 0 else 0.0,
+        "positions": stressed,
+    }
