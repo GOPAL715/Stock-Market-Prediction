@@ -4004,6 +4004,58 @@ def create_app(db_path=None, market=None, start_live=True,
             return err
         return jsonify(_persist_backtest(sym, result)), 201
 
+    @app.post("/api/share")
+    def api_share_create():
+        import hashlib
+        import hmac
+        import secrets
+        from datetime import datetime, timedelta
+        body = request.get_json(silent=True) or {}
+        kind = str(body.get("kind") or "snapshot").strip()
+        raw_payload = body.get("payload")
+        if not isinstance(raw_payload, dict):
+            return jsonify(error="payload must be a JSON object"), 400
+        pii_keys = {"user_id", "email", "password", "password_hash", "token", "secret", "api_key"}
+        clean = {k: v for k, v in raw_payload.items() if str(k).lower() not in pii_keys}
+        try:
+            ttl_hours = int(body.get("ttl_hours", 24) or 24)
+        except (TypeError, ValueError):
+            return jsonify(error="ttl_hours must be an integer"), 400
+        ttl_hours = max(1, min(720, ttl_hours))
+        expires_at = (datetime.now() + timedelta(hours=ttl_hours)).isoformat(timespec="seconds")
+        token_id = secrets.token_urlsafe(12)
+        sig = hmac.new(str(app.secret_key).encode("utf-8"), token_id.encode("utf-8"), hashlib.sha256).hexdigest()[:16]
+        token = f"{token_id}.{sig}"
+        store.create_share_link(token_id, current_user_id(), kind, clean, expires_at)
+        return jsonify(token=token, token_id=token_id, url=f"/share/{token}", expires_at=expires_at), 201
+
+    @app.get("/share/<token>")
+    def public_share_view(token):
+        import hashlib
+        import hmac
+        from datetime import datetime
+        if "." not in token:
+            return jsonify(error="Invalid share token"), 403
+        token_id, sig = token.rsplit(".", 1)
+        expected = hmac.new(str(app.secret_key).encode("utf-8"), token_id.encode("utf-8"), hashlib.sha256).hexdigest()[:16]
+        if not hmac.compare_digest(sig, expected):
+            return jsonify(error="Tampered share token"), 403
+        rec = store.get_share_link(token_id)
+        if not rec:
+            return jsonify(error="Share link not found"), 404
+        if rec["revoked"] or rec["expires_at"] < datetime.now().isoformat(timespec="seconds"):
+            return jsonify(error="Share link expired or revoked"), 410
+        if "application/json" in (request.headers.get("Accept") or ""):
+            return jsonify(kind=rec["kind"], payload=rec["payload"], expires_at=rec["expires_at"])
+        return render_template("share.html", kind=rec["kind"], payload=rec["payload"], expires_at=rec["expires_at"])
+
+    @app.delete("/api/share/<token_id>")
+    def api_share_revoke(token_id):
+        ok = store.revoke_share_link(token_id)
+        if not ok:
+            return jsonify(error="Share link not found"), 404
+        return jsonify(revoked=True, token_id=token_id)
+
     @app.get("/api/backtests")
     def api_backtests_list():
         return jsonify(store.backtests(current_user_id()))
@@ -4509,6 +4561,9 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Predictions", "GET", "/api/stocks/<symbol>/backtest?fast=&slow=&fee=&strategy=", "SMA / RSI / MACD / Bollinger backtest strategies"),
         ("Predictions", "GET", "/api/stocks/<symbol>/backtest/intraday?interval=&days=", "Strategy backtest on intraday bars"),
         ("Predictions", "POST", "/api/stocks/<symbol>/backtest/save", "Run and save a backtest"),
+        ("Predictions", "POST", "/api/share", "Create an expiring HMAC-signed read-only share link"),
+        ("Predictions", "GET", "/share/<token>", "View a read-only shared snapshot (403 tampered, 410 expired/revoked)"),
+        ("Predictions", "DELETE", "/api/share/<token_id>", "Revoke a share link immediately"),
         ("Predictions", "GET", "/api/backtests", "List saved backtests"),
         ("Predictions", "GET", "/api/backtests/<int:bid>/export", "Export a saved backtest's parameters as JSON"),
         ("Predictions", "POST", "/api/backtests/import", "Import backtest parameters (run + save)"),
