@@ -316,3 +316,26 @@ window.addEventListener("stocktick", load);
 setInterval(loadDigest, 60000);
 setInterval(loadBreadth, 300000);
 setInterval(loadIndices, 300000);
+
+// Offline-first mutation queue with last-write-wins conflict policy (6.3)
+window.offlineQueue = {
+  key: "st_offline_queue_v1",
+  enqueue(op) {
+    const q = JSON.parse(localStorage.getItem(this.key) || "[]");
+    q.push({ ...op, ts: Date.now() });
+    localStorage.setItem(this.key, JSON.stringify(q));
+  },
+  async flush(fetchFn) {
+    const q = JSON.parse(localStorage.getItem(this.key) || "[]");
+    const remaining = [];
+    for (const item of q) {
+      try {
+        await (fetchFn || fetch)(item.url, { method: item.method || "POST", body: JSON.stringify(item.body) });
+      } catch (_) {
+        remaining.push(item);
+      }
+    }
+    localStorage.setItem(this.key, JSON.stringify(remaining));
+    return remaining.length;
+  },
+};
