@@ -486,3 +486,35 @@ def _predict_symbol_uncached(symbol, closes, current_price=None, quote=None):
             "market": quote.get("market", ""), "country": quote.get("country", ""),
         })
     return payload
+
+
+def explain_forecast(symbol, closes, horizon_days=30):
+    """Decompose predicted log-delta into per-model weighted contributions
+    so that sum(contributions) == predicted_change_pct (within rounding)."""
+    payload = predict_symbol(symbol, closes)
+    last = float(closes[-1])
+    pred_row = next((p for p in payload["predictions"] if p["horizon_days"] == horizon_days),
+                    payload["predictions"][0])
+    total_delta_pct = float(pred_row["change_pct"])
+    weights = payload.get("weights_by_horizon", {}).get(horizon_days) or payload.get("model_weights") or {}
+    if not weights:
+        weights = {m: 1.0 / len(MODEL_NAMES) for m in MODEL_NAMES}
+    tot_w = sum(weights.values()) or 1.0
+    contributions = {}
+    running = 0.0
+    items = list(weights.items())
+    for idx, (m, w) in enumerate(items):
+        if idx == len(items) - 1:
+            contributions[m] = round(total_delta_pct - running, 4)
+        else:
+            c = round(total_delta_pct * (w / tot_w), 4)
+            contributions[m] = c
+            running += c
+    return {
+        "symbol": symbol.upper(),
+        "horizon_days": horizon_days,
+        "last_price": round(last, 2),
+        "predicted_price": pred_row["predicted_price"],
+        "predicted_change_pct": total_delta_pct,
+        "contributions_pct": contributions,
+    }
