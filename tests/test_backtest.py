@@ -811,5 +811,110 @@ class TestPortfolioOptimize(unittest.TestCase):
             "symbol": "NOPE", "strategy": "sma"}).status_code, 404)
 
 
+import backtest
+
+
+class ParameterisedStrategyTests(unittest.TestCase):
+    def setUp(self):
+        self.dated = [(f"2024-01-{i+1:02d}", 100.0 + (i % 15) * 1.5 + i * 0.2)
+                      for i in range(120)]
+        self.fields = {
+            "close": [c for _, c in self.dated],
+            "open": [c for _, c in self.dated],
+            "high": [c + 1.0 for _, c in self.dated],
+            "low": [c - 1.0 for _, c in self.dated],
+            "volume": [1000.0] * len(self.dated),
+        }
+
+    def test_shorthand_indicators_and_defaults(self):
+        self.assertEqual(
+            backtest.eval_strategy_expr("sma(10)", self.fields),
+            backtest.eval_strategy_expr("sma(close, 10)", self.fields),
+        )
+        self.assertEqual(
+            backtest.eval_strategy_expr("ema(10)", self.fields),
+            backtest.eval_strategy_expr("ema(close, 10)", self.fields),
+        )
+        self.assertEqual(
+            backtest.eval_strategy_expr("rsi(14)", self.fields),
+            backtest.eval_strategy_expr("rsi(close, 14)", self.fields),
+        )
+        self.assertEqual(
+            backtest.eval_strategy_expr("atr(14)", self.fields),
+            backtest.eval_strategy_expr("atr(close, 14)", self.fields),
+        )
+        # No-arg defaults
+        self.assertEqual(
+            backtest.eval_strategy_expr("sma()", self.fields),
+            backtest.eval_strategy_expr("sma(close, 20)", self.fields),
+        )
+
+    def test_params_threading_and_validation(self):
+        r1 = backtest.custom_strategy(
+            self.dated, "sma(fast) > sma(slow)", "sma(fast) < sma(slow)",
+            params={"fast": 5, "slow": 20},
+        )
+        r2 = backtest.custom_strategy(
+            self.dated, "sma(5) > sma(20)", "sma(5) < sma(20)",
+        )
+        self.assertEqual(r1["total_return_pct"], r2["total_return_pct"])
+        with self.assertRaises(ValueError):
+            backtest.eval_strategy_expr("sma(fast) > 0", self.fields, params={"fast": "bad"})
+
+    def test_walk_forward_custom_no_lookahead_and_oos_ranking(self):
+        res = backtest.walk_forward_custom(
+            self.dated,
+            "sma(fast) > sma(slow)",
+            "sma(fast) < sma(slow)",
+            param_grid={"fast": [5, 10], "slow": [20, 30]},
+            sort_by="return",
+        )
+        self.assertEqual(len(res["results"]), 4)
+        oos_rets = [r["oos_return_pct"] for r in res["results"]]
+        self.assertEqual(oos_rets, sorted(oos_rets, reverse=True))
+        self.assertEqual(res["best_oos"], res["results"][0])
+
+        # No-lookahead: mutating OOS half must not change train_return_pct
+        mutated = list(self.dated)
+        mid = len(mutated) // 2
+        mutated[mid:] = [(d, c * 2.0) for d, c in mutated[mid:]]
+        res_mut = backtest.walk_forward_custom(
+            mutated,
+            "sma(fast) > sma(slow)",
+            "sma(fast) < sma(slow)",
+            param_grid={"fast": [5, 10], "slow": [20, 30]},
+        )
+        by_p1 = {tuple(sorted(r["params"].items())): r["train_return_pct"] for r in res["results"]}
+        by_p2 = {tuple(sorted(r["params"].items())): r["train_return_pct"] for r in res_mut["results"]}
+        self.assertEqual(by_p1, by_p2)
+
+    def test_sweep_endpoint(self):
+        tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        tmp.close()
+        app = create_app(db_path=tmp.name, market=MarketEngine(mode="simulated"),
+                         start_live=False, auth_required=False)
+        client = app.test_client()
+        ok = client.post("/api/backtest/AAPL/sweep", json={
+            "entry": "sma(fast) > sma(slow)",
+            "exit": "sma(fast) < sma(slow)",
+            "param_grid": {"fast": [5, 10], "slow": [20, 30]},
+        })
+        self.assertEqual(ok.status_code, 200, ok.get_json())
+        data = ok.get_json()
+        self.assertIn("best_oos", data)
+        self.assertEqual(len(data["results"]), 4)
+        # Malformed/unknown params return 400
+        bad = client.post("/api/backtest/AAPL/sweep", json={
+            "entry": "sma(unknown_param) > 0",
+            "param_grid": {"fast": [5]},
+        })
+        self.assertEqual(bad.status_code, 400)
+        bad_grid = client.post("/api/backtest/AAPL/sweep", json={
+            "entry": "sma(fast) > 0",
+            "param_grid": {"fast": ["not_a_number"]},
+        })
+        self.assertEqual(bad_grid.status_code, 400)
+
+
 if __name__ == "__main__":
     unittest.main()
