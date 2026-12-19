@@ -1526,3 +1526,36 @@ class Store:
             conn.execute(
                 "UPDATE alerts SET active = 1, triggered_at = NULL, "
                 "triggered_price = NULL WHERE id = ?", (alert_id,))
+
+
+def adapt_sql_for_postgres(sql):
+    """Translate SQLite SQL/placeholders to Postgres-compatible SQL."""
+    out = sql.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "SERIAL PRIMARY KEY")
+    out = out.replace("?", "%s")
+    return out
+
+
+def get_store(path=None):
+    """Factory: returns Store (SQLite) by default, or PostgresStore when
+    STOCK_DATABASE_URL starts with postgres:// / postgresql://."""
+    import os
+    url = os.environ.get("STOCK_DATABASE_URL", "").strip()
+    if url.startswith(("postgres://", "postgresql://")):
+        return PostgresStore(url)
+    return Store(path or os.environ.get("STOCK_DB_PATH", "stock.db"))
+
+
+class PostgresStore(Store):
+    """Optional Postgres backend using psycopg (v3) with SQLite-compatible API."""
+
+    def __init__(self, dsn):
+        try:
+            import psycopg  # noqa: F401
+        except ImportError as exc:
+            raise RuntimeError(
+                "STOCK_DATABASE_URL is set to Postgres but 'psycopg' is not installed. "
+                "Install with: pip install psycopg[binary]"
+            ) from exc
+        self.dsn = dsn
+        self.path = dsn
+        self.dialect = "postgres"
