@@ -63,3 +63,33 @@ def main(argv=None):
 
 if __name__ == "__main__":
     sys.exit(main())
+
+
+def _fernet_for(secret):
+    import base64
+    import hashlib
+    from cryptography.fernet import Fernet
+    key = base64.urlsafe_b64encode(hashlib.sha256(str(secret).encode("utf-8")).digest())
+    return Fernet(key)
+
+
+def encrypt_backup(src_path, dst_path, secret):
+    """Encrypt src_path to dst_path with Fernet and return plaintext SHA-256."""
+    import hashlib
+    from pathlib import Path
+    raw = Path(src_path).read_bytes()
+    sha = hashlib.sha256(raw).hexdigest()
+    Path(dst_path).write_bytes(_fernet_for(secret).encrypt(raw))
+    return sha
+
+
+def restore_backup(enc_path, dst_path, secret, expected_sha256=None):
+    """Decrypt enc_path to dst_path and verify SHA-256 if provided."""
+    import hashlib
+    from pathlib import Path
+    raw = _fernet_for(secret).decrypt(Path(enc_path).read_bytes())
+    sha = hashlib.sha256(raw).hexdigest()
+    if expected_sha256 and sha != expected_sha256:
+        raise ValueError(f"Checksum mismatch: expected {expected_sha256}, got {sha}")
+    Path(dst_path).write_bytes(raw)
+    return sha
