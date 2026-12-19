@@ -888,7 +888,9 @@ class ParameterisedStrategyTests(unittest.TestCase):
         by_p2 = {tuple(sorted(r["params"].items())): r["train_return_pct"] for r in res_mut["results"]}
         self.assertEqual(by_p1, by_p2)
 
-    def test_sweep_endpoint(self):
+
+class ShareableStrategyJsonTests(unittest.TestCase):
+    def test_roundtrip_export_import_and_validation(self):
         tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
         tmp.close()
         app = create_app(db_path=tmp.name, market=MarketEngine(mode="simulated"),
@@ -914,6 +916,33 @@ class ParameterisedStrategyTests(unittest.TestCase):
             "param_grid": {"fast": ["not_a_number"]},
         })
         self.assertEqual(bad_grid.status_code, 400)
+        exp = client.post("/api/strategies/export", json={
+            "name": "sma_cross",
+            "entry": "sma(close, 5) > sma(close, 20)",
+            "exit": "sma(close, 5) < sma(close, 20)",
+            "params": {"fast": 5, "slow": 20},
+            "config": {"fee_pct": 0.1},
+        })
+        self.assertEqual(exp.status_code, 200, exp.get_json())
+        doc = exp.get_json()
+        self.assertEqual(doc["schema_version"], "strategy-v1")
+
+        imp = client.post("/api/strategies/import", json=doc)
+        self.assertEqual(imp.status_code, 200, imp.get_json())
+        self.assertEqual(imp.get_json(), doc)
+
+        # Round-trip produces identical simulation results
+        dated = [(f"2024-01-{i+1:02d}", 100.0 + (i % 10) * 1.5) for i in range(60)]
+        r1 = backtest.custom_strategy(dated, doc["entry"], doc["exit"], fee_pct=doc["config"]["fee_pct"])
+        r2 = backtest.custom_strategy(dated, imp.get_json()["entry"], imp.get_json()["exit"],
+                                      fee_pct=imp.get_json()["config"]["fee_pct"])
+        self.assertEqual(r1["total_return_pct"], r2["total_return_pct"])
+
+        # Unknown / future schema_version rejected with 400
+        bad = dict(doc, schema_version="strategy-v99")
+        resp_bad = client.post("/api/strategies/import", json=bad)
+        self.assertEqual(resp_bad.status_code, 400)
+        self.assertIn("schema_version", resp_bad.get_json()["error"])
 
 
 if __name__ == "__main__":
