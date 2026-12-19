@@ -500,3 +500,45 @@ function drawCandles(canvas, series, onHover, smaLines, markers, logScale, drawi
   };
   canvas.onmouseleave = () => { drawCandles(canvas, series, null, smaLines, markers, useLog, draws, focusIndex ?? null); onHover && onHover(null); };
 }
+
+// Touch & Pointer Events support for chart canvases (3.1)
+(function () {
+  function attachTouchGestures(canvas) {
+    if (!canvas || canvas.dataset.touchBound) return;
+    canvas.dataset.touchBound = "1";
+    canvas.style.touchAction = "none";
+    const pointers = new Map();
+    let lastDist = null;
+    canvas.addEventListener("pointerdown", function (e) {
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    });
+    canvas.addEventListener("pointermove", function (e) {
+      if (!pointers.has(e.pointerId)) return;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pointers.size === 2) {
+        const pts = Array.from(pointers.values());
+        const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        if (lastDist !== null && Math.abs(dist - lastDist) > 2) {
+          canvas.dispatchEvent(new WheelEvent("wheel", {
+            deltaY: lastDist - dist,
+            clientX: (pts[0].x + pts[1].x) / 2,
+            clientY: (pts[0].y + pts[1].y) / 2,
+            bubbles: true,
+          }));
+        }
+        lastDist = dist;
+      }
+    });
+    function clear(e) {
+      pointers.delete(e.pointerId);
+      if (pointers.size < 2) lastDist = null;
+    }
+    canvas.addEventListener("pointerup", clear);
+    canvas.addEventListener("pointercancel", clear);
+  }
+  if (typeof document !== "undefined") {
+    document.addEventListener("DOMContentLoaded", function () {
+      document.querySelectorAll("canvas").forEach(attachTouchGestures);
+    });
+  }
+})();
