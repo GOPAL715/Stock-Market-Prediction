@@ -30,6 +30,7 @@ from flask import (Flask, Response, g, jsonify, redirect, render_template,
 from alerts import CONDITIONS, condition_met, enrich as enrich_alert
 from backtest import (bollinger_breakout, custom_strategy,
                       custom_strategy_ohlc, eval_strategy_expr,
+                      export_strategy_json, validate_strategy_json,
                       walk_forward_bollinger, walk_forward_custom,
                       walk_forward_macd, walk_forward_rsi, walk_forward_sma,
                       macd_strategy,
@@ -4004,6 +4005,30 @@ def create_app(db_path=None, market=None, start_live=True,
             return err
         return jsonify(_persist_backtest(sym, result)), 201
 
+    @app.post("/api/strategies/export")
+    def api_strategies_export():
+        body = request.get_json(silent=True) or {}
+        try:
+            doc = export_strategy_json(
+                body.get("name", "custom"),
+                body.get("entry", ""),
+                body.get("exit", ""),
+                params=body.get("params"),
+                config=body.get("config"),
+            )
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        return jsonify(doc)
+
+    @app.post("/api/strategies/import")
+    def api_strategies_import():
+        body = request.get_json(silent=True)
+        try:
+            doc = validate_strategy_json(body)
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        return jsonify(doc)
+
     @app.get("/api/backtests")
     def api_backtests_list():
         return jsonify(store.backtests(current_user_id()))
@@ -4514,6 +4539,8 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Predictions", "POST", "/api/backtests/import", "Import backtest parameters (run + save)"),
         ("Predictions", "DELETE", "/api/backtests/<int:bid>", "Delete saved backtest"),
         ("Predictions", "POST", "/api/backtest/<symbol>/sweep", "Parameterised walk-forward sweep for custom strategies (OOS-ranked)"),
+        ("Predictions", "POST", "/api/strategies/export", "Export strategy DSL + params + config as strategy-v1 JSON"),
+        ("Predictions", "POST", "/api/strategies/import", "Validate and import a strategy-v1 JSON payload"),
         ("Predictions", "GET", "/api/stocks/<symbol>/backtest/optimize?strategy=&sort=", "Split-half parameter search; rank by return/sharpe/sortino/calmar/robust"),
         ("Predictions", "GET", "/api/stocks/<symbol>/backtest/walkforward?strategy=&windows=", "Expanding-window walk-forward: adaptive + fixed-param out-of-sample ranking"),
         ("Accuracy", "GET", "/api/prediction-accuracy?market=&source=&horizon=", "Score logged forecasts vs actuals"),
