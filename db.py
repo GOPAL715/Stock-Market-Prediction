@@ -280,6 +280,17 @@ CREATE TABLE IF NOT EXISTS digest_snapshots (
 );
 CREATE INDEX IF NOT EXISTS idx_digest_snapshots_user
     ON digest_snapshots (user_id, id DESC);
+
+CREATE TABLE IF NOT EXISTS share_links (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    token_id TEXT UNIQUE NOT NULL,
+    user_id INTEGER NOT NULL DEFAULT 0,
+    kind TEXT NOT NULL DEFAULT 'snapshot',
+    payload_json TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    revoked INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 """
 
 
@@ -1526,3 +1537,43 @@ class Store:
             conn.execute(
                 "UPDATE alerts SET active = 1, triggered_at = NULL, "
                 "triggered_price = NULL WHERE id = ?", (alert_id,))
+
+    def create_share_link(self, token_id, user_id, kind, payload, expires_at):
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO share_links (token_id, user_id, kind, payload_json, expires_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (token_id, int(user_id or 0), str(kind or "snapshot"),
+                 json.dumps(payload), str(expires_at)),
+            )
+
+    def get_share_link(self, token_id):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT token_id, kind, payload_json, expires_at, revoked, created_at "
+                "FROM share_links WHERE token_id = ?", (token_id,)
+            ).fetchone()
+        if not row:
+            return None
+        return {
+            "token_id": row[0],
+            "kind": row[1],
+            "payload": json.loads(row[2]),
+            "expires_at": row[3],
+            "revoked": bool(row[4]),
+            "created_at": row[5],
+        }
+
+    def revoke_share_link(self, token_id, user_id=None):
+        with self._connect() as conn:
+            if user_id is not None:
+                cur = conn.execute(
+                    "UPDATE share_links SET revoked = 1 WHERE token_id = ? AND user_id = ?",
+                    (token_id, int(user_id)),
+                )
+            else:
+                cur = conn.execute(
+                    "UPDATE share_links SET revoked = 1 WHERE token_id = ?",
+                    (token_id,),
+                )
+            return cur.rowcount > 0
