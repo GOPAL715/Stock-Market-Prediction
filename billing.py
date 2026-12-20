@@ -44,7 +44,7 @@ def verify_stripe_signature(payload_bytes, sig_header, webhook_secret,
     current = time.time() if now is None else float(now)
     if tolerance_s is not None and abs(current - ts_val) > float(tolerance_s):
         return False
-    signed = f"{ts}.".encode("utf-8") + payload_bytes
+    signed = f"{ts}.".encode() + payload_bytes
     expected = hmac.new(webhook_secret.encode("utf-8"), signed, hashlib.sha256).hexdigest()
     return any(hmac.compare_digest(s, expected) for s in sigs)
 

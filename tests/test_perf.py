@@ -32,6 +32,7 @@ class PerformanceTests(unittest.TestCase):
 class StocksCacheTests(unittest.TestCase):
     def test_list_endpoint_reuses_cached_base_rows(self):
         import tempfile
+
         from app import create_app
         from market import MarketEngine
         tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)

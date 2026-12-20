@@ -18,7 +18,6 @@ import csv
 import io
 import math
 import re
-import statistics
 
 from prediction import HORIZONS, predict_symbol, widening_factor
 
@@ -671,7 +670,8 @@ def market_breadth(engine, symbols=None):
         if r is not None:
             rsis.append(r)
     n = len(symbols) or 1
-    pct = lambda k: round(k / n * 100, 1)
+    def pct(k):
+        return round(k / n * 100, 1)
     return {
         "symbols": len(symbols),
         "pct_above_sma50": pct(above50),
@@ -734,7 +734,6 @@ def portfolio_risk(engine, holdings):
     """Reconstruct each currency group's daily value from current quantities
     (constant-qty approximation) and compute return/vol/drawdown/beta vs an
     equal-weight country basket."""
-    import statistics as _stats
 
     groups = {}
     for h in holdings:
@@ -809,9 +808,14 @@ def portfolio_backtest(engine, holdings, fast=20, slow=50, fee_pct=0.1,
     OHLC-precision runner (next-open fills, intrabar SL/TP/trailing,
     limit entries, per-share commission) at equal weight and aligns
     the equity curves (forward-filled on the union of dates)."""
-    from backtest import (bollinger_breakout, custom_strategy,
-                          custom_strategy_ohlc, macd_strategy,
-                          rsi_mean_reversion, sma_crossover)
+    from backtest import (
+        bollinger_breakout,
+        custom_strategy,
+        custom_strategy_ohlc,
+        macd_strategy,
+        rsi_mean_reversion,
+        sma_crossover,
+    )
 
     if exec_mode == "open" and strategy == "custom":
         groups = {}
@@ -845,7 +849,7 @@ def portfolio_backtest(engine, holdings, fast=20, slow=50, fee_pct=0.1,
             curves = [{p["date"]: p["value"] for p in r["equity"]} for _, r in per]
             bh_curves = [{p["date"]: p["buyhold"] for p in r["equity"]} for _, r in per]
 
-            def _aligned(maps):
+            def _aligned(maps, dates=dates):
                 vals, last = [], [0.0] * len(maps)
                 for d in dates:
                     for i, m in enumerate(maps):
@@ -1097,7 +1101,6 @@ def dividend_income(holdings, dividends_data, fund_data):
 def diversification_benefit(engine, holdings):
     """Per currency: average pairwise correlation among holdings and the
     volatility benefit vs the weighted average of individual volatilities."""
-    import statistics as _stats
 
     groups = {}
     for h in holdings:
@@ -1126,7 +1129,7 @@ def diversification_benefit(engine, holdings):
             port_vol = round(_pstdev(rets) * math.sqrt(252) * 100, 2)
             total_value = sum(r["value"] for r in rows) or 1.0
             wavg_vol = 0.0
-            for r, (q, m) in zip(rows, maps):
+            for r, (_q, m) in zip(rows, maps):
                 cs = [m[d] for d in common]
                 indiv = [_pstdev([cs[i] / cs[i - 1] - 1
                                         for i in range(1, len(cs))]) * math.sqrt(252) * 100]
@@ -1148,8 +1151,7 @@ def portfolio_optimize(engine, holdings, fee_pct=0.1, strategy="sma",
                        slippage_pct=0.0, sort_by="return"):
     """Split-half grid search per currency group on reconstructed
     constant-quantity portfolio value series."""
-    from backtest import (optimize_bollinger, optimize_macd, optimize_rsi,
-                          optimize_sma)
+    from backtest import optimize_bollinger, optimize_macd, optimize_rsi, optimize_sma
 
     optimizers = {"sma": optimize_sma, "rsi": optimize_rsi,
                   "macd": optimize_macd, "bollinger": optimize_bollinger}
@@ -1331,7 +1333,7 @@ def portfolio_mean_variance(engine, holdings, samples=4000, seed=7):
                 row.append(sum((a - mx) * (b - my) for a, b in zip(xi, xj)) / len(xi) * 252)
             cov.append(row)
 
-        def metrics(w):
+        def metrics(w, mus=mus, cov=cov, symbols=symbols):
             ret = sum(wi * mu for wi, mu in zip(w, mus))
             var = sum(w[i] * w[j] * cov[i][j]
                       for i in range(len(w)) for j in range(len(w)))
@@ -1422,7 +1424,6 @@ def multi_timeframe(engine, symbol):
 def trending_news(news_data, engine, days=7, top_n=10):
     """Rank symbols by recent headline count (then avg sentiment)."""
     from datetime import datetime as _dt
-    from datetime import timedelta as _td
 
     today = _dt.now().date()
     rows = []
@@ -1478,7 +1479,7 @@ def parse_broker_csv(text):
         raise ValueError("CSV must include symbol, qty and avg price columns")
     rows = []
     for raw in reader:
-        def _f(col):
+        def _f(col, raw=raw):
             try:
                 return float(str(raw.get(col) or "").replace(",", ""))
             except ValueError:

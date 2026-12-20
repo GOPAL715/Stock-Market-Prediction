@@ -70,8 +70,12 @@ class TestRealMode(unittest.TestCase):
         self.assertEqual((o, h, l, c), (49.5, 50.5, 49.0, 50.0))
 
     def test_bhavcopy_parsers_and_import(self):
-        from realdata import (PriceCache, import_bhavcopy, parse_bhavcopy_csv,
-                              parse_bse_bhavcopy_csv)
+        from realdata import (
+            PriceCache,
+            import_bhavcopy,
+            parse_bhavcopy_csv,
+            parse_bse_bhavcopy_csv,
+        )
 
         nse_csv = (
             "SYMBOL,SERIES,DATE1,PREVCLOSE,OPEN,HIGH,LOW,CLOSE,LAST,"

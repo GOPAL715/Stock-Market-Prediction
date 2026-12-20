@@ -5,8 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from warehouse import (cleanup_exports, export_csv_stream, export_query,
-                       write_manifest)
+from warehouse import cleanup_exports, export_csv_stream, export_query, write_manifest
 
 
 class WarehouseExportTests(unittest.TestCase):

@@ -19,7 +19,18 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -r requirements.txt
+      - name: Install test and quality tools
+        run: pip install -r requirements.txt ruff==0.17.8 coverage==7.18.0
+
+      - name: Ruff (E, F, I, UP, B)
+        run: ruff check .
+
+      - name: JavaScript syntax
+        shell: bash
+        run: |
+          for file in static/js/*.js; do
+            node --check "$file"
+          done
 
       # Fast offline suites only. The universe-wide tests (digest/screener/
       # predictions across 3,100+ symbols) are slow cold and live in the
@@ -27,7 +38,7 @@ jobs:
       # runs offline in a few seconds.
       - name: Fast test suites
         run: >
-          python -m unittest
+          coverage run -m unittest
           tests.test_alerts
           tests.test_api_docs
           tests.test_api_keys
@@ -54,3 +65,6 @@ jobs:
 
       - name: Smoke test (offline simulated market)
         run: python scripts/smoke.py
+
+      - name: Coverage report
+        run: coverage report --fail-under=30

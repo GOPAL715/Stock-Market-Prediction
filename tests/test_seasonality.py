@@ -1,8 +1,12 @@
 import random
 import unittest
 
-from seasonality import (DEFAULT_SEED, analyze_seasonality, daily_returns,
-                         permutation_test)
+from seasonality import (
+    DEFAULT_SEED,
+    analyze_seasonality,
+    daily_returns,
+    permutation_test,
+)
 
 
 def _walk(seed=42, years=8):

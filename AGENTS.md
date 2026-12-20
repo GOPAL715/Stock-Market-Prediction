@@ -95,6 +95,10 @@ python -m unittest tests.test_prediction
 python scripts/smoke.py
 ~~~
 
+The same workflow runs `ruff check .` using `.ruff.toml`, checks every
+`static/js/*.js` file with `node --check`, and runs the fast suite under
+`coverage` with a 30% minimum report threshold.
+
 Entry points:
 
 - python app.py — development server on port 5000;

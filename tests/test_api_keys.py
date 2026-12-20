@@ -14,7 +14,7 @@ class TestApiKeys(unittest.TestCase):
         self.alice.post("/register", data={"username": "alice", "password": "password123"})
         self.alice.post("/api/portfolio", json={"symbol": "AAPL", "qty": 2, "buy_price": 100})
 
-    def make_key(self, client=self.alice if False else None, name="k1"):
+    def make_key(self, client=None, name="k1"):
         client = client or self.alice
         return client.post("/api/account/api-keys", json={"name": name}).get_json()
 

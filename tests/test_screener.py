@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+import urllib.parse as _up
 from datetime import date, timedelta
 
 from app import create_app
@@ -494,8 +495,8 @@ class TestScreenerApi(unittest.TestCase):
                             auth_required=False,
                             fundamentals_fetcher=fake_fund).test_client()
         client.post("/api/fundamentals/refresh?market=US")
-        q = lambda dsl: client.get(f"/api/screener?market=US&dsl={dsl}").get_json()
-        import urllib.parse as _up
+        def q(dsl):
+            return client.get(f"/api/screener?market=US&dsl={dsl}").get_json()
         got = q(_up.quote("return_on_equity_pct > 50"))
         self.assertEqual({r["symbol"] for r in got["results"]}, {"AAPL", "NVDA"})
         got = q(_up.quote("return_on_equity_pct > 50 AND debt_to_equity < 40"))
