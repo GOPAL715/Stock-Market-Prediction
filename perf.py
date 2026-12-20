@@ -25,6 +25,16 @@ class TTLCache:
             self._data.pop(next(iter(self._data)))
         self._data[key] = (val, t + self.ttl_s)
 
+    def invalidate(self, key=None):
+        """Drop one key, or everything when key is None."""
+        if key is None:
+            self._data.clear()
+        else:
+            self._data.pop(key, None)
+
+    def __len__(self):
+        return len(self._data)
+
 
 def trim_payload(obj, fields):
     """Return a dict containing only the requested fields."""

@@ -58,6 +58,7 @@ from fundamentals import (FundamentalsCache, fetch_dividends as _fetch_dividends
                           fetch_institutional_holders as _fetch_holders_yahoo,
                           fetch_options_summary as _fetch_options_yahoo)
 from market import MarketEngine
+from perf import TTLCache
 from realdata import INDEX_OPTIONS
 import prediction as _prediction_mod
 from planner import required_sip, sip_projection
@@ -1719,19 +1720,27 @@ def create_app(db_path=None, market=None, start_live=True,
                        cached_symbols=cache.count_symbols() if cache else 0,
                        prediction_logs=store.prediction_log_count())
 
+    _stocks_cache = TTLCache(maxsize=64, ttl_s=3.0)
+
     @app.get("/api/stocks")
     def api_stocks():
-        rows = market.list_all(
-            query=request.args.get("q", ""),
-            sort=request.args.get("sort", "change_pct"),
-            order=request.args.get("order", "desc"),
-            market=request.args.get("market", "ALL"),
-        )
+        query = request.args.get("q", "")
+        sort = request.args.get("sort", "change_pct")
+        order = request.args.get("order", "desc")
+        market_filter = request.args.get("market", "ALL")
+        key = (query, sort, order, market_filter)
+        rows = _stocks_cache.get(key)
+        if rows is None:
+            rows = market.list_all(query=query, sort=sort, order=order,
+                                   market=market_filter)
+            _stocks_cache.set(key, rows)
         watched = set(store.watchlist(current_user_id()))
-        for row in rows:
-            row["watched"] = row["symbol"] in watched
-            row["atm_iv_pct"] = (options_data.get(row["symbol"]) or {}).get("atm_iv_pct")
-        return jsonify(rows)
+        # Copy: per-user fields must never leak into the shared cache.
+        return jsonify([{
+            **row,
+            "watched": row["symbol"] in watched,
+            "atm_iv_pct": (options_data.get(row["symbol"]) or {}).get("atm_iv_pct"),
+        } for row in rows])
 
     @app.get("/api/stocks/<symbol>")
     def api_stock(symbol):

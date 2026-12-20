@@ -15,6 +15,13 @@ Claim an issue by commenting "I am working on this"; the `claim` workflow
 assigns you. Every model change requires an A/B experiment with a recorded
 verdict before it ships. Coding agents must read [AGENTS.md](AGENTS.md) first.
 
+## Release v1.56
+
+Performance pass: a bounded TTL cache for the `/api/stocks` list (per-user
+fields are applied after the cache so they never leak), additive indexes for
+hot prediction/trade/alert/audit queries, and a reproducible benchmark script
+(list p50 14.6ms -> 1.8ms on 3,212 rows).
+
 ## Release v1.55
 
 v1.55 adds parameterised custom strategies: shorthand indicators with defaults
