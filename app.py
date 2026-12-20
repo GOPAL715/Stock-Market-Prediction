@@ -59,6 +59,8 @@ from fundamentals import (FundamentalsCache, fetch_dividends as _fetch_dividends
                           fetch_insider_transactions as _fetch_insider_yahoo,
                           fetch_institutional_holders as _fetch_holders_yahoo,
                           fetch_options_summary as _fetch_options_yahoo)
+from narratives import (build_facts, generate_narrative_result,
+                        is_llm_enabled, local_model_adapter)
 from market import MarketEngine
 from realdata import INDEX_OPTIONS
 import prediction as _prediction_mod
@@ -239,6 +241,8 @@ def create_app(db_path=None, market=None, start_live=True,
     fundamentals_cache = FundamentalsCache(db_path)
     fund_data = fundamentals_cache.load_all()
     app.config["FUNDAMENTALS"] = fund_data
+    app.config["LLM_NARRATIVES_ENABLED"] = is_llm_enabled()
+    app.config["NARRATIVE_ADAPTER"] = local_model_adapter
     earnings_data = fundamentals_cache.load_all_earnings()
     app.config["EARNINGS"] = earnings_data
     earnings_histories_data = fundamentals_cache.load_all_earnings_history()
@@ -1875,6 +1879,29 @@ def create_app(db_path=None, market=None, start_live=True,
         payload = {**payload, "selected_horizon_days": horizon,
                    "selected_signal": payload["signals"][str(horizon)]}
         return jsonify(payload)
+
+    @app.get("/api/stocks/<symbol>/narrative")
+    def api_stock_narrative(symbol):
+        sym = symbol.upper()
+        if not market.has(sym):
+            return jsonify(error="Unknown symbol"), 404
+        try:
+            horizon = int(request.args.get("horizon", 30))
+        except ValueError:
+            horizon = None
+        if horizon not in HORIZONS:
+            return jsonify(error=f"horizon must be one of {list(HORIZONS)}"), 400
+        try:
+            payload = get_prediction(sym)
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 422
+        facts = build_facts(payload, fundamentals=fund_data.get(sym),
+                            horizon_days=horizon)
+        result = generate_narrative_result(
+            facts,
+            enabled=app.config.get("LLM_NARRATIVES_ENABLED"),
+            adapter=app.config.get("NARRATIVE_ADAPTER"))
+        return jsonify(symbol=sym, horizon_days=horizon, facts=facts, **result)
 
     def parse_market_horizon():
         """(market_filter, horizon, error_response_or_None) from query args."""
@@ -4782,6 +4809,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Market", "GET", "/api/health", "Mode, real/simulated/cached symbol counts"),
         ("Market", "GET", "/api/stocks?q=&sort=&order=&market=", "All quotes (market=ALL|US|IN)"),
         ("Market", "GET", "/api/stocks/<symbol>", "Single quote incl. data source"),
+        ("Predictions", "GET", "/api/stocks/<symbol>/narrative?horizon=", "Grounded forecast narrative (local LLM opt-in, template fallback)"),
         ("Market", "GET", "/api/stocks/<symbol>/history?range=&format=&agg=", "Close or OHLC series (agg=week|month)"),
         ("Market", "GET", "/api/indices", "Headline indices + USD/INR (cached 5m)"),
         ("Market", "GET", "/api/market-flows?days=", "FII/DII daily net flows (cached 5m)"),
