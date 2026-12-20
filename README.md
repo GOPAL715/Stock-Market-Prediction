@@ -17,15 +17,13 @@ verdict before it ships. Coding agents must read [AGENTS.md](AGENTS.md) first.
 
 ## Release v1.56
 
-v1.56 adds scheduled, deterministic screener digests: the `screener_digest`
-background job (registered on the durable job queue) takes `market`, `filters`,
-`top_n` and `channel`, writes a stable-column CSV artifact under
-`STOCK_DIGEST_DIR` (default `backups/`), is idempotent per day (a repeat run
-for the same date skips without duplicating the file), and runs once per day
-from the scheduler tick. Last digest status is visible through the existing
-`/api/jobs` and `/api/jobs/<id>` endpoints; failures are recorded in the job's
-`error` field. `STOCK_DIGEST_MARKET` / `STOCK_DIGEST_FILTERS` can configure
-the scheduled run.
+Shareable strategy JSON: the stock-page backtest toolbar can export a custom
+strategy (DSL, params, config) as a versioned `strategy-v1` document and import
+one back into the form; unknown schema versions are rejected.
+
+OHLC backtest realism: margin requirement per position (with entries blocked
+when free margin is insufficient), annual borrow cost on short positions, and
+gap-through stop/take-profit fills, all exposed in the backtest toolbar.
 
 ## Release v1.55
 

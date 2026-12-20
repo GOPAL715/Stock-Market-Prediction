@@ -316,3 +316,6 @@ window.addEventListener("stocktick", load);
 setInterval(loadDigest, 60000);
 setInterval(loadBreadth, 300000);
 setInterval(loadIndices, 300000);
+
+// Bottom-sheet toggle and the PWA install prompt live in templates/base.html
+// so every page gets the same implementation (3.1).

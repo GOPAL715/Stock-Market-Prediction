@@ -84,6 +84,11 @@
   <span id="optMsg" class="muted"></span>
 </div>
 <div id="optionsPanel"><p class="muted">Loading chain…</p></div>
+<div id="oiHistoryWrap" hidden>
+  <h3>Open-interest history (per-strike, PCR and max pain)</h3>
+  <p class="muted" id="oiHistoryMeta"></p>
+  <table class="stocks" id="oiHistoryTable"></table>
+</div>
 <div id="ivHistoryWrap" hidden>
   <h3>ATM IV history (vs realized vol)</h3>
   <canvas id="ivChart" width="1000" height="180" role="img" aria-label="Implied volatility history chart"></canvas>
@@ -149,6 +154,8 @@
   <label>Trailing % <input name="trail" type="number" step="any" min="0" max="99" placeholder="OHLC only"></label>
   <label>Limit entry % <input name="limit" type="number" step="any" min="0" max="99" placeholder="OHLC only"></label>
   <label>Comm/share <input name="cps" type="number" step="any" min="0" placeholder="OHLC only"></label>
+  <label>Margin % <input name="margin" type="number" step="any" min="1" max="100" value="100" title="OHLC only: margin requirement per position (100 = cash)"></label>
+  <label>Borrow %/yr <input name="borrow" type="number" step="any" min="0" placeholder="OHLC only"></label>
   <label>Optimizer ranks by <select name="optSort">
     <option value="return">Train return</option>
     <option value="sharpe">Train Sharpe</option>
@@ -162,6 +169,10 @@
   <button type="button" id="saveBacktestBtn">Save run</button>
   <button type="button" id="btShareBtn">Copy share link</button>
   <span id="btShareMsg" class="muted"></span>
+  <button type="button" id="stratExportBtn">Export strategy JSON</button>
+  <button type="button" id="stratImportBtn">Import strategy JSON</button>
+  <input type="file" id="stratImportFile" accept=".json,application/json" hidden>
+  <span id="stratMsg" class="muted"></span>
   <label>Import run <input type="file" id="btImportFile" accept=".json,application/json"></label>
   <span id="btImportMsg" class="muted"></span>
   <label>Intraday <select id="intraInterval">
