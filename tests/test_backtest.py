@@ -945,5 +945,60 @@ class ShareableStrategyJsonTests(unittest.TestCase):
         self.assertIn("schema_version", resp_bad.get_json()["error"])
 
 
+class ExecutionRealismTests(unittest.TestCase):
+    def test_gap_through_stop_fills_at_open(self):
+        # Bar 0: signal buy; Bar 1: open=100, close=100 (entry at 100);
+        # Bar 2: open=80 (gaps below 95 stop), close=80 -> fills at 80 (-20%).
+        ohlc = [
+            ("2024-01-01", 100.0, 100.0, 100.0, 100.0),
+            ("2024-01-02", 100.0, 101.0, 99.0, 100.0),
+            ("2024-01-03", 80.0, 82.0, 79.0, 80.0),
+            ("2024-01-04", 80.0, 81.0, 79.0, 80.0),
+        ]
+        sig = lambda i, in_pos: "buy" if i == 0 else None
+        res = backtest._simulate_ohlc(
+            ohlc, sig, start=0, fee_pct=0.0, initial=100.0, stop_loss_pct=5.0
+        )
+        self.assertEqual(res["trades"][-1]["price"], 80.0)
+        self.assertEqual(res["trades"][-1]["reason"], "stop_loss")
+        self.assertAlmostEqual(res["total_return_pct"], -20.0, places=2)
+
+    def test_bracket_oco_cancellation(self):
+        ohlc = [
+            ("2024-01-01", 100.0, 100.0, 100.0, 100.0),
+            ("2024-01-02", 100.0, 102.0, 99.0, 100.0),
+            ("2024-01-03", 100.0, 112.0, 99.0, 110.0),
+            ("2024-01-04", 110.0, 110.0, 110.0, 110.0),
+        ]
+        sig = lambda i, in_pos: "buy" if i == 0 else None
+        res = backtest._simulate_ohlc(
+            ohlc, sig, start=0, fee_pct=0.0, initial=100.0,
+            stop_loss_pct=5.0, take_profit_pct=10.0,
+        )
+        self.assertEqual(res["oco_cancellations"], 1)
+        self.assertEqual(res["trades"][-1]["reason"], "take_profit")
+        self.assertAlmostEqual(res["total_return_pct"], 10.0, places=2)
+
+    def test_short_borrow_accrual(self):
+        # Short 1 share at 100 on bar 1, hold for 10 bars at 100 with 25.2% annual borrow
+        # Daily borrow = 100 * (0.252 / 252) = 0.10 per bar -> 10 bars = 1.00
+        ohlc = [(f"2024-01-{i+1:02d}", 100.0, 100.0, 100.0, 100.0) for i in range(11)]
+        sig = lambda i, in_pos: "sell" if i == 0 else None
+        res = backtest._simulate_ohlc(
+            ohlc, sig, start=0, fee_pct=0.0, initial=100.0,
+            allow_short=True, borrow_rate_annual_pct=25.2,
+        )
+        self.assertAlmostEqual(res["borrow_cost"], 1.0, places=2)
+
+    def test_margin_used_and_blocked(self):
+        ohlc = [(f"2024-01-{i+1:02d}", 100.0, 100.0, 100.0, 100.0) for i in range(4)]
+        sig = lambda i, in_pos: "buy" if i == 0 else None
+        res = backtest._simulate_ohlc(
+            ohlc, sig, start=0, fee_pct=0.0, initial=100.0, margin_pct=50.0
+        )
+        self.assertAlmostEqual(res["margin_used"], 50.0, places=2)
+        self.assertEqual(res["margin_blocked"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()
