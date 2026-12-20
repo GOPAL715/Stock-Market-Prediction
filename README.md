@@ -15,6 +15,14 @@ Claim an issue by commenting "I am working on this"; the `claim` workflow
 assigns you. Every model change requires an A/B experiment with a recorded
 verdict before it ships. Coding agents must read [AGENTS.md](AGENTS.md) first.
 
+## Release v1.56
+
+Horizontal scaling: a queue-adapter contract with an in-memory default and an
+optional Redis implementation (`STOCK_QUEUE_URL`), plus read-replica routing
+(`STOCK_REPLICA_URL`) with round-robin reads, failure cooldown and primary
+failover. The single-node path is unchanged, and a concurrency test verifies
+no jobs are lost under parallel producers.
+
 ## Release v1.55
 
 v1.55 adds parameterised custom strategies: shorthand indicators with defaults
@@ -236,6 +244,8 @@ price history/forecasts/backfill are shared. Passwords use PBKDF2-HMAC.
 |---|---|
 | `STOCK_SECRET_KEY` | Session signing key — **set a long random value in production** |
 | `STOCK_MARKET_MODE` | `simulated` \| `auto` \| `real` (script default: `auto`) |
+| `STOCK_QUEUE_URL` | Optional `redis://...` URL for an external job queue (default in-process) |
+| `STOCK_REPLICA_URL` | Optional read-replica database URL (falls back to primary) |
 
 Security headers (CSP `default-src 'self'`, `nosniff`, `DENY` framing,
 same-origin referrer) are sent on every response.

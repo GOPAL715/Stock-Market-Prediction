@@ -213,6 +213,12 @@ def create_app(db_path=None, market=None, start_live=True,
     store = Store(db_path)
     app.config["MARKET"] = market
     app.config["STORE"] = store
+    _replica_url = os.environ.get("STOCK_REPLICA_URL", "").strip()
+    if _replica_url:
+        try:  # read-only routing with failover; default single-node unchanged
+            store.configure_read_replica(_replica_url)
+        except Exception:
+            pass
 
     from jobs import JobQueue
 
@@ -221,7 +227,10 @@ def create_app(db_path=None, market=None, start_live=True,
         _n_workers = int(os.environ.get("STOCK_WORKER_THREADS", _n_workers))
     except ValueError:
         pass
-    job_queue = JobQueue(store, workers=_n_workers if start_live else 0)
+    from scale import get_queue_adapter
+    _queue_adapter = get_queue_adapter()
+    job_queue = JobQueue(store, workers=_n_workers if start_live else 0,
+                         queue_adapter=_queue_adapter if _queue_adapter.external else None)
     job_queue.register("ping", lambda payload, progress: {"pong": True, **(payload or {})})
     app.config["JOB_QUEUE"] = job_queue
     if start_live:

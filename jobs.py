@@ -11,11 +11,14 @@ import threading
 
 
 class JobQueue:
-    def __init__(self, store, workers=0):
+    def __init__(self, store, workers=0, queue_adapter=None):
         self.store = store
         self.handlers = {}
         self._q = _queue.Queue()
         self._threads = []
+        # External adapter (e.g. Redis) for multi-process workers; the default
+        # in-process queue is unchanged when no adapter is supplied.
+        self.adapter = queue_adapter
         self.workers = max(0, int(workers or 0))
 
     def register(self, kind, fn):
@@ -31,6 +34,12 @@ class JobQueue:
 
     def _loop(self):
         while True:
+            if self.adapter is not None:
+                job_id = self.adapter.pop(timeout=1.0)
+                if job_id is None:
+                    continue
+                self._run(job_id)
+                continue
             job_id = self._q.get()
             try:
                 self._run(job_id)
@@ -41,6 +50,9 @@ class JobQueue:
         if kind not in self.handlers:
             raise ValueError(f"unknown job kind: {kind}")
         row = self.store.create_job(user_id, kind, payload or {})
+        if self.adapter is not None and self._threads:
+            self.adapter.push(row["id"])
+            return self.store.job(row["id"])
         if self._threads:
             self._q.put(row["id"])
             return self.store.job(row["id"])
