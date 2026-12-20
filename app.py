@@ -287,6 +287,43 @@ def create_app(db_path=None, market=None, start_live=True,
     job_queue = JobQueue(store, workers=_n_workers if start_live else 0,
                          metrics=metrics)
     job_queue.register("ping", lambda payload, progress: {"pong": True, **(payload or {})})
+
+    def _warehouse_export_job(payload, progress):
+        from warehouse import (EXPORT_SCHEMAS, cleanup_exports, export_query,
+                               write_manifest)
+        payload = payload or {}
+        out_dir = Path(payload.get("out_dir")
+                       or app.config.get("WAREHOUSE_DIR")
+                       or os.environ.get("STOCK_WAREHOUSE_DIR", "backups/warehouse"))
+        sources = {
+            "prices": ("SELECT symbol, date, open, high, low, close, volume "
+                       "FROM price_history ORDER BY symbol, date", ()),
+            "predictions": ("SELECT id, symbol, as_of_date, horizon_days, base_price, "
+                            "predicted_price, signal, confidence, source "
+                            "FROM prediction_log ORDER BY id", ()),
+            "trades": ("SELECT id, symbol, side, qty, price, source, created_at "
+                       "FROM paper_trades ORDER BY id", ()),
+        }
+        kinds = [k for k in (payload.get("kinds") or list(EXPORT_SCHEMAS))
+                 if k in sources]
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        results = {}
+        for i, kind in enumerate(kinds):
+            sql, params = sources[kind]
+            path = Path(out_dir) / f"{kind}-{stamp}.csv"
+            try:
+                with store._connect() as conn:
+                    info = export_query(conn, sql, params, path,
+                                        EXPORT_SCHEMAS[kind])
+                results[kind] = write_manifest(out_dir, kind, info)
+            except Exception as exc:  # one unavailable source never kills the job
+                results[kind] = {"error": str(exc)}
+            progress(i + 1, len(kinds))
+        results["cleanup_removed"] = cleanup_exports(
+            out_dir, keep=int(payload.get("keep", 5)))
+        return results
+
+    job_queue.register("warehouse_export", _warehouse_export_job)
     app.config["JOB_QUEUE"] = job_queue
     if start_live:
         job_queue.start()
