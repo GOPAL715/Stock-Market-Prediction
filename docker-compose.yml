@@ -1,20 +1,24 @@
 services:
   stock-tracker:
     build: .
+    image: stock-market:latest
     ports:
       - "5000:5000"
     environment:
       # REQUIRED in production: long random session-signing key.
       STOCK_SECRET_KEY: "${STOCK_SECRET_KEY:?set STOCK_SECRET_KEY in your shell/env file}"
-      STOCK_MARKET_MODE: "auto"
+      STOCK_MARKET_MODE: "${STOCK_MARKET_MODE:-auto}"
       STOCK_DB_PATH: "/data/stock.db"
+      STOCK_WORKER_THREADS: "${STOCK_WORKER_THREADS:-2}"
+      STOCK_BACKUP_DIR: "/data/backups"
     volumes:
       - stock-data:/data
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/api/health')"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/api/health', timeout=3)"]
       interval: 30s
       timeout: 5s
+      start_period: 20s
       retries: 3
 
 volumes:
