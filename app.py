@@ -5335,7 +5335,7 @@ def create_app(db_path=None, market=None, start_live=True,
         if not 1 <= days <= 365:
             return jsonify(error="days must be between 1 and 365"), 400
         expiry = request.args.get("expiry") or None
-        return jsonify(fund_store.oi_history(sym, days=days, expiry=expiry))
+        return jsonify(fundamentals_cache.oi_history(sym, days=days, expiry=expiry))
 
     @app.post("/api/options/refresh-all")
     def api_options_refresh_all():

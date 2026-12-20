@@ -1137,6 +1137,32 @@ function drawIvSurface(canvas, surface) {
   });
 }
 
+async function loadOiHistory(expiry) {
+  const wrap = document.querySelector("#oiHistoryWrap");
+  if (!wrap) return;
+  try {
+    const q = new URLSearchParams({ symbol, days: "90" });
+    if (expiry) q.set("expiry", expiry);
+    const res = await fetch(`/api/options/oi-history?${q.toString()}`);
+    if (!res.ok) { wrap.hidden = true; return; }
+    const d = await res.json();
+    const snaps = d.snapshots || [];
+    if (!snaps.length) { wrap.hidden = true; return; }
+    wrap.hidden = false;
+    const last = snaps[snaps.length - 1];
+    document.querySelector("#oiHistoryMeta").textContent =
+      `${snaps.length} snapshot(s) - expiry ${d.expiry || "?"} - latest PCR ${last.pcr ?? "-"} - max pain ${last.max_pain ?? "-"}`;
+    const strikes = d.strikes || [];
+    const cell = (s, k) => (s.by_strike?.[String(k)]?.[k] ?? 0).toLocaleString();
+    const head = `<thead><tr><th>Strike</th>${snaps.map((s) =>
+      `<th>${String(s.fetched_at || "").slice(0, 16)}<br>P/C ${s.pcr ?? "-"}</th>`).join("")}</tr></thead>`;
+    const rows = strikes.map((k) =>
+      `<tr><td><strong>${k}</strong></td>${snaps.map((s) =>
+        `<td>C ${cell(s, "call")} / P ${cell(s, "put")}</td>`).join("")}</tr>`).join("");
+    document.querySelector("#oiHistoryTable").innerHTML = `${head}<tbody>${rows}</tbody>`;
+  } catch { wrap.hidden = true; }
+}
+
 async function loadIvSurface() {
   try {
     const d = await (await fetch(`/api/stocks/${symbol}/options/iv-surface?expiries=3`)).json();
@@ -1225,6 +1251,7 @@ async function loadOptionsChain(expiry) {
       <canvas id="ivSkew" width="1000" height="160" role="img" aria-label="IV skew chart" hidden></canvas>`;
     drawIvSkew(chain);
     loadIvSurface();
+    loadOiHistory(chain.expiry);
   } catch { panel.innerHTML = `<p class="muted">Options chain unavailable.</p>`; }
 }
 document.querySelector("#ivRefreshBtn").addEventListener("click", async () => {
