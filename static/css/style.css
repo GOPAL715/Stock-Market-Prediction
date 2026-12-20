@@ -61,3 +61,32 @@ table.stocks th:nth-child(3), table.stocks td:nth-child(3) { text-align: left; }
   header, footer, .no-print { display: none; }
   body { background: #fff; color: #111; }
 }
+
+/* Mobile & touch UX pass (3.1) */
+.bottom-sheet { display: none; }
+@media (max-width: 480px) {
+  .bottom-sheet {
+    display: block;
+    background: var(--panel, #161b22);
+    padding: 1rem;
+  }
+  button, .btn, input[type="submit"], select, .tab-btn, .nav-link {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .bottom-sheet {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    max-height: 80vh;
+    overflow-y: auto;
+    z-index: 1000;
+    border-radius: 16px 16px 0 0;
+    transform: translateY(100%);
+    transition: transform 0.25s ease-out;
+  }
+  .bottom-sheet.open {
+    transform: translateY(0);
+  }
+}
