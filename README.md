@@ -343,6 +343,11 @@ and idempotent, so an existing volume keeps its data. Back up first with
 python -m unittest discover -s tests -v
 ```
 
+The PR workflow also runs Ruff (`E`, `F`, `I`, `UP`, and `B` checks),
+`node --check` across every `static/js/*.js` file, and a fast-suite coverage
+report with a 30% minimum. The Ruff policy is defined in `.ruff.toml` so local
+and CI checks use the same rules.
+
 ## API
 
 | Endpoint | Description |

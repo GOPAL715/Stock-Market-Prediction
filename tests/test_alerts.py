@@ -1,7 +1,7 @@
 import tempfile
 import unittest
 
-from alerts import condition_met, distance_pct, enrich
+from alerts import condition_met, enrich
 from app import create_app
 from db import Store
 from market import MarketEngine

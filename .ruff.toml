@@ -1,0 +1,8 @@
+target-version = "py312"
+line-length = 120
+
+[lint]
+select = ["E", "F", "I", "UP", "B"]
+# Keep the existing legacy formatting policy explicit while enforcing the
+# correctness, import, modernization, and bugbear checks in CI.
+ignore = ["E501", "E702", "E741", "B905"]

@@ -3,7 +3,6 @@
 Uses pure numpy ridge regression (no hard scikit-learn dependency) to predict
 log(actual / pred_ensemble) from origin-only features.
 """
-import math
 import numpy as np
 
 from prediction import _log_returns, _mean, _pstdev

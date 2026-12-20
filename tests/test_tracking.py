@@ -4,7 +4,13 @@ import unittest
 from app import create_app
 from db import Store
 from market import MarketEngine
-from tracking import backfill, evaluate, interval_calibration, relative_accuracy
+from tracking import (
+    backfill,
+    evaluate,
+    interval_calibration,
+    paper_portfolio_risk,
+    relative_accuracy,
+)
 
 
 class TestTracking(unittest.TestCase):
@@ -254,9 +260,6 @@ class TestAccuracyApi(unittest.TestCase):
 
     def test_accuracy_page_loads(self):
         self.assertEqual(self.client.get("/accuracy").status_code, 200)
-
-
-from tracking import paper_portfolio_risk
 
 
 class PortfolioRiskTests(unittest.TestCase):

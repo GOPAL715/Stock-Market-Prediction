@@ -147,7 +147,7 @@ def fetch_fundamentals(symbol_currency):
                 market_cap = ticker.fast_info.market_cap
             except Exception:
                 market_cap = None
-        def _f(key):
+        def _f(key, info=info):
             v = info.get(key)
             return float(v) if v is not None else None
 
@@ -451,7 +451,7 @@ def fetch_shareholding(symbol_currency):
                     continue
                 q = str(entry.get("quarter") or entry.get("date") or "")[:10]
                 vals = entry.get("shareHolding") or entry.get("breakup") or entry
-                def _find(*keys):
+                def _find(*keys, vals=vals):
                     if isinstance(vals, dict):
                         for k in keys:
                             if k in vals:
@@ -603,8 +603,6 @@ def fetch_options_summary(symbol_currency):
             if not expiries:
                 continue
             expiry = expiries[0]
-            chain = ticker.option_chain(expiry)
-            calls, puts = chain.calls, chain.puts
             price = None
             try:
                 price = float(ticker.fast_info.last_price)
@@ -622,7 +620,7 @@ def fetch_options_summary(symbol_currency):
                     return (bid + ask) / 2
                 return float(row.get("lastPrice") or 0)
 
-            def _for_expiry(exp):
+            def _for_expiry(exp, ticker=ticker, price=price):
                 ch = ticker.option_chain(exp)
                 c_, p_ = ch.calls, ch.puts
                 ac = c_.iloc[(c_["strike"] - price).abs().argsort()[:1]]
@@ -681,7 +679,7 @@ def _norm_cdf(x):
     return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
 
 
-def black_scholes_greeks(spot, strike, days, sigma, is_call):
+def black_scholes_greeks_legacy(spot, strike, days, sigma, is_call):
     """Delta/gamma/theta(per day)/vega(per 1% vol) at r=0 using the
     contract's own implied volatility. None fields when inputs unusable
     (expired, or no IV quoted)."""
@@ -762,14 +760,14 @@ def fetch_options_chain(symbol_currency, expiry=None):
             except Exception:
                 days = 30
 
-            def _rows(df, is_call):
+            def _rows(df, is_call, price=price, days=days):
                 rows = []
                 for _, r in df.iterrows():
                     strike = float(r["strike"])
                     if abs(strike / price - 1) > 0.15:
                         continue
                     iv = float(r.get("impliedVolatility") or 0)
-                    greeks = black_scholes_greeks(price, strike, days, iv, is_call)
+                    greeks = black_scholes_greeks_legacy(price, strike, days, iv, is_call)
                     rows.append({
                         "strike": strike,
                         "bid": float(r.get("bid") or 0), "ask": float(r.get("ask") or 0),
@@ -1795,7 +1793,8 @@ def options_analytics(rows, spot, T, r=0.0, kind="call", iv_history=None):
               if strike and price else None)
         greeks = (black_scholes_greeks(spot, strike, T, r, iv, kind)
                   if iv is not None else None)
-        clean = lambda v, nd=4: (round(v, nd) if v is not None and math.isfinite(v) else None)
+        def clean(v, nd=4):
+            return round(v, nd) if v is not None and math.isfinite(v) else None
         out.append({
             "strike": strike,
             "mid_price": price,

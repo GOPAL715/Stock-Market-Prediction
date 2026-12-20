@@ -22,8 +22,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from market import MarketEngine  # noqa: E402
 from ml import RidgeResidualModel, extract_features  # noqa: E402
-from prediction import (HORIZONS, MAX_HORIZON, MODEL_NAMES,
-                        SHRINK_BY_BUCKET, _model_paths)  # noqa: E402
+from prediction import (
+    HORIZONS,
+    MAX_HORIZON,
+    MODEL_NAMES,
+    SHRINK_BY_BUCKET,  # noqa: E402
+    _model_paths,
+)
 
 MAX_SYMBOLS = 150
 
