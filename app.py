@@ -64,6 +64,7 @@ from fundamentals import (FundamentalsCache, fetch_dividends as _fetch_dividends
 from narratives import (build_facts, generate_narrative_result,
                         is_llm_enabled, local_model_adapter)
 from market import MarketEngine
+from tax import tax_report
 from security import RateLimiter, new_csrf_token, verify_csrf
 from observability import MetricsRegistry
 from seasonality import analyze_seasonality
@@ -5041,6 +5042,7 @@ def create_app(db_path=None, market=None, start_live=True,
     # -- API: self-hosted docs -------------------------------------------------------------
     ENDPOINTS = [
         ("Market", "GET", "/api/health", "Mode, real/simulated/cached symbol counts"),
+        ("Portfolio", "GET", "/api/paper-trades/tax?jurisdiction=", "FIFO realized gains: India STCG/LTCG by FY or US-style annual summary"),
         ("Market", "GET", "/metrics", "Process metrics: HTTP/job counters and timings (JSON)"),
         ("Market", "GET", "/api/stocks/<symbol>/seasonality?mode=&permutations=", "Significance+stability gated month/weekday seasonality (descriptive)"),
         ("Portfolio", "GET", "/api/paper-trades/stress?scenario=", "Beta/sector stress scenarios for the paper portfolio"),
@@ -6344,6 +6346,19 @@ def create_app(db_path=None, market=None, start_live=True,
         summary = paper_summary(trades, _paper_prices({t["symbol"] for t in trades}),
                                 corp_actions=_cas)
         return jsonify(trades=trades, **summary)
+
+    @app.get("/api/paper-trades/tax")
+    def api_paper_tax():
+        jurisdiction = (request.args.get("jurisdiction") or "IN").upper()
+        if jurisdiction not in {"IN", "US"}:
+            return jsonify(error="jurisdiction must be IN or US"), 400
+        trades = store.paper_trades(current_user_id())
+        corp = {}
+        for s in {t["symbol"] for t in trades}:
+            ca = fundamentals_cache.corp_actions(s)
+            if ca:
+                corp[s] = ca
+        return jsonify(**tax_report(trades, jurisdiction, corp_actions=corp))
 
     @app.get("/api/paper-trades/stress")
     def api_paper_stress():

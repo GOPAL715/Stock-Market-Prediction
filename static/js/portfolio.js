@@ -292,6 +292,26 @@ async function loadRisk() {
   } catch { /* risk is best-effort */ }
 }
 
+async function loadTaxReport() {
+  const panel = document.querySelector("#taxReportPanel");
+  if (!panel) return;
+  const jur = document.querySelector("#taxJurisdiction")?.value || "IN";
+  try {
+    const d = await (await fetch(`/api/paper-trades/tax?jurisdiction=${jur}`)).json();
+    if (d.error) { panel.innerHTML = `<p class="muted">${d.error}</p>`; return; }
+    const rows = Object.entries(d.by_period || {}).map(([period, b]) =>
+      `<tr><td>${period}</td><td>${jur === "IN" ? b.stcg : b.short_term}</td>
+       <td>${jur === "IN" ? b.ltcg : b.long_term}</td><td>${b.total_gain}</td></tr>`).join("");
+    panel.innerHTML = `<table class="stocks"><thead><tr>
+      <th>${d.period_label}</th><th>${jur === "IN" ? "STCG" : "Short-term"}</th>
+      <th>${jur === "IN" ? "LTCG" : "Long-term"}</th><th>Total</th></tr></thead>
+      <tbody>${rows || `<tr><td colspan="4" class="muted">No realized trades yet.</td></tr>`}</tbody></table>
+      ${(d.wash_sale_flagged || []).length ? `<p class="muted">Wash-sale flags: ${d.wash_sale_flagged.length} loss(es) repurchased within 30 days.</p>` : ""}
+      <p class="muted">${d.disclaimer}</p>`;
+  } catch { panel.innerHTML = `<p class="muted">Tax report unavailable.</p>`; }
+}
+document.querySelector("#taxJurisdiction")?.addEventListener("change", loadTaxReport);
+
 async function loadTax() {
   try {
     const d = await (await fetch("/api/portfolio/tax-buckets")).json();
@@ -493,6 +513,7 @@ loadPaper();
 loadPaperRisk();
 loadRisk();
 loadTax();
+loadTaxReport();
 loadDividendIncome();
 loadDiversification();
 loadHealth();
