@@ -3,9 +3,22 @@
 import json
 import os
 import sqlite3
+import threading
 import time
 from contextlib import contextmanager
 from datetime import date
+
+_AUDIT_LOCK = threading.Lock()
+
+
+def _content_hash(value):
+    """SHA-256 of a before/after value (dicts serialised canonically)."""
+    import hashlib
+    if value is None:
+        return ""
+    raw = value if isinstance(value, str) else json.dumps(
+        value, sort_keys=True, default=str)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 class _SlowQueryLoggingConnection:
@@ -164,6 +177,20 @@ CREATE TABLE IF NOT EXISTS audit_log (
     detail TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS audit_chain (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL DEFAULT 0,
+    actor TEXT NOT NULL,
+    action TEXT NOT NULL,
+    target TEXT NOT NULL DEFAULT '',
+    before_hash TEXT NOT NULL DEFAULT '',
+    after_hash TEXT NOT NULL DEFAULT '',
+    payload TEXT NOT NULL DEFAULT '{}',
+    prev_hash TEXT NOT NULL,
+    entry_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_audit_chain_user ON audit_chain (user_id, id);
 CREATE TABLE IF NOT EXISTS webhook_deliveries (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL DEFAULT 0,
@@ -1143,6 +1170,89 @@ class Store:
                 "SELECT id, action, detail, created_at FROM audit_log "
                 "WHERE user_id = ? ORDER BY id DESC LIMIT ?", (user_id, limit))]
 
+    # -- hash-chained append-only audit trail ----------------------------------
+    def audit_append(self, user_id, actor, action, target="", before=None,
+                     after=None, payload=None):
+        """Append a tamper-evident entry chained over the previous hash.
+
+        Serialised by a process lock; the chain is global (one row links to
+        the previous entry regardless of user), while reads are user-scoped.
+        """
+        import hashlib
+        entry = {
+            "user_id": int(user_id or 0),
+            "actor": str(actor or "user")[:120],
+            "action": str(action or "")[:120],
+            "target": str(target or "")[:200],
+            "before_hash": _content_hash(before),
+            "after_hash": _content_hash(after),
+            "payload": json.dumps(payload or {}, sort_keys=True, default=str),
+        }
+        with _AUDIT_LOCK:
+            with self._connect() as conn:
+                row = conn.execute(
+                    "SELECT entry_hash FROM audit_chain ORDER BY id DESC LIMIT 1"
+                ).fetchone()
+                prev = row[0] if row else "0" * 64
+                body = "|".join([prev, str(entry["user_id"]), entry["actor"],
+                                 entry["action"], entry["target"],
+                                 entry["before_hash"], entry["after_hash"],
+                                 entry["payload"]])
+                entry_hash = hashlib.sha256(body.encode("utf-8")).hexdigest()
+                cur = conn.execute(
+                    "INSERT INTO audit_chain (user_id, actor, action, target, "
+                    "before_hash, after_hash, payload, prev_hash, entry_hash) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (entry["user_id"], entry["actor"], entry["action"],
+                     entry["target"], entry["before_hash"], entry["after_hash"],
+                     entry["payload"], prev, entry_hash))
+                new_id = cur.lastrowid
+        return {"id": new_id, "entry_hash": entry_hash, "prev_hash": prev}
+
+    def audit_entries(self, user_id, action=None, before_id=None, limit=50):
+        """User-scoped page of audit entries (newest first) + next cursor."""
+        limit = max(1, min(200, int(limit)))
+        sql = ("SELECT id, actor, action, target, before_hash, after_hash, "
+               "payload, prev_hash, entry_hash, created_at FROM audit_chain "
+               "WHERE user_id = ?")
+        params = [int(user_id or 0)]
+        if action:
+            sql += " AND action = ?"
+            params.append(str(action))
+        if before_id:
+            sql += " AND id < ?"
+            params.append(int(before_id))
+        sql += " ORDER BY id DESC LIMIT ?"
+        params.append(limit + 1)
+        with self._connect() as conn:
+            rows = [dict(r) for r in conn.execute(sql, params)]
+        for r in rows:
+            try:
+                r["payload"] = json.loads(r["payload"])
+            except (TypeError, ValueError):
+                pass
+        return {"entries": rows[:limit],
+                "next_before_id": rows[limit - 1]["id"] if len(rows) > limit else None}
+
+    def verify_audit_chain(self):
+        """Verify the whole chain. Returns (ok, first_bad_id_or_None)."""
+        import hashlib
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id, user_id, actor, action, target, before_hash, "
+                "after_hash, payload, prev_hash, entry_hash FROM audit_chain "
+                "ORDER BY id ASC").fetchall()
+        expected_prev = "0" * 64
+        for row in rows:
+            if row["prev_hash"] != expected_prev:
+                return False, row["id"]
+            body = "|".join([row["prev_hash"], str(row["user_id"]), row["actor"],
+                             row["action"], row["target"], row["before_hash"],
+                             row["after_hash"], row["payload"]])
+            if hashlib.sha256(body.encode("utf-8")).hexdigest() != row["entry_hash"]:
+                return False, row["id"]
+            expected_prev = row["entry_hash"]
+        return True, None
     # -- outbound webhook deliveries -------------------------------------------
     _WEBHOOK_FIELDS = {"status", "attempts", "max_attempts", "next_attempt_at",
                        "last_status", "last_error", "updated_at", "delivered_at"}
