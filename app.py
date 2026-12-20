@@ -4015,8 +4015,22 @@ def create_app(db_path=None, market=None, start_live=True,
         raw_payload = body.get("payload")
         if not isinstance(raw_payload, dict):
             return jsonify(error="payload must be a JSON object"), 400
-        pii_keys = {"user_id", "email", "password", "password_hash", "token", "secret", "api_key"}
-        clean = {k: v for k, v in raw_payload.items() if str(k).lower() not in pii_keys}
+        pii_keys = {"user_id", "userid", "email", "password", "password_hash",
+                    "token", "access_token", "refresh_token", "secret", "api_key",
+                    "apikey", "owner", "user", "account", "session", "cookie"}
+
+        def strip_pii(obj):
+            if isinstance(obj, dict):
+                return {k: strip_pii(v) for k, v in obj.items()
+                        if str(k).lower().replace("-", "_") not in pii_keys}
+            if isinstance(obj, list):
+                return [strip_pii(v) for v in obj]
+            return obj
+
+        clean = strip_pii(raw_payload)
+        if not isinstance(clean, dict):
+            clean = {"value": clean}
+        clean["_schema"] = 1
         try:
             ttl_hours = int(body.get("ttl_hours", 24) or 24)
         except (TypeError, ValueError):
@@ -4027,7 +4041,12 @@ def create_app(db_path=None, market=None, start_live=True,
         sig = hmac.new(str(app.secret_key).encode("utf-8"), token_id.encode("utf-8"), hashlib.sha256).hexdigest()[:16]
         token = f"{token_id}.{sig}"
         store.create_share_link(token_id, current_user_id(), kind, clean, expires_at)
+        audit("share_create", f"{kind} {token_id}")
         return jsonify(token=token, token_id=token_id, url=f"/share/{token}", expires_at=expires_at), 201
+
+    @app.get("/api/share")
+    def api_share_list():
+        return jsonify(links=store.list_share_links(current_user_id()))
 
     @app.get("/share/<token>")
     def public_share_view(token):
@@ -4051,9 +4070,10 @@ def create_app(db_path=None, market=None, start_live=True,
 
     @app.delete("/api/share/<token_id>")
     def api_share_revoke(token_id):
-        ok = store.revoke_share_link(token_id)
+        ok = store.revoke_share_link(token_id, current_user_id())
         if not ok:
             return jsonify(error="Share link not found"), 404
+        audit("share_revoke", token_id)
         return jsonify(revoked=True, token_id=token_id)
 
     @app.get("/api/backtests")
@@ -4562,6 +4582,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Predictions", "GET", "/api/stocks/<symbol>/backtest/intraday?interval=&days=", "Strategy backtest on intraday bars"),
         ("Predictions", "POST", "/api/stocks/<symbol>/backtest/save", "Run and save a backtest"),
         ("Predictions", "POST", "/api/share", "Create an expiring HMAC-signed read-only share link"),
+        ("Predictions", "GET", "/api/share", "List your share links (revoked/expiry status)"),
         ("Predictions", "GET", "/share/<token>", "View a read-only shared snapshot (403 tampered, 410 expired/revoked)"),
         ("Predictions", "DELETE", "/api/share/<token_id>", "Revoke a share link immediately"),
         ("Predictions", "GET", "/api/backtests", "List saved backtests"),

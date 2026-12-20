@@ -49,6 +49,45 @@ class ShareLinksTests(unittest.TestCase):
             conn.execute("UPDATE share_links SET expires_at = '2020-01-01T00:00:00' WHERE token_id = ?", (tid2,))
         self.assertEqual(self.client.get(f"/share/{t2}").status_code, 410)
 
+    def test_nested_pii_is_stripped_recursively(self):
+        resp = self.client.post("/api/share", json={
+            "kind": "snapshot",
+            "payload": {"nested": {"user": {"email": "a@b.c"}, "keep": 1},
+                        "items": [{"token": "t0k", "ok": 2}],
+                        "apiKey": "k"},
+        })
+        self.assertEqual(resp.status_code, 201)
+        token = resp.get_json()["token"]
+        payload = self.client.get(
+            f"/share/{token}", headers={"Accept": "application/json"}).get_json()["payload"]
+        self.assertEqual(payload["nested"], {"keep": 1})
+        self.assertEqual(payload["items"], [{"ok": 2}])
+        self.assertNotIn("apiKey", payload)
+        self.assertEqual(payload["_schema"], 1)
+
+    def test_revoke_is_user_scoped_and_audited(self):
+        store = self.app.config["STORE"]
+        store.create_share_link("someone-elses", 999, "snapshot", {"x": 1},
+                                "2099-01-01T00:00:00")
+        resp = self.client.delete("/api/share/someone-elses")
+        self.assertEqual(resp.status_code, 404)
+        self.assertFalse(store.get_share_link("someone-elses")["revoked"])
+
+        made = self.client.post("/api/share", json={"kind": "snapshot", "payload": {"a": 1}})
+        tid = made.get_json()["token_id"]
+        self.assertEqual(self.client.delete(f"/api/share/{tid}").status_code, 200)
+        actions = [row["action"] for row in store.audit_log(0)]
+        self.assertIn("share_create", actions)
+        self.assertIn("share_revoke", actions)
+
+    def test_list_returns_only_own_links(self):
+        store = self.app.config["STORE"]
+        store.create_share_link("mine", 0, "snapshot", {"a": 1}, "2099-01-01T00:00:00")
+        store.create_share_link("theirs", 999, "snapshot", {"b": 2}, "2099-01-01T00:00:00")
+        ids = [l["token_id"] for l in self.client.get("/api/share").get_json()["links"]]
+        self.assertIn("mine", ids)
+        self.assertNotIn("theirs", ids)
+
 
 if __name__ == "__main__":
     unittest.main()

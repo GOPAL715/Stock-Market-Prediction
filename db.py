@@ -1564,6 +1564,16 @@ class Store:
             "created_at": row[5],
         }
 
+    def list_share_links(self, user_id, limit=50):
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT token_id, kind, expires_at, revoked, created_at FROM share_links "
+                "WHERE user_id = ? ORDER BY created_at DESC LIMIT ?",
+                (int(user_id or 0), int(limit)),
+            ).fetchall()
+        return [{"token_id": r[0], "kind": r[1], "expires_at": r[2],
+                 "revoked": bool(r[3]), "created_at": r[4]} for r in rows]
+
     def revoke_share_link(self, token_id, user_id=None):
         with self._connect() as conn:
             if user_id is not None:

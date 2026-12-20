@@ -482,3 +482,42 @@ setInterval(load, 5000);
 setInterval(loadForecast, 60000);
 setInterval(loadDrift, 60000);
 setInterval(loadSectorAllocation, 60000);
+
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g,
+  (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+async function loadShares() {
+  const el = document.querySelector("#shareList");
+  if (!el) return;
+  try {
+    const d = await (await fetch("/api/share")).json();
+    const items = (d.links || []).map((l) =>
+      `<li>${esc(l.kind)} - created ${esc(l.created_at)} - expires ${esc(l.expires_at)} ${l.revoked
+        ? "(revoked)" : `<button type="button" data-revoke="${esc(l.token_id)}">Revoke</button>`}</li>`);
+    el.innerHTML = items.join("") || "<li>No share links yet.</li>";
+  } catch { el.innerHTML = "<li>Share links unavailable.</li>"; }
+}
+
+document.querySelector("#shareCreateBtn")?.addEventListener("click", async () => {
+  const msg = document.querySelector("#shareMsg");
+  msg.textContent = "Creating...";
+  try {
+    const snapshot = await (await fetch("/api/paper-trades")).json();
+    const res = await fetch("/api/share", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: "paper-portfolio", payload: { portfolio: snapshot }, ttl_hours: 24 }),
+    });
+    const d = await res.json();
+    msg.textContent = res.ok ? `Created: ${location.origin}${d.url}` : (d.error || "Could not create link");
+    if (res.ok) loadShares();
+  } catch { msg.textContent = "Could not create link"; }
+});
+
+document.querySelector("#shareList")?.addEventListener("click", async (e) => {
+  const id = e.target?.dataset?.revoke;
+  if (!id) return;
+  await fetch(`/api/share/${encodeURIComponent(id)}`, { method: "DELETE" });
+  loadShares();
+});
+
+loadShares();

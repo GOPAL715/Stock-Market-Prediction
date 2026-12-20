@@ -15,6 +15,12 @@ Claim an issue by commenting "I am working on this"; the `claim` workflow
 assigns you. Every model change requires an A/B experiment with a recorded
 verdict before it ships. Coding agents must read [AGENTS.md](AGENTS.md) first.
 
+## Release v1.56
+
+Read-only share links for portfolio/forecast snapshots: HMAC-signed, expiring
+and user-scoped, with recursive PII stripping, audit entries on create/revoke,
+and a share panel on the portfolio page.
+
 ## Release v1.55
 
 v1.55 adds parameterised custom strategies: shorthand indicators with defaults
