@@ -100,6 +100,70 @@ document.querySelector("#restoreUploadForm").addEventListener("submit", async (e
   if (res.ok) location.href = "/login";
   else document.querySelector("#backupMsg").textContent = (await res.json()).error;
 });
+const wsEsc = (s) => String(s ?? "").replace(/[&<>"']/g,
+  (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+async function loadWorkspaces() {
+  const rows = document.querySelector("#wsRows");
+  if (!rows) return;
+  try {
+    const d = await (await fetch("/api/workspaces")).json();
+    const out = [];
+    for (const w of d.workspaces || []) {
+      let members = [];
+      try {
+        members = (await (await fetch(`/api/workspaces/${w.id}`)).json()).members || [];
+      } catch { /* detail stays optional */ }
+      out.push(`<tr><td>${wsEsc(w.name)}</td><td>${wsEsc(w.role)}</td>
+        <td>${members.map((m) => `${wsEsc(m.username || m.user_id)}:${wsEsc(m.role)}`).join(", ")}</td>
+        <td><button type="button" data-invite="${w.id}">Invite</button></td></tr>`);
+    }
+    rows.innerHTML = out.join("") ||
+      `<tr><td colspan="4" class="muted">No workspaces.</td></tr>`;
+  } catch { rows.innerHTML = `<tr><td colspan="4" class="muted">Workspaces unavailable.</td></tr>`; }
+}
+
+document.querySelector("#wsCreate")?.addEventListener("click", async () => {
+  const name = document.querySelector("#wsName").value.trim();
+  if (!name) return;
+  const res = await fetch("/api/workspaces", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name }),
+  });
+  document.querySelector("#wsMsg").textContent =
+    res.ok ? `Created ${name}` : (await res.json()).error;
+  loadWorkspaces();
+});
+
+document.querySelector("#wsRefresh")?.addEventListener("click", loadWorkspaces);
+
+document.querySelector("#wsRows")?.addEventListener("click", async (e) => {
+  const wsId = e.target?.dataset?.invite;
+  if (!wsId) return;
+  const role = prompt("Role for the invite (viewer/editor/admin)", "viewer");
+  if (!role) return;
+  const res = await fetch(`/api/workspaces/${wsId}/invites`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ role }),
+  });
+  const d = await res.json();
+  document.querySelector("#wsMsg").textContent = res.ok
+    ? `Invite token: ${d.invite.token}` : (d.error || "Invite failed");
+});
+
+document.querySelector("#wsAccept")?.addEventListener("click", async () => {
+  const token = document.querySelector("#wsInviteToken").value.trim();
+  if (!token) return;
+  const res = await fetch("/api/workspaces/accept", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ token }),
+  });
+  document.querySelector("#wsMsg").textContent =
+    res.ok ? "Joined workspace." : (await res.json()).error;
+  loadWorkspaces();
+});
+
 load();
 loadAudit();
 loadBackups();
+loadWorkspaces();
