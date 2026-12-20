@@ -439,6 +439,31 @@ async function loadPrediction() {
     ${p.dividend?.ex_date ? `<p class="muted">Ex-dividend ${p.dividend.ex_date} (in ${p.dividend.days_to_ex}d)${p.dividend.dividend_rate != null ? ` · rate ${fmt(p.dividend.dividend_rate, p.currency)}${p.current_price ? ` (~${(p.dividend.dividend_rate / p.current_price * 100).toFixed(2)}% yield)` : ""}` : ""}${p.dividend.payment_date ? ` · pays ${p.dividend.payment_date}` : ""}</p>` : ""}
     ${p.options_implied ? `<p class="muted">Options-implied move ±${p.options_implied.implied_move_pct}% (straddle $${p.options_implied.straddle_mid} @ strike ${p.options_implied.atm_strike}, expiry ${p.options_implied.expiry}${p.options_implied.atm_iv_pct != null ? ", ATM IV " + p.options_implied.atm_iv_pct + "%" : ""}${p.options_implied.iv_rv_ratio != null ? ", vs RV " + p.options_implied.realized_vol_30d_pct + "% (" + p.options_implied.iv_rv_ratio + "×)" : ""}${p.options_implied.iv_percentile_pct != null ? ", IV percentile " + p.options_implied.iv_percentile_pct + "%" : ""}${p.options_implied.put_call_oi_ratio != null ? ", P/C OI " + p.options_implied.put_call_oi_ratio : ""})</p>${p.options_implied.term_structure?.length > 1 ? `<p class="muted">IV term: ${p.options_implied.term_structure.map((t) => `${t.days}d ${t.atm_iv_pct}%`).join(" · ")}</p>` : ""}` : ""}
     <p class="muted">${p.method} ${p.disclaimer}</p>`;
+  renderDriverBars(p.drivers);
+}
+function renderDriverBars(drivers) {
+  const el = document.querySelector("#driverBars");
+  if (!el) return;
+  const items = drivers?.items || [];
+  if (!items.length) { el.innerHTML = ""; return; }
+  const maxAbs = Math.max(...items.map((d) => Math.abs(d.contribution_pct || 0)), 0.01);
+  const rows = items.map((d) => {
+    const v = d.contribution_pct || 0;
+    const pct = Math.min(100, Math.abs(v) / maxAbs * 50);
+    const cls = v >= 0 ? "up" : "down";
+    const val = d.value == null ? "-" : d.value;
+    return `<div style="display:flex;align-items:center;gap:.5rem;font-size:.85rem">
+      <span style="width:6.5rem">${d.name}</span>
+      <span style="flex:1;display:flex;align-items:center">
+        <span style="width:50%;display:flex;justify-content:flex-end"><span style="height:.55rem;width:${v < 0 ? pct : 0}%;background:#f85149;display:inline-block"></span></span>
+        <span style="width:50%"><span style="height:.55rem;width:${v >= 0 ? pct : 0}%;background:#2ea043;display:inline-block"></span></span>
+      </span>
+      <span class="${cls}" style="width:4.5rem;text-align:right">${sign(v)}%</span>
+      <span class="muted" style="width:4rem;text-align:right">${val}</span>
+    </div>`;
+  }).join("");
+  el.innerHTML = `<h3>Forecast drivers (${drivers.horizon_days}d, total ${sign(drivers.total_change_pct)}%)</h3>${rows}
+    <p class="muted">Driver attributions sum to the predicted change; descriptive, not a separate model.</p>`;
 }
 async function loadQuote() {
   quote = await (await fetch(`/api/stocks/${symbol}`)).json();
