@@ -58,6 +58,8 @@ from fundamentals import (FundamentalsCache, fetch_dividends as _fetch_dividends
                           fetch_institutional_holders as _fetch_holders_yahoo,
                           fetch_options_summary as _fetch_options_yahoo)
 from market import MarketEngine
+from i18n import (SUPPORTED_CURRENCIES, SUPPORTED_LOCALES, catalogue,
+                  convert_fx, format_currency)
 from realdata import INDEX_OPTIONS
 import prediction as _prediction_mod
 from planner import required_sip, sip_projection
@@ -4383,7 +4385,26 @@ def create_app(db_path=None, market=None, start_live=True,
         "digest_frequency": {"immediate", "daily", "off"},
         "default_horizon": {"1", "7", "30", "90"},
         "paper_auto_alerts": {"0", "1"},
+        "locale": set(SUPPORTED_LOCALES),
+        "display_currency": set(SUPPORTED_CURRENCIES),
     }
+
+    @app.get("/api/i18n")
+    def api_i18n():
+        settings = store.settings(current_user_id())
+        locale = str(settings.get("locale") or "en")
+        currency = str(settings.get("display_currency") or "USD")
+        if locale not in SUPPORTED_LOCALES:
+            locale = "en"
+        if currency not in SUPPORTED_CURRENCIES:
+            currency = "USD"
+        return jsonify(
+            locale=locale, currency=currency,
+            supported_locales=list(SUPPORTED_LOCALES),
+            supported_currencies=list(SUPPORTED_CURRENCIES),
+            strings=catalogue(locale),
+            display_example=format_currency(
+                convert_fx(1234.56, "USD", currency), currency, locale))
 
     @app.get("/api/account/settings")
     def api_settings_get():
@@ -4628,6 +4649,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Planner", "GET", "/api/planner/sip", "SIP growth projection"),
         ("Planner", "GET", "/api/planner/goal", "Required monthly SIP for a target"),
         ("Account", "GET", "/api/account/audit-log", "Security audit trail (own actions)"),
+        ("Account", "GET", "/api/i18n", "Translation catalogue + display currency for the current user"),
         ("Notifications", "GET", "/api/push/vapid-public-key", "Web-push VAPID public key + configured flag"),
         ("Notifications", "POST", "/api/push/subscribe", "Register a Web Push subscription"),
         ("Notifications", "DELETE", "/api/push/subscribe", "Remove a Web Push subscription"),

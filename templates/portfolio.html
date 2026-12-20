@@ -1,7 +1,22 @@
 {% extends "base.html" %}
 {% block title %}Portfolio — Stock Tracker{% endblock %}
 {% block content %}
-<h1>Portfolio</h1>
+<h1 data-i18n="portfolio.title">Portfolio</h1>
+<div class="toolbar">
+  <label><span data-i18n="common.language">Language</span>
+    <select id="localeSelect">
+      <option value="en">English</option>
+      <option value="hi">हिन्दी</option>
+      <option value="es">Español</option>
+    </select></label>
+  <label><span data-i18n="common.currency">Display currency</span>
+    <select id="currencySelect">
+      <option value="USD">USD</option><option value="INR">INR</option>
+      <option value="EUR">EUR</option><option value="JPY">JPY</option>
+      <option value="CHF">CHF</option><option value="SEK">SEK</option>
+      <option value="NOK">NOK</option>
+    </select></label>
+</div>
 <div class="cards" id="summary"><p class="muted">Loading…</p></div>
 <p><a href="/api/reports/portfolio.csv">Download portfolio CSV</a> ·
 <a href="/api/export">Download all data (JSON export)</a></p>

@@ -15,6 +15,13 @@ Claim an issue by commenting "I am working on this"; the `claim` workflow
 assigns you. Every model change requires an A/B experiment with a recorded
 verdict before it ships. Coding agents must read [AGENTS.md](AGENTS.md) first.
 
+## Release v1.56
+
+i18n and multi-currency reporting: a translation catalogue with English
+fallback (never raw keys), a TTL-cached FX layer for reporting aggregates only,
+and a per-user language/display-currency selector persisted in settings and
+applied by a no-build client script.
+
 ## Release v1.55
 
 v1.55 adds parameterised custom strategies: shorthand indicators with defaults
