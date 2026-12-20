@@ -1226,6 +1226,70 @@ class FundamentalsCache:
         changes.sort(key=lambda c: -abs(c["change"]))
         return exp, changes
 
+    def oi_history(self, symbol, days=30, expiry=None):
+        """Return per-snapshot OI totals, PCR, max pain, and per-strike OI series."""
+        from datetime import timedelta
+        sym = symbol.upper()
+        cutoff = (datetime.now() - timedelta(days=int(days))).isoformat(timespec="seconds") if days else ""
+        with self._connect() as conn:
+            if expiry:
+                exp = str(expiry)
+            else:
+                row = conn.execute(
+                    "SELECT expiry FROM oi_snapshots WHERE symbol = ? "
+                    "ORDER BY fetched_at DESC LIMIT 1", (sym,)).fetchone()
+                if not row:
+                    return {"symbol": sym, "days": days, "expiry": None, "snapshots": [], "strikes": []}
+                exp = row[0]
+            sql = ("SELECT fetched_at, strike, kind, open_interest FROM oi_snapshots "
+                   "WHERE symbol = ? AND expiry = ?")
+            params = [sym, exp]
+            if cutoff:
+                sql += " AND fetched_at >= ?"
+                params.append(cutoff)
+            sql += " ORDER BY fetched_at ASC, strike ASC"
+            rows = conn.execute(sql, params).fetchall()
+
+        by_ts = {}
+        all_strikes = set()
+        for ts, strike, kind, oi in rows:
+            s_val = float(strike)
+            all_strikes.add(s_val)
+            b = by_ts.setdefault(ts, {"calls": {}, "puts": {}})
+            if kind == "call":
+                b["calls"][s_val] = int(oi or 0)
+            elif kind == "put":
+                b["puts"][s_val] = int(oi or 0)
+
+        snapshots = []
+        for ts in sorted(by_ts):
+            calls_d = by_ts[ts]["calls"]
+            puts_d = by_ts[ts]["puts"]
+            call_oi = sum(calls_d.values())
+            put_oi = sum(puts_d.values())
+            pcr = round(put_oi / call_oi, 3) if call_oi > 0 else None
+            calls_list = [{"strike": k, "open_interest": v} for k, v in calls_d.items()]
+            puts_list = [{"strike": k, "open_interest": v} for k, v in puts_d.items()]
+            mp = max_pain_strike(calls_list, puts_list)
+            snapshots.append({
+                "fetched_at": ts,
+                "call_oi": call_oi,
+                "put_oi": put_oi,
+                "pcr": pcr,
+                "max_pain": mp,
+                "by_strike": {
+                    str(k): {"call": calls_d.get(k, 0), "put": puts_d.get(k, 0)}
+                    for k in sorted(all_strikes)
+                },
+            })
+        return {
+            "symbol": sym,
+            "days": days,
+            "expiry": exp,
+            "strikes": sorted(all_strikes),
+            "snapshots": snapshots,
+        }
+
     def latest_oi_batch(self, symbol):
         """(expiry, fetched_at) of the newest OI snapshot, or (None, None)."""
         with self._connect() as conn:

@@ -17,10 +17,13 @@ verdict before it ships. Coding agents must read [AGENTS.md](AGENTS.md) first.
 
 ## Release v1.56
 
-v1.56 explains every forecast: the prediction payload now carries a compact
-`drivers` attribution across momentum, volatility, RSI, MA distance, volume
-and regime that sums to the predicted change, and the stock page renders a
-compact +/‑ driver bar list beside the forecast.
+Shareable strategy JSON: the stock-page backtest toolbar can export a custom
+strategy (DSL, params, config) as a versioned `strategy-v1` document and import
+one back into the form; unknown schema versions are rejected.
+
+OHLC backtest realism: margin requirement per position (with entries blocked
+when free margin is insufficient), annual borrow cost on short positions, and
+gap-through stop/take-profit fills, all exposed in the backtest toolbar.
 
 ## Release v1.55
 
