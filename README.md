@@ -15,6 +15,13 @@ Claim an issue by commenting "I am working on this"; the `claim` workflow
 assigns you. Every model change requires an A/B experiment with a recorded
 verdict before it ships. Coding agents must read [AGENTS.md](AGENTS.md) first.
 
+## Release v1.56
+
+Tamper-evident audit trail: settings, alert, trade, key, share and account
+changes are appended to a SHA-256 hash chain stored in SQLite, readable per
+user with filters and pagination, and verifiable via API (a tampered row is
+reported by id). Append failures are logged and never block the request.
+
 ## Release v1.55
 
 v1.55 adds parameterised custom strategies: shorthand indicators with defaults

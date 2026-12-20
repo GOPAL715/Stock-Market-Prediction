@@ -1639,11 +1639,20 @@ def create_app(db_path=None, market=None, start_live=True,
             return target
         return "/"
 
-    def audit(action, detail=""):
+    def audit(action, detail="", target="", before=None, after=None):
         try:
             store.log_action(current_user_id(), action, detail)
         except Exception:
             pass
+        try:
+            store.audit_append(current_user_id(),
+                               session.get("username") or "user", action,
+                               target=target, before=before, after=after,
+                               payload={"detail": str(detail)[:500]})
+        except Exception:
+            # Auditing must never block the request it is recording.
+            app.logger.warning("audit chain append failed for %s", action,
+                               exc_info=True)
 
     def _start_session(user):
         session.clear()
@@ -2456,6 +2465,8 @@ def create_app(db_path=None, market=None, start_live=True,
                 return jsonify(error="target_price must be positive"), 400
             alert = store.alert_add(symbol, condition, target, note,
                                     user_id=current_user_id())
+        audit("alert_created", f"{symbol} {condition}", target=str(alert["id"]),
+              after=alert)
         evaluate_alerts_now()  # fires immediately if the condition already holds
         return jsonify(enrich_alert(store.alert(alert["id"]),
                                     market.get(symbol))), 201
@@ -2478,13 +2489,17 @@ def create_app(db_path=None, market=None, start_live=True,
         else:
             store.alert_deactivate(alert_id)
         alert = store.alert(alert_id)
+        audit("alert_updated", f"active={data['active']}",
+              target=str(alert_id), after=alert)
         return jsonify(enrich_alert(alert, market.get(alert["symbol"])))
 
     @app.delete("/api/alerts/<int:alert_id>")
     def api_alert_remove(alert_id):
-        if owned_alert(alert_id) is None:
+        existing = owned_alert(alert_id)
+        if existing is None:
             return jsonify(error="Unknown alert"), 404
         store.alert_remove(alert_id)
+        audit("alert_deleted", target=str(alert_id), before=existing)
         return jsonify(id=alert_id, removed=True)
 
     # -- API: fundamentals -------------------------------------------------------
@@ -4157,6 +4172,25 @@ def create_app(db_path=None, market=None, start_live=True,
         return jsonify(store.audit_log(current_user_id(),
                                        limit=max(1, min(limit, 500))))
 
+    @app.get("/api/account/audit-chain")
+    def api_audit_chain():
+        try:
+            limit = int(request.args.get("limit", 50))
+        except (TypeError, ValueError):
+            return jsonify(error="limit must be an integer"), 400
+        try:
+            before_id = int(request.args["before_id"]) if request.args.get("before_id") else None
+        except (TypeError, ValueError):
+            return jsonify(error="before_id must be an integer"), 400
+        return jsonify(store.audit_entries(
+            current_user_id(), action=request.args.get("action") or None,
+            before_id=before_id, limit=limit))
+
+    @app.get("/api/account/audit-chain/verify")
+    def api_audit_chain_verify():
+        ok, bad_id = store.verify_audit_chain()
+        return jsonify(ok=ok, first_bad_id=bad_id)
+
     # -- API: API keys (account) -----------------------------------------------------
     @app.get("/account")
     def account_page():
@@ -4421,6 +4455,7 @@ def create_app(db_path=None, market=None, start_live=True,
             store.set_setting(uid, key, value)
         if data.get("digest_frequency") == "immediate":
             flush_pending(uid)  # switching to immediate releases queued events
+        audit("settings_changed", ",".join(sorted(data)))
         return jsonify(store.settings(uid))
 
     @app.get("/settings")
@@ -4628,6 +4663,8 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Planner", "GET", "/api/planner/sip", "SIP growth projection"),
         ("Planner", "GET", "/api/planner/goal", "Required monthly SIP for a target"),
         ("Account", "GET", "/api/account/audit-log", "Security audit trail (own actions)"),
+        ("Account", "GET", "/api/account/audit-chain?action=&before_id=&limit=", "Tamper-evident hash-chained audit entries (own entries, paginated)"),
+        ("Account", "GET", "/api/account/audit-chain/verify", "Verify the audit hash chain (reports first bad entry)"),
         ("Notifications", "GET", "/api/push/vapid-public-key", "Web-push VAPID public key + configured flag"),
         ("Notifications", "POST", "/api/push/subscribe", "Register a Web Push subscription"),
         ("Notifications", "DELETE", "/api/push/subscribe", "Remove a Web Push subscription"),
