@@ -15,92 +15,154 @@ import json
 import math
 import os
 import queue
-import urllib.request
 import re
 import secrets
-from zoneinfo import ZoneInfo
 import shutil
 import sqlite3
 import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
-from flask import (Flask, Response, g, jsonify, redirect, render_template,
-                   request, session, url_for)
+from flask import (
+    Flask,
+    Response,
+    g,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
 
-from alerts import CONDITIONS, condition_met, enrich as enrich_alert
-from backtest import (bollinger_breakout, custom_strategy,
-                      custom_strategy_ohlc, eval_strategy_expr,
-                      export_strategy_json, validate_strategy_json,
-                      walk_forward_bollinger, walk_forward_custom,
-                      walk_forward_macd, walk_forward_rsi, walk_forward_sma,
-                      macd_strategy,
-                      optimize_bollinger,
-                      optimize_macd, optimize_rsi, optimize_sma,
-                      rsi_mean_reversion, sma_crossover)
-from auth import (LoginThrottle, generate_api_key, generate_vapid_keypair,
-                  hash_api_key, hash_password, verify_password)
-from db import Store, get_store
-from fundamentals import (FundamentalsCache, fetch_dividends as _fetch_dividends_yahoo,
-                          fetch_earnings as _fetch_earnings_yahoo,
-                          fetch_earnings_history as _fetch_earnings_history_yahoo,
-                          fetch_earnings_surprises as _fetch_earnings_surprises_yahoo,
-                          fetch_fii_dii as _fetch_fii_dii_yahoo,
-                          fetch_financials as _fetch_financials_yahoo,
-                          fetch_fundamentals as _fetch_fundamentals_yahoo,
-                          fetch_nse_supplement as _fetch_nse_supplement_yahoo,
-                          fetch_shareholding as _fetch_shareholding_yahoo,
-                          latest_statement_ratios,
-                          fetch_news as _fetch_news_yahoo,
-                          fetch_options_chain as _fetch_options_chain_yahoo,
-                          fetch_index_options_chain as _fetch_index_options_chain_yahoo,
-                          fetch_corporate_actions as _fetch_corp_actions_yahoo,
-                          fetch_quarterly_financials as _fetch_quarterly_yahoo,
-                          fetch_insider_transactions as _fetch_insider_yahoo,
-                          fetch_institutional_holders as _fetch_holders_yahoo,
-                          fetch_options_summary as _fetch_options_yahoo,
-                          options_analytics,
-                          fetch_segments, peer_comparison)
-from narratives import (build_facts, generate_narrative_result,
-                        is_llm_enabled, local_model_adapter)
-from market import MarketEngine
-from workspaces import ROLES, role_allows
-from perf import TTLCache
-from i18n import (SUPPORTED_CURRENCIES, SUPPORTED_LOCALES, catalogue,
-                  convert_fx, format_currency)
-from tax import tax_report
-from security import RateLimiter, new_csrf_token, verify_csrf
-from observability import MetricsRegistry
-from seasonality import analyze_seasonality
-from realdata import INDEX_OPTIONS
 import prediction as _prediction_mod
+from alerts import CONDITIONS, condition_met
+from alerts import enrich as enrich_alert
+from auth import (
+    LoginThrottle,
+    generate_api_key,
+    generate_vapid_keypair,
+    hash_api_key,
+    hash_password,
+    verify_password,
+)
+from backtest import (
+    bollinger_breakout,
+    custom_strategy,
+    custom_strategy_ohlc,
+    eval_strategy_expr,
+    export_strategy_json,
+    macd_strategy,
+    optimize_bollinger,
+    optimize_macd,
+    optimize_rsi,
+    optimize_sma,
+    rsi_mean_reversion,
+    sma_crossover,
+    validate_strategy_json,
+    walk_forward_bollinger,
+    walk_forward_custom,
+    walk_forward_macd,
+    walk_forward_rsi,
+    walk_forward_sma,
+)
+from db import get_store
+from fundamentals import (
+    FundamentalsCache,
+    fetch_segments,
+    latest_statement_ratios,
+    options_analytics,
+    peer_comparison,
+)
+from fundamentals import fetch_corporate_actions as _fetch_corp_actions_yahoo
+from fundamentals import fetch_dividends as _fetch_dividends_yahoo
+from fundamentals import fetch_earnings as _fetch_earnings_yahoo
+from fundamentals import fetch_earnings_history as _fetch_earnings_history_yahoo
+from fundamentals import fetch_earnings_surprises as _fetch_earnings_surprises_yahoo
+from fundamentals import fetch_fii_dii as _fetch_fii_dii_yahoo
+from fundamentals import fetch_financials as _fetch_financials_yahoo
+from fundamentals import fetch_fundamentals as _fetch_fundamentals_yahoo
+from fundamentals import fetch_index_options_chain as _fetch_index_options_chain_yahoo
+from fundamentals import fetch_insider_transactions as _fetch_insider_yahoo
+from fundamentals import fetch_institutional_holders as _fetch_holders_yahoo
+from fundamentals import fetch_news as _fetch_news_yahoo
+from fundamentals import fetch_nse_supplement as _fetch_nse_supplement_yahoo
+from fundamentals import fetch_options_chain as _fetch_options_chain_yahoo
+from fundamentals import fetch_options_summary as _fetch_options_yahoo
+from fundamentals import fetch_quarterly_financials as _fetch_quarterly_yahoo
+from fundamentals import fetch_shareholding as _fetch_shareholding_yahoo
+from i18n import (
+    SUPPORTED_CURRENCIES,
+    SUPPORTED_LOCALES,
+    catalogue,
+    convert_fx,
+    format_currency,
+)
+from market import MarketEngine
+from narratives import (
+    build_facts,
+    generate_narrative_result,
+    is_llm_enabled,
+    local_model_adapter,
+)
+from observability import MetricsRegistry
+from perf import TTLCache
 from planner import required_sip, sip_projection
 from prediction import HORIZONS, monte_carlo_fan, predict_symbol, widening_factor
+from realdata import INDEX_OPTIONS
+from seasonality import analyze_seasonality
+from security import RateLimiter, new_csrf_token, verify_csrf
+from tax import tax_report
+from tracking import (
+    STRESS_SCENARIOS,
+    beta_vs_benchmark,
+    breadth_advance_decline,
+    compare_series,
+    compare_snapshots,
+    correlation_matrix,
+    diversification_benefit,
+    dividend_income,
+    earnings_coverage,
+    earnings_event_stats,
+    earnings_events,
+    earnings_move,
+    earnings_reactions,
+    eval_screener_dsl,
+    interval_calibration,
+    iv_stats,
+    log_live_predictions,
+    market_breadth,
+    maturing_schedule,
+    model_accuracy,
+    momentum_leaderboard,
+    most_correlated_peers,
+    multi_timeframe,
+    paper_portfolio_risk,
+    paper_summary,
+    parse_broker_csv,
+    parse_screener_dsl,
+    portfolio_backtest,
+    portfolio_health,
+    portfolio_mean_variance,
+    portfolio_optimize,
+    portfolio_risk,
+    prediction_history_rows,
+    realized_vol_pct,
+    rebalance_backtest,
+    relative_accuracy,
+    relative_bucket_accuracy,
+    rows_from_payload,
+    sector_rotation,
+    stress_test_portfolio,
+    surprise_streak,
+    target_revision_pct,
+    trending_news,
+)
 from tracking import backfill as backfill_predictions
 from tracking import evaluate as evaluate_log
-from tracking import (compare_series, compare_snapshots, correlation_matrix, paper_portfolio_risk,
-                      dividend_income, diversification_benefit, earnings_coverage,
-                      surprise_streak, trending_news, earnings_events,
-                      earnings_event_stats, iv_stats,
-                      realized_vol_pct, rebalance_backtest, sector_rotation,
-                      target_revision_pct,
-                      earnings_move,
-                      portfolio_optimize,
-                      earnings_reactions,
-                      interval_calibration,
-                      log_live_predictions, market_breadth, breadth_advance_decline,
-                      maturing_schedule,
-                      model_accuracy,
-                      momentum_leaderboard, most_correlated_peers, multi_timeframe,
-                      eval_screener_dsl, paper_summary, parse_broker_csv,
-                      parse_screener_dsl, portfolio_backtest,
-                      portfolio_health, portfolio_mean_variance, portfolio_optimize,
-                      portfolio_risk,
-                      prediction_history_rows,
-                      relative_accuracy,
-                      relative_bucket_accuracy, rows_from_payload,
-                      STRESS_SCENARIOS, beta_vs_benchmark, stress_test_portfolio)
+from workspaces import ROLES, role_allows
 
 
 def _nth_weekday(year, month, weekday, n):
@@ -331,8 +393,12 @@ def create_app(db_path=None, market=None, start_live=True,
             limit=int((payload or {}).get("limit", 100))))
 
     def _warehouse_export_job(payload, progress):
-        from warehouse import (EXPORT_SCHEMAS, cleanup_exports, export_query,
-                               write_manifest)
+        from warehouse import (
+            EXPORT_SCHEMAS,
+            cleanup_exports,
+            export_query,
+            write_manifest,
+        )
         payload = payload or {}
         out_dir = Path(payload.get("out_dir")
                        or app.config.get("WAREHOUSE_DIR")
@@ -2551,7 +2617,7 @@ def create_app(db_path=None, market=None, start_live=True,
     def report_rebalance():
         drift = drift_result()
         rows = []
-        for cur, group in drift["by_currency"].items():
+        for _cur, group in drift["by_currency"].items():
             for h in group["holdings"]:
                 amt = abs(h["suggested_trade"])
                 rows.append({
@@ -3133,7 +3199,7 @@ def create_app(db_path=None, market=None, start_live=True,
         if days < 0:
             return jsonify(error="days must be >= 0"), 400
         rows = []
-        for sym, row in dividends_data.items():
+        for sym, _row in dividends_data.items():
             p = dividend_payload(sym)
             if p["days_to_ex"] is not None and 0 <= p["days_to_ex"] <= days:
                 q = market.get(sym)
@@ -3185,7 +3251,7 @@ def create_app(db_path=None, market=None, start_live=True,
 
     job_queue.register("warm_forecasts", _warm_handler)
 
-    def screener_digest_scorer(market_filter, filters=[], top_n=10):
+    def screener_digest_scorer(market_filter, filters=None, top_n=10):
         """Score symbols with the same forecast inputs the screener uses.
 
         Keeps the digest deterministic: ranked by predicted change (desc),
@@ -3326,7 +3392,7 @@ def create_app(db_path=None, market=None, start_live=True,
             try:
                 return float(raw)
             except ValueError:
-                raise ValueError(f"{name} must be a number")
+                raise ValueError(f"{name} must be a number") from None
 
         try:
             horizon = int(request.args.get("horizon", 30))
@@ -4495,7 +4561,6 @@ def create_app(db_path=None, market=None, start_live=True,
 
     @app.post("/api/share")
     def api_share_create():
-        import hashlib
         import hmac
         import secrets
         from datetime import datetime, timedelta
@@ -4539,7 +4604,6 @@ def create_app(db_path=None, market=None, start_live=True,
 
     @app.get("/share/<token>")
     def public_share_view(token):
-        import hashlib
         import hmac
         from datetime import datetime
         if "." not in token:
@@ -4584,8 +4648,13 @@ def create_app(db_path=None, market=None, start_live=True,
     @app.post("/api/billing/webhook")
     def api_billing_webhook():
         import os
-        from billing import (PLANS, parse_webhook_event, set_user_plan,
-                             verify_stripe_signature)
+
+        from billing import (
+            PLANS,
+            parse_webhook_event,
+            set_user_plan,
+            verify_stripe_signature,
+        )
         secret = app.config.get("STRIPE_WEBHOOK_SECRET") or os.environ.get("STRIPE_WEBHOOK_SECRET", "")
         raw = request.get_data()
         sig = request.headers.get("Stripe-Signature", "")
@@ -5796,7 +5865,7 @@ def create_app(db_path=None, market=None, start_live=True,
             finally:
                 conn.close()
         except Exception:
-            raise ValueError("Backup file is not a readable SQLite database")
+            raise ValueError("Backup file is not a readable SQLite database") from None
         if ok != "ok":
             raise ValueError("Backup integrity check failed")
         safety = _write_backup_file()  # safety snapshot of pre-restore state
@@ -6126,7 +6195,7 @@ def create_app(db_path=None, market=None, start_live=True,
 
     @app.get("/api/broker-quote")
     def api_broker_quote():
-        from brokerdata import BrokerError, DEFAULT_TEST_SYMBOL, fetch_quote
+        from brokerdata import DEFAULT_TEST_SYMBOL, BrokerError, fetch_quote
 
         provider = (request.args.get("provider") or "").lower()
         symbol = (request.args.get("symbol") or "").upper()
@@ -6153,7 +6222,7 @@ def create_app(db_path=None, market=None, start_live=True,
 
     @app.post("/api/broker-credentials/test")
     def api_broker_credential_test():
-        from brokerdata import BrokerError, DEFAULT_TEST_SYMBOL, fetch_quote
+        from brokerdata import DEFAULT_TEST_SYMBOL, BrokerError, fetch_quote
 
         data = request.get_json(silent=True) or {}
         provider = str(data.get("provider", "")).lower()
@@ -6204,8 +6273,12 @@ def create_app(db_path=None, market=None, start_live=True,
 
     @app.get("/api/brokers/upstox/callback")
     def api_upstox_callback():
-        from brokerdata import (BrokerError, exchange_upstox_code, encrypt_secret,
-                                upstox_token_expiry)
+        from brokerdata import (
+            BrokerError,
+            encrypt_secret,
+            exchange_upstox_code,
+            upstox_token_expiry,
+        )
         state = request.args.get("state")
         saved = session.pop("upstox_oauth_state", None)
         if (not isinstance(saved, dict) or not state
@@ -6253,7 +6326,7 @@ def create_app(db_path=None, market=None, start_live=True,
         return jsonify(provider="upstox", connected=False)
 
     def _upstox_error(exc):
-        from brokerdata import BrokerInputError, BrokerAuthError
+        from brokerdata import BrokerAuthError, BrokerInputError
         status = 400 if isinstance(exc, BrokerInputError) else (
             401 if isinstance(exc, BrokerAuthError) else 502)
         return jsonify(error=str(exc)), status
@@ -6757,7 +6830,7 @@ def create_app(db_path=None, market=None, start_live=True,
         return saved
 
     def _upstox_index_chain(key, spec, expiry):
-        from brokerdata import BrokerError, UPSTOX_INDEX_KEYS, fetch_upstox_option_chain
+        from brokerdata import UPSTOX_INDEX_KEYS, BrokerError, fetch_upstox_option_chain
         if key not in UPSTOX_INDEX_KEYS:
             return jsonify(error="Upstox option chains are supported for Indian indices only"), 400
         try:

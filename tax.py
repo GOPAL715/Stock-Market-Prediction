@@ -8,7 +8,7 @@ flag. Corporate actions are applied by the caller with the existing
 ``tracking._corp_adjusted_trades`` helper so already-adjusted bars are never
 double-adjusted. This is an educational report, not tax advice.
 """
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 
 INDIA_STCG_MAX_DAYS = 365
 US_LONG_TERM_DAYS = 365

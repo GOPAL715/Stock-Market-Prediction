@@ -5,8 +5,12 @@ import unittest
 
 from db import Store
 from jobs import JobQueue
-from scale import (InMemoryQueueAdapter, ReadReplicaRouter, RedisQueueAdapter,
-                   get_queue_adapter)
+from scale import (
+    InMemoryQueueAdapter,
+    ReadReplicaRouter,
+    RedisQueueAdapter,
+    get_queue_adapter,
+)
 
 
 class FakeRedis:

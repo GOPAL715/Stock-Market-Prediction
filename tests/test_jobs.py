@@ -66,6 +66,7 @@ class ScreenerDigestJobTests(unittest.TestCase):
     def test_golden_file_and_idempotency(self):
         import tempfile
         from pathlib import Path
+
         from jobs import format_screener_digest_csv, run_screener_digest
 
         rows = [
@@ -92,6 +93,7 @@ class ScreenerDigestJobTests(unittest.TestCase):
     def test_handler_registered_and_status_via_job_endpoints(self):
         import os
         import tempfile
+
         from jobs import screener_digest_path
 
         f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)

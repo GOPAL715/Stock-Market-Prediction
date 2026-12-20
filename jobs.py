@@ -151,7 +151,7 @@ def run_screener_digest(payload, progress, scorer=None, out_dir="backups"):
     try:
         top_n = max(0, int(p.get("top_n") or 10))
     except (TypeError, ValueError):
-        raise ValueError("top_n must be an integer")
+        raise ValueError("top_n must be an integer") from None
     channel = str(p.get("channel") or "file").lower()
     day_str = str(p.get("date") or _date.today().isoformat())
     target_dir = p.get("out_dir") or out_dir

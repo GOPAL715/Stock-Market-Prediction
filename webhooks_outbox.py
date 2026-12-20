@@ -37,7 +37,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 
 def _env_int(name, default):
@@ -63,12 +63,12 @@ SIGNATURE_HEADERS = ("X-Webhook-Signature", "X-Webhook-Signature-256")
 
 def utcnow_iso():
     """ISO-8601 UTC timestamp (sortable, timezone aware)."""
-    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace(
+    return datetime.now(UTC).isoformat(timespec="seconds").replace(
         "+00:00", "Z")
 
 
 def iso_from_epoch(ts):
-    return datetime.fromtimestamp(float(ts), timezone.utc).isoformat()
+    return datetime.fromtimestamp(float(ts), UTC).isoformat()
 
 
 def epoch_from_iso(value):
@@ -84,7 +84,7 @@ def epoch_from_iso(value):
             raw = raw[:-1] + "+00:00"
         dt = datetime.fromisoformat(raw)
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
+        dt = dt.replace(tzinfo=UTC)
     return dt.timestamp()
 
 
@@ -242,17 +242,17 @@ def urllib_transport(url, body, headers, timeout=DEFAULT_TIMEOUT, opener=None):
             exc.read(512)
         except Exception:
             pass
-        raise WebhookDeliveryError(f"HTTP {exc.code}", status=exc.code)
+        raise WebhookDeliveryError(f"HTTP {exc.code}", status=exc.code) from None
     except WebhookDeliveryError:
         raise
     except Exception as exc:  # noqa: BLE001 - network failures are retried
-        raise WebhookDeliveryError(str(exc)[:300] or type(exc).__name__)
+        raise WebhookDeliveryError(str(exc)[:300] or type(exc).__name__) from exc
     if status is None:
         status = 200
     try:
         status = int(status)
     except (TypeError, ValueError):
-        raise WebhookDeliveryError(f"Invalid HTTP status: {status!r}")
+        raise WebhookDeliveryError(f"Invalid HTTP status: {status!r}") from None
     if not 200 <= status < 300:
         raise WebhookDeliveryError(f"HTTP {status}", status=status)
     return status

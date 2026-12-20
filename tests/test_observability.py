@@ -3,8 +3,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from observability import (MetricsRegistry, log_slow_query, redact_secrets,
-                           redact_text)
+from observability import MetricsRegistry, log_slow_query, redact_secrets, redact_text
 
 
 class ObservabilityTests(unittest.TestCase):

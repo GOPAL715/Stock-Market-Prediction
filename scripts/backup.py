@@ -52,6 +52,7 @@ def restore(db_path, source, overwrite=False):
 def _fernet_for(secret):
     import base64
     import hashlib
+
     from cryptography.fernet import Fernet
     key = base64.urlsafe_b64encode(hashlib.sha256(str(secret).encode("utf-8")).digest())
     return Fernet(key)

@@ -13,7 +13,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from fundamentals import FundamentalsCache  # noqa: E402
 from market import MarketEngine  # noqa: E402
-from prediction import widening_factor  # noqa: E402
 from realdata import PriceCache  # noqa: E402
 from tracking import earnings_coverage  # noqa: E402
 

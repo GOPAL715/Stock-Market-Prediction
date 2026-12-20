@@ -26,9 +26,16 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from market import MarketEngine  # noqa: E402
-from prediction import (HORIZONS, MAX_HORIZON, MODEL_NAMES, SHRINK_BY_BUCKET,
-                        _log_returns, _mean, _model_paths, _pstdev)  # noqa: E402
-from realdata import PriceCache  # noqa: E402
+from prediction import (
+    HORIZONS,
+    MAX_HORIZON,
+    MODEL_NAMES,
+    SHRINK_BY_BUCKET,
+    _log_returns,  # noqa: E402
+    _mean,
+    _model_paths,
+    _pstdev,
+)
 
 MAX_SYMBOLS = 150
 MIN_BUCKET = 2

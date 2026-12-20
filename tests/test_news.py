@@ -48,7 +48,7 @@ class TestNews(unittest.TestCase):
 
 
     def test_trending_news(self):
-        from datetime import date, timedelta
+        from datetime import date
 
         from tracking import trending_news
 

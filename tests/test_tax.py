@@ -1,8 +1,7 @@
 import unittest
 from datetime import date
 
-from tax import (compute_capital_gains, fifo_lots, india_financial_year,
-                 tax_report)
+from tax import compute_capital_gains, fifo_lots, india_financial_year, tax_report
 
 
 def _trade(sym, side, qty, price, when, tid=0):
@@ -72,6 +71,7 @@ class TaxReportingTests(unittest.TestCase):
 class TaxRouteTests(unittest.TestCase):
     def test_route_returns_report_and_validates(self):
         import tempfile
+
         from app import create_app
         from market import MarketEngine
         tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)

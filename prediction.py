@@ -25,7 +25,6 @@ financial advice.
 
 import copy
 import math
-import statistics
 from datetime import datetime
 
 
@@ -276,7 +275,7 @@ def monte_carlo_fan(closes, days=90, paths=200, seed=1234):
     out = []
     for d in range(1, days + 1):
         col = sorted(s[d] for s in sims)
-        def pct(q):
+        def pct(q, col=col):
             return round(col[min(paths - 1, max(0, int(q * paths)))], 2)
         out.append({"day": d, "p10": pct(0.10), "p25": pct(0.25),
                     "p50": pct(0.50), "p75": pct(0.75), "p90": pct(0.90)})

@@ -1,8 +1,12 @@
 import unittest
 
 from market import MarketEngine
-from prediction import (DRIVER_NAMES, compute_driver_attributions,
-                        explain_forecast, predict_symbol)
+from prediction import (
+    DRIVER_NAMES,
+    compute_driver_attributions,
+    explain_forecast,
+    predict_symbol,
+)
 
 
 class ForecastExplainabilityTests(unittest.TestCase):

@@ -32,8 +32,7 @@ import logging
 import os
 import re
 import threading
-import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 # Lower-cased key names (or key substrings) whose values must never be logged.
 SECRET_KEYS = {
@@ -117,7 +116,7 @@ def redact_secrets(obj):
 def log_event(event, level="info", **fields):
     """Emit one structured JSON log line; fields are redacted recursively."""
     payload = {
-        "ts": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+        "ts": datetime.now(UTC).isoformat(timespec="milliseconds"),
         "level": str(level).upper(),
         "event": str(event),
         "fields": redact_secrets(fields),

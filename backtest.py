@@ -494,7 +494,6 @@ def bollinger_breakout(dated_closes, period=20, mult=2.0, fee_pct=0.1,
                        initial=100.0, max_points=500, slippage_pct=0.0):
     """Breakout: buy when close > SMA(period) + mult*sigma(period),
     sell when close falls below the SMA."""
-    import statistics
 
     if period < 2:
         raise ValueError("period must be >= 2")
