@@ -64,7 +64,7 @@ from planner import required_sip, sip_projection
 from prediction import HORIZONS, monte_carlo_fan, predict_symbol, widening_factor
 from tracking import backfill as backfill_predictions
 from tracking import evaluate as evaluate_log
-from tracking import (compare_series, compare_snapshots, correlation_matrix, portfolio_risk,
+from tracking import (compare_series, compare_snapshots, correlation_matrix, paper_portfolio_risk,
                       dividend_income, diversification_benefit, earnings_coverage,
                       surprise_streak, trending_news, earnings_events,
                       earnings_event_stats, iv_stats,
@@ -2251,8 +2251,8 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error="confidence and threshold must be numbers"), 400
         if not 0.5 <= conf < 1.0:
             return jsonify(error="confidence must be in [0.5, 1.0)"), 400
-        return jsonify(portfolio_risk(market, store, user_id=current_user_id(),
-                                      confidence=conf, concentration_threshold=thresh))
+        return jsonify(paper_portfolio_risk(market, store, user_id=current_user_id(),
+                                            confidence=conf, concentration_threshold=thresh))
 
     @app.get("/api/portfolio/tax-buckets")
     def api_tax_buckets():

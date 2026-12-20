@@ -15,6 +15,13 @@ Claim an issue by commenting "I am working on this"; the `claim` workflow
 assigns you. Every model change requires an A/B experiment with a recorded
 verdict before it ships. Coding agents must read [AGENTS.md](AGENTS.md) first.
 
+## Release v1.56
+
+Portfolio risk for paper portfolios: historical and parametric 1d/10d VaR,
+an empirical VaR-coverage check, a symmetric correlation matrix, per-position
+beta versus SPY/NIFTY, and concentration warnings, exposed at
+`GET /api/paper-trades/risk`.
+
 ## Release v1.55
 
 v1.55 adds parameterised custom strategies: shorthand indicators with defaults

@@ -2043,8 +2043,8 @@ def evaluate(rows, dated_by_symbol, meta_by_symbol):
     }
 
 
-def portfolio_risk(market, store, user_id=None, confidence=0.95,
-                   concentration_threshold=0.25):
+def paper_portfolio_risk(market, store, user_id=None, confidence=0.95,
+                         concentration_threshold=0.25):
     """Compute portfolio VaR (historical & parametric), correlation matrix,
     beta vs benchmark (SPY / ^NSEI), VaR backtest coverage, and concentration warnings."""
     import math as _math
@@ -2052,9 +2052,15 @@ def portfolio_risk(market, store, user_id=None, confidence=0.95,
     trades = store.list_paper_trades(user_id=user_id) if hasattr(store, "list_paper_trades") else store.paper_trades(user_id=user_id)
     quotes = {t["symbol"]: market.get(t["symbol"]) for t in trades if market.get(t["symbol"])}
     summary = paper_summary(trades, quotes)
-    positions = [p for p in (summary.get("positions") or [])
-                 if (p.get("market_value") or p.get("current_value") or p.get("value") or 0) > 0]
-    total_mv = sum((p.get("market_value") or p.get("current_value") or p.get("value") or 0) for p in positions)
+    positions = []
+    for p in (summary.get("positions") or []):
+        qty = float(p.get("qty") or 0.0)
+        px = float(p.get("current_price") or 0.0)
+        mv = abs(qty) * px
+        if mv > 0:
+            p = dict(p, market_value=round(mv, 2))
+            positions.append(p)
+    total_mv = sum(float(p["market_value"]) for p in positions)
     if not positions or total_mv <= 0:
         return {
             "confidence": confidence,
@@ -2069,7 +2075,7 @@ def portfolio_risk(market, store, user_id=None, confidence=0.95,
             "concentration_warnings": [],
         }
 
-    weights = {p["symbol"]: (p.get("market_value") or p.get("current_value") or p.get("value") or 0) / total_mv for p in positions}
+    weights = {p["symbol"]: float(p["market_value"]) / total_mv for p in positions}
     warnings = [
         {"symbol": s, "weight_pct": round(w * 100, 1)}
         for s, w in weights.items() if w > concentration_threshold

@@ -256,7 +256,7 @@ class TestAccuracyApi(unittest.TestCase):
         self.assertEqual(self.client.get("/accuracy").status_code, 200)
 
 
-from tracking import portfolio_risk
+from tracking import paper_portfolio_risk
 
 
 class PortfolioRiskTests(unittest.TestCase):
@@ -265,7 +265,7 @@ class PortfolioRiskTests(unittest.TestCase):
         tmp.close()
         store = Store(tmp.name)
         market = MarketEngine(mode="simulated")
-        res = portfolio_risk(market, store)
+        res = paper_portfolio_risk(market, store)
         self.assertEqual(res["positions"], [])
         self.assertIsNone(res["var_1d_hist_pct"])
         self.assertEqual(res["correlation_matrix"], {})
@@ -280,6 +280,9 @@ class PortfolioRiskTests(unittest.TestCase):
         self.assertIn(r1.status_code, (200, 201), r1.get_json())
         r2 = client.post("/api/paper-trades", json={"symbol": "AAPL", "side": "buy", "qty": 5, "price": 100})
         self.assertIn(r2.status_code, (200, 201), r2.get_json())
+        legacy = client.get("/api/portfolio/risk")
+        self.assertEqual(legacy.status_code, 200, legacy.data[:200])
+        self.assertIn("by_currency", legacy.get_json())
         resp = client.get("/api/paper-trades/risk?confidence=0.95")
         self.assertEqual(resp.status_code, 200)
         res = resp.get_json()
