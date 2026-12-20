@@ -77,6 +77,21 @@ CREATE TABLE IF NOT EXISTS api_keys (
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     last_used_at TEXT
 );
+CREATE TABLE IF NOT EXISTS plans (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    price_usd REAL NOT NULL DEFAULT 0,
+    max_alerts INTEGER NOT NULL DEFAULT 5,
+    max_api_keys INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS subscriptions (
+    user_id INTEGER PRIMARY KEY,
+    plan_id TEXT NOT NULL DEFAULT 'free',
+    status TEXT NOT NULL DEFAULT 'active',
+    stripe_customer_id TEXT,
+    stripe_subscription_id TEXT,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 CREATE TABLE IF NOT EXISTS watchlist_groups (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL DEFAULT 0,
@@ -295,11 +310,30 @@ CREATE TABLE IF NOT EXISTS share_links (
 
 
 class Store:
+    dialect = "sqlite"
+
     def __init__(self, path="stock.db"):
         self.path = str(path)
         with self._connect() as conn:
-            conn.executescript(SCHEMA)
+            self.migrate(conn)
             self._migrate_user_columns(conn)
+
+    def migrate(self, conn):
+        """Apply SCHEMA statements in order exactly once (additive, idempotent).
+
+        ``schema_migrations`` records each applied statement number, so the
+        runner can be verified from an empty database and re-run safely.
+        """
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS schema_migrations ("
+            "version INTEGER PRIMARY KEY, "
+            "applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
+        done = {r[0] for r in conn.execute("SELECT version FROM schema_migrations")}
+        for i, stmt in enumerate(schema_statements(), start=1):
+            if i in done:
+                continue
+            conn.execute(stmt)
+            conn.execute("INSERT INTO schema_migrations (version) VALUES (?)", (i,))
 
     @staticmethod
     def _migrate_user_columns(conn):
@@ -814,6 +848,54 @@ class Store:
         with self._connect() as conn:
             conn.execute(
                 "DELETE FROM api_keys WHERE id = ? AND user_id = ?", (kid, user_id))
+
+    # -- plans & subscriptions -------------------------------------------------
+    def upsert_plan(self, plan_id, name, price_usd, max_alerts, max_api_keys):
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO plans (id, name, price_usd, max_alerts, max_api_keys) "
+                "VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET "
+                "name = excluded.name, price_usd = excluded.price_usd, "
+                "max_alerts = excluded.max_alerts, max_api_keys = excluded.max_api_keys",
+                (str(plan_id), str(name), float(price_usd), int(max_alerts),
+                 int(max_api_keys)))
+
+    def get_plan(self, plan_id):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT id, name, price_usd, max_alerts, max_api_keys FROM plans "
+                "WHERE id = ?", (str(plan_id),)).fetchone()
+        return dict(row) if row else None
+
+    def get_subscription(self, user_id):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT user_id, plan_id, status, stripe_customer_id, "
+                "stripe_subscription_id, updated_at FROM subscriptions "
+                "WHERE user_id = ?", (int(user_id or 0),)).fetchone()
+        return dict(row) if row else None
+
+    def get_subscription_by_stripe(self, stripe_subscription_id):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT user_id, plan_id, status FROM subscriptions "
+                "WHERE stripe_subscription_id = ?",
+                (str(stripe_subscription_id),)).fetchone()
+        return dict(row) if row else None
+
+    def set_subscription(self, user_id, plan_id, status="active",
+                         stripe_customer_id=None, stripe_subscription_id=None):
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO subscriptions (user_id, plan_id, status, "
+                "stripe_customer_id, stripe_subscription_id) VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT(user_id) DO UPDATE SET plan_id = excluded.plan_id, "
+                "status = excluded.status, "
+                "stripe_customer_id = COALESCE(excluded.stripe_customer_id, subscriptions.stripe_customer_id), "
+                "stripe_subscription_id = COALESCE(excluded.stripe_subscription_id, subscriptions.stripe_subscription_id), "
+                "updated_at = CURRENT_TIMESTAMP",
+                (int(user_id or 0), str(plan_id), str(status),
+                 stripe_customer_id, stripe_subscription_id))
 
     def touch_api_key(self, kid):
         with self._connect() as conn:
@@ -1587,3 +1669,158 @@ class Store:
                     (token_id,),
                 )
             return cur.rowcount > 0
+
+_POSTGRES_PREFIXES = ("postgres://", "postgresql://")
+
+
+def is_postgres_url(url):
+    return str(url or "").strip().startswith(_POSTGRES_PREFIXES)
+
+
+def schema_statements(schema=SCHEMA):
+    """Ordered individual DDL statements (used by the migration runner)."""
+    return [s.strip() for s in str(schema).split(";") if s.strip()]
+
+
+def _rewrite_insert_variants(sql):
+    import re
+    m = re.match(r"\s*INSERT\s+OR\s+REPLACE\s+INTO\s+(\w+)\s*\(([^)]+)\)", sql, re.I)
+    if m:
+        table, cols = m.group(1), [c.strip() for c in m.group(2).split(",")]
+        head = f"INSERT INTO {table} ({', '.join(cols)})"
+        rest = sql[m.end():]
+        updates = ", ".join(f"{c} = excluded.{c}" for c in cols[1:])
+        conflict = (f" ON CONFLICT DO UPDATE SET {updates}" if updates
+                    else " ON CONFLICT DO NOTHING")
+        return head + rest + conflict
+    m = re.match(r"\s*INSERT\s+OR\s+IGNORE\s+INTO\s+(\w+)\s*\(([^)]+)\)", sql, re.I)
+    if m:
+        table, cols = m.group(1), [c.strip() for c in m.group(2).split(",")]
+        return (f"INSERT INTO {table} ({', '.join(cols)})" + sql[m.end():]
+                + " ON CONFLICT DO NOTHING")
+    return sql
+
+
+def adapt_sql_for_postgres(sql):
+    """Translate SQLite SQL and qmark placeholders for Postgres/psycopg."""
+    out = _rewrite_insert_variants(str(sql))
+    out = out.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "SERIAL PRIMARY KEY")
+    out = out.replace("AUTOINCREMENT", "")
+    out = out.replace("?", "%s")
+    return out
+
+
+class _PgRow(dict):
+    """sqlite3.Row-like access: supports row[0] and row["name"]."""
+
+    def __init__(self, columns, values):
+        super().__init__(zip(columns, values))
+        self._values = tuple(values)
+
+    def __getitem__(self, key):
+        return self._values[key] if isinstance(key, int) else dict.__getitem__(self, key)
+
+
+class _PgCursor:
+    def __init__(self, cur):
+        self._cur = cur
+        self._columns = [c[0] for c in (getattr(cur, "description", None) or [])]
+
+    def _wrap(self, row):
+        return None if row is None else _PgRow(self._columns, row)
+
+    def fetchone(self):
+        return self._wrap(self._cur.fetchone())
+
+    def fetchall(self):
+        return [self._wrap(r) for r in self._cur.fetchall()]
+
+    def __iter__(self):
+        return (self._wrap(r) for r in self._cur)
+
+    @property
+    def rowcount(self):
+        return self._cur.rowcount
+
+    @property
+    def lastrowid(self):
+        # psycopg has no lastrowid; use INSERT ... RETURNING id in the SQL.
+        return getattr(self._cur, "lastrowid", None)
+
+
+class _PgConnection:
+    """sqlite3.Connection-compatible facade over a psycopg connection."""
+
+    def __init__(self, conn):
+        self._conn = conn
+
+    def execute(self, sql, params=()):
+        cur = self._conn.cursor()
+        cur.execute(adapt_sql_for_postgres(sql), params or ())
+        return _PgCursor(cur)
+
+    def executemany(self, sql, seq):
+        cur = self._conn.cursor()
+        cur.executemany(adapt_sql_for_postgres(sql), seq)
+        return _PgCursor(cur)
+
+    def executescript(self, script):
+        cur = self._conn.cursor()
+        for stmt in schema_statements(script):
+            cur.execute(adapt_sql_for_postgres(stmt))
+        return _PgCursor(cur)
+
+    def commit(self):
+        self._conn.commit()
+
+    def rollback(self):
+        self._conn.rollback()
+
+    def close(self):
+        self._conn.close()
+
+
+class PostgresStore(Store):
+    """Optional Postgres backend (psycopg v3 imported lazily).
+
+    Same public API as Store, with qmark placeholders and SQLite DDL
+    translated on the way in. SQLite remains the default and fully tested
+    backend; enable Postgres with STOCK_DATABASE_URL. psycopg has no
+    ``lastrowid``, so methods relying on it need ``RETURNING id``.
+    """
+    dialect = "postgres"
+
+    def __init__(self, dsn):
+        global psycopg
+        try:
+            import psycopg as _psycopg
+            psycopg = _psycopg
+        except ImportError as exc:
+            raise RuntimeError(
+                "STOCK_DATABASE_URL points at Postgres but 'psycopg' is not "
+                "installed. Install with: pip install 'psycopg[binary]'") from exc
+        self.dsn = str(dsn)
+        self.path = self.dsn
+        with self._connect() as conn:
+            self.migrate(conn)
+
+    @contextmanager
+    def _connect(self):
+        conn = _PgConnection(psycopg.connect(self.dsn))
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+
+def get_store(path=None):
+    """Factory: Postgres when STOCK_DATABASE_URL is a postgres URL, else SQLite."""
+    import os
+    url = os.environ.get("STOCK_DATABASE_URL", "").strip()
+    if is_postgres_url(url):
+        return PostgresStore(url)
+    return Store(path or os.environ.get("STOCK_DB_PATH", "stock.db"))

@@ -407,6 +407,27 @@ document.querySelector("#brokerImportBtn").addEventListener("click", async () =>
   if (res.ok) { load(); loadForecast(); loadDrift(); loadSectorAllocation(); loadPortBacktest(); }
 });
 
+async function loadPaperRisk() {
+  try {
+    const d = await (await fetch("/api/paper-trades/risk?confidence=0.95")).json();
+    const card = (k, v) => `<div class="card"><h3>${k}</h3><div class="value">${v}</div></div>`;
+    const pct = (v) => (v == null ? "—" : `${v}%`);
+    const cards = [
+      card("Paper 1d VaR (hist)", pct(d.var_1d_hist_pct)),
+      card("Paper 10d VaR (hist)", pct(d.var_10d_hist_pct)),
+      card("Paper 1d VaR (param)", pct(d.var_1d_param_pct)),
+      card("VaR coverage", pct(d.var_coverage_pct)),
+    ];
+    const warns = (d.concentration_warnings || [])
+      .map((w) => `${w.symbol} ${w.weight_pct}%`).join(", ");
+    if (warns) cards.push(card("Concentration warnings", warns));
+    const betas = Object.entries(d.betas || {})
+      .map(([s, b]) => `${s} ${b}`).join(", ");
+    if (betas) cards.push(card("Beta vs benchmark", betas));
+    document.querySelector("#paperRisk").innerHTML = cards.join("");
+  } catch { /* risk panel is best-effort */ }
+}
+
 async function loadPaper() {
   try {
     const d = await (await fetch("/api/paper-trades")).json();
@@ -469,6 +490,7 @@ document.querySelector("#paperRows").addEventListener("click", async (e) => {
 });
 
 loadPaper();
+loadPaperRisk();
 loadRisk();
 loadTax();
 loadDividendIncome();

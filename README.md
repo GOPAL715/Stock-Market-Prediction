@@ -17,9 +17,13 @@ verdict before it ships. Coding agents must read [AGENTS.md](AGENTS.md) first.
 
 ## Release v1.56
 
-Read-only share links for portfolio/forecast snapshots: HMAC-signed, expiring
-and user-scoped, with recursive PII stripping, audit entries on create/revoke,
-and a share panel on the portfolio page.
+Shareable strategy JSON: the stock-page backtest toolbar can export a custom
+strategy (DSL, params, config) as a versioned `strategy-v1` document and import
+one back into the form; unknown schema versions are rejected.
+
+OHLC backtest realism: margin requirement per position (with entries blocked
+when free margin is insufficient), annual borrow cost on short positions, and
+gap-through stop/take-profit fills, all exposed in the backtest toolbar.
 
 ## Release v1.55
 
