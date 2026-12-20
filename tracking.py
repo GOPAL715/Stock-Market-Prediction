@@ -2043,7 +2043,7 @@ def evaluate(rows, dated_by_symbol, meta_by_symbol):
     }
 
 
-def market_breadth(market, symbols=None):
+def breadth_advance_decline(market, symbols=None):
     """Compute advance/decline counts and % above SMA50 / SMA200."""
     syms = list(symbols) if symbols is not None else list(market.symbols())[:200]
     adv = dec = unch = above50 = above200 = n_valid = 0

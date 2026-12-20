@@ -74,7 +74,8 @@ from tracking import (compare_series, compare_snapshots, correlation_matrix,
                       portfolio_optimize,
                       earnings_reactions,
                       interval_calibration,
-                      log_live_predictions, market_breadth, maturing_schedule,
+                      log_live_predictions, market_breadth, breadth_advance_decline,
+                      maturing_schedule,
                       model_accuracy,
                       momentum_leaderboard, most_correlated_peers, multi_timeframe,
                       eval_screener_dsl, paper_summary, parse_broker_csv,
@@ -4348,6 +4349,7 @@ def create_app(db_path=None, market=None, start_live=True,
                 market, [q["symbol"] for q in quotes if q["sector"] == sector])
         payload = {"market": market_filter,
                    **market_breadth(market, symbols),
+                   "advance_decline": breadth_advance_decline(market, symbols),
                    "by_sector": by_sector}
         _breadth_cache[market_filter] = (time.time() + 300, payload)
         return jsonify(payload)
