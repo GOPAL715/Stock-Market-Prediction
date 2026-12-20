@@ -223,6 +223,14 @@ def create_app(db_path=None, market=None, start_live=True,
         pass
     job_queue = JobQueue(store, workers=_n_workers if start_live else 0)
     job_queue.register("ping", lambda payload, progress: {"pong": True, **(payload or {})})
+    from webhooks_outbox import WebhookDispatcher
+    webhook_dispatcher = WebhookDispatcher(
+        store, transport=app.config.get("WEBHOOK_TRANSPORT"))
+    app.config["WEBHOOK_DISPATCHER"] = webhook_dispatcher
+    job_queue.register(
+        "webhook_delivery",
+        lambda payload, progress: webhook_dispatcher.process_due(
+            limit=int((payload or {}).get("limit", 100))))
     app.config["JOB_QUEUE"] = job_queue
     if start_live:
         job_queue.start()
@@ -467,22 +475,19 @@ def create_app(db_path=None, market=None, start_live=True,
         url = store.get_setting(user_id, "webhook_url", "")
         if not url:
             return
+        try:
+            event_type = payload.get("type") or payload.get("kind") or "notification"
+            delivery = webhook_dispatcher.enqueue(user_id, url, event_type, payload)
+        except Exception:
+            return  # webhook failures never affect delivery
 
-        def _post():
+        def _deliver():
             try:
-                data = json.dumps(payload).encode()
-                headers = {"Content-Type": "application/json"}
-                secret = store.get_setting(user_id, "webhook_secret", "")
-                if secret:
-                    headers["X-Webhook-Signature"] = hmac.new(
-                        secret.encode(), data, hashlib.sha256).hexdigest()
-                req = urllib.request.Request(url, data=data, headers=headers,
-                                             method="POST")
-                urllib.request.urlopen(req, timeout=5).read(1024)
+                webhook_dispatcher.attempt(delivery["id"])
             except Exception:
-                pass  # webhook failures never affect delivery
+                pass  # recorded as pending/dead-letter, never raised
 
-        threading.Thread(target=_post, daemon=True).start()
+        threading.Thread(target=_deliver, daemon=True).start()
 
     def notify_user(user_id, kind, title, body="", link=""):
         """Deliver by the user's digest_frequency setting: immediate ->
@@ -1354,8 +1359,21 @@ def create_app(db_path=None, market=None, start_live=True,
             work()
         return True
 
+    def process_webhook_deliveries(threaded=False):
+        def work():
+            try:
+                webhook_dispatcher.process_due()
+            except Exception:
+                pass  # retries stay pending; never break the scheduler
+
+        if threaded:
+            threading.Thread(target=work, daemon=True).start()
+        else:
+            work()
+
     def _on_tick():
         evaluate_alerts_now()
+        process_webhook_deliveries(threaded=True)
         maybe_log_live_predictions()
         maybe_refresh_fundamentals(threaded=True)
         maybe_refresh_earnings(threaded=True)
@@ -4423,6 +4441,36 @@ def create_app(db_path=None, market=None, start_live=True,
             flush_pending(uid)  # switching to immediate releases queued events
         return jsonify(store.settings(uid))
 
+    @app.get("/api/webhooks/deliveries")
+    def api_webhook_deliveries():
+        try:
+            limit = int(request.args.get("limit", 50))
+        except (TypeError, ValueError):
+            return jsonify(error="limit must be an integer"), 400
+        if not 1 <= limit <= 200:
+            return jsonify(error="limit must be between 1 and 200"), 400
+        rows = store.list_webhook_deliveries(current_user_id(), limit=limit)
+        return jsonify(deliveries=[{
+            "id": r["id"], "event_id": r["event_id"],
+            "event_type": r["event_type"], "status": r["status"],
+            "attempts": r["attempts"], "max_attempts": r["max_attempts"],
+            "next_attempt_at": r["next_attempt_at"],
+            "last_status": r["last_status"], "last_error": r["last_error"],
+            "created_at": r["created_at"], "delivered_at": r["delivered_at"],
+        } for r in rows])
+
+    @app.post("/api/webhooks/deliveries/<int:delivery_id>/replay")
+    def api_webhook_replay(delivery_id):
+        row = store.webhook_delivery(delivery_id)
+        if row is None or row["user_id"] != current_user_id():
+            return jsonify(error="Webhook delivery not found"), 404
+        updated = webhook_dispatcher.replay(delivery_id,
+                                            user_id=current_user_id())
+        if updated is None:
+            return jsonify(error="Webhook delivery not found"), 404
+        return jsonify(replayed=True, id=updated["id"],
+                       status=updated["status"], attempts=updated["attempts"])
+
     @app.get("/settings")
     def settings_page():
         return render_template("settings.html")
@@ -4485,6 +4533,8 @@ def create_app(db_path=None, market=None, start_live=True,
     # -- API: self-hosted docs -------------------------------------------------------------
     ENDPOINTS = [
         ("Market", "GET", "/api/health", "Mode, real/simulated/cached symbol counts"),
+        ("Notifications", "GET", "/api/webhooks/deliveries?limit=", "Outbound webhook delivery log (status, attempts, errors)"),
+        ("Notifications", "POST", "/api/webhooks/deliveries/<int:delivery_id>/replay", "Replay a failed/dead-letter webhook delivery"),
         ("Market", "GET", "/api/stocks?q=&sort=&order=&market=", "All quotes (market=ALL|US|IN)"),
         ("Market", "GET", "/api/stocks/<symbol>", "Single quote incl. data source"),
         ("Market", "GET", "/api/stocks/<symbol>/history?range=&format=&agg=", "Close or OHLC series (agg=week|month)"),

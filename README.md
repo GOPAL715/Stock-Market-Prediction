@@ -15,6 +15,13 @@ Claim an issue by commenting "I am working on this"; the `claim` workflow
 assigns you. Every model change requires an A/B experiment with a recorded
 verdict before it ships. Coding agents must read [AGENTS.md](AGENTS.md) first.
 
+## Release v1.56
+
+Signed outbound webhooks with durable delivery: HMAC-signed envelopes, a
+persistent delivery log with exponential backoff and dead-letter after N
+attempts, a manual replay endpoint, and delivery processing on the scheduler
+tick (originating requests never block on webhook I/O).
+
 ## Release v1.55
 
 v1.55 adds parameterised custom strategies: shorthand indicators with defaults

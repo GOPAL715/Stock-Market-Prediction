@@ -108,6 +108,26 @@ CREATE TABLE IF NOT EXISTS audit_log (
     detail TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS webhook_deliveries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL DEFAULT 0,
+    event_id TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    url TEXT NOT NULL,
+    envelope_json TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    max_attempts INTEGER NOT NULL DEFAULT 5,
+    next_attempt_at TEXT,
+    last_status INTEGER,
+    last_error TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT,
+    delivered_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_due
+    ON webhook_deliveries (status, next_attempt_at);
 CREATE TABLE IF NOT EXISTS analyst_target_state (
     user_id INTEGER NOT NULL DEFAULT 0,
     symbol TEXT NOT NULL,
@@ -973,6 +993,84 @@ class Store:
             return [dict(r) for r in conn.execute(
                 "SELECT id, action, detail, created_at FROM audit_log "
                 "WHERE user_id = ? ORDER BY id DESC LIMIT ?", (user_id, limit))]
+
+    # -- outbound webhook deliveries -------------------------------------------
+    _WEBHOOK_FIELDS = {"status", "attempts", "max_attempts", "next_attempt_at",
+                       "last_status", "last_error", "updated_at", "delivered_at"}
+
+    def _webhook_row(self, row):
+        out = dict(row)
+        try:
+            out["envelope"] = json.loads(out.pop("envelope_json"))
+        except (TypeError, ValueError):
+            out["envelope"] = {}
+        try:
+            out["payload"] = json.loads(out.pop("payload_json"))
+        except (TypeError, ValueError):
+            out["payload"] = {}
+        return out
+
+    def create_webhook_delivery(self, user_id, event_id, event_type, url,
+                                envelope, payload, max_attempts=5):
+        from datetime import datetime
+        now = datetime.now().isoformat(timespec="seconds")
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO webhook_deliveries (user_id, event_id, event_type, url, "
+                "envelope_json, payload_json, status, attempts, max_attempts, "
+                "next_attempt_at, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?)",
+                (int(user_id or 0), str(event_id), str(event_type), str(url),
+                 json.dumps(envelope), json.dumps(payload), int(max_attempts),
+                 now, now, now))
+            delivery_id = cur.lastrowid
+        return self.webhook_delivery(delivery_id)
+
+    def webhook_delivery(self, delivery_id):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM webhook_deliveries WHERE id = ?",
+                (int(delivery_id),)).fetchone()
+        return self._webhook_row(row) if row else None
+
+    def update_webhook_delivery(self, delivery_id, **fields):
+        allowed = {k: v for k, v in fields.items()
+                   if k in self._WEBHOOK_FIELDS}
+        if not allowed:
+            return False
+        cols = ", ".join(f"{k} = ?" for k in allowed)  # whitelisted names only
+        with self._connect() as conn:
+            cur = conn.execute(
+                f"UPDATE webhook_deliveries SET {cols} WHERE id = ?",
+                (*allowed.values(), int(delivery_id)))
+            return cur.rowcount > 0
+
+    def due_webhook_deliveries(self, now_iso, limit=100):
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM webhook_deliveries WHERE status = 'pending' "
+                "AND (next_attempt_at IS NULL OR next_attempt_at <= ?) "
+                "ORDER BY next_attempt_at, id LIMIT ?",
+                (str(now_iso), int(limit))).fetchall()
+        return [self._webhook_row(r) for r in rows]
+
+    def reset_webhook_delivery(self, delivery_id, next_attempt_at=None):
+        from datetime import datetime
+        now = datetime.now().isoformat(timespec="seconds")
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE webhook_deliveries SET status = 'pending', attempts = 0, "
+                "next_attempt_at = ?, last_error = '', updated_at = ? WHERE id = ?",
+                (next_attempt_at or now, now, int(delivery_id)))
+            return cur.rowcount > 0
+
+    def list_webhook_deliveries(self, user_id, limit=50):
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM webhook_deliveries WHERE user_id = ? "
+                "ORDER BY id DESC LIMIT ?",
+                (int(user_id or 0), int(limit))).fetchall()
+        return [self._webhook_row(r) for r in rows]
 
     # -- alert templates ---------------------------------------------------------
     def templates(self, user_id):
