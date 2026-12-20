@@ -1,9 +1,50 @@
 """SQLite persistence for the watchlist and portfolio holdings (stdlib only)."""
 
 import json
+import os
 import sqlite3
+import time
 from contextlib import contextmanager
 from datetime import date
+
+
+class _SlowQueryLoggingConnection:
+    """sqlite3 connection proxy that logs slow statements by shape only.
+
+    Enabled only when STOCK_SLOW_QUERY_MS is set; parameter values are never
+    logged (observability.params_shape records Python types only).
+    """
+
+    def __init__(self, conn, threshold_ms):
+        self._conn = conn
+        self._threshold_ms = float(threshold_ms)
+
+    def _timed(self, fn, sql, *args):
+        started = time.perf_counter()
+        try:
+            return fn(sql, *args)
+        finally:
+            duration_ms = (time.perf_counter() - started) * 1000
+            if duration_ms >= self._threshold_ms:
+                try:
+                    from observability import log_slow_query
+                    params = args[0] if args else None
+                    log_slow_query(duration_ms, sql, params,
+                                   threshold_ms=self._threshold_ms)
+                except Exception:
+                    pass  # observability must never break a query
+
+    def execute(self, sql, parameters=()):
+        return self._timed(self._conn.execute, sql, parameters)
+
+    def executemany(self, sql, seq_of_parameters):
+        return self._timed(self._conn.executemany, sql, seq_of_parameters)
+
+    def executescript(self, sql_script):
+        return self._timed(self._conn.executescript, sql_script)
+
+    def __getattr__(self, name):
+        return getattr(self._conn, name)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS watchlist (
@@ -77,6 +118,21 @@ CREATE TABLE IF NOT EXISTS api_keys (
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     last_used_at TEXT
 );
+CREATE TABLE IF NOT EXISTS plans (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    price_usd REAL NOT NULL DEFAULT 0,
+    max_alerts INTEGER NOT NULL DEFAULT 5,
+    max_api_keys INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS subscriptions (
+    user_id INTEGER PRIMARY KEY,
+    plan_id TEXT NOT NULL DEFAULT 'free',
+    status TEXT NOT NULL DEFAULT 'active',
+    stripe_customer_id TEXT,
+    stripe_subscription_id TEXT,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 CREATE TABLE IF NOT EXISTS watchlist_groups (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL DEFAULT 0,
@@ -108,6 +164,26 @@ CREATE TABLE IF NOT EXISTS audit_log (
     detail TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS webhook_deliveries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL DEFAULT 0,
+    event_id TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    url TEXT NOT NULL,
+    envelope_json TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    max_attempts INTEGER NOT NULL DEFAULT 5,
+    next_attempt_at TEXT,
+    last_status INTEGER,
+    last_error TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT,
+    delivered_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_due
+    ON webhook_deliveries (status, next_attempt_at);
 CREATE TABLE IF NOT EXISTS analyst_target_state (
     user_id INTEGER NOT NULL DEFAULT 0,
     symbol TEXT NOT NULL,
@@ -280,15 +356,45 @@ CREATE TABLE IF NOT EXISTS digest_snapshots (
 );
 CREATE INDEX IF NOT EXISTS idx_digest_snapshots_user
     ON digest_snapshots (user_id, id DESC);
+
+CREATE TABLE IF NOT EXISTS share_links (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    token_id TEXT UNIQUE NOT NULL,
+    user_id INTEGER NOT NULL DEFAULT 0,
+    kind TEXT NOT NULL DEFAULT 'snapshot',
+    payload_json TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    revoked INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 """
 
 
 class Store:
+    dialect = "sqlite"
+
     def __init__(self, path="stock.db"):
         self.path = str(path)
         with self._connect() as conn:
-            conn.executescript(SCHEMA)
+            self.migrate(conn)
             self._migrate_user_columns(conn)
+
+    def migrate(self, conn):
+        """Apply SCHEMA statements in order exactly once (additive, idempotent).
+
+        ``schema_migrations`` records each applied statement number, so the
+        runner can be verified from an empty database and re-run safely.
+        """
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS schema_migrations ("
+            "version INTEGER PRIMARY KEY, "
+            "applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
+        done = {r[0] for r in conn.execute("SELECT version FROM schema_migrations")}
+        for i, stmt in enumerate(schema_statements(), start=1):
+            if i in done:
+                continue
+            conn.execute(stmt)
+            conn.execute("INSERT INTO schema_migrations (version) VALUES (?)", (i,))
 
     @staticmethod
     def _migrate_user_columns(conn):
@@ -432,7 +538,12 @@ class Store:
         conn = sqlite3.connect(self.path)
         conn.row_factory = sqlite3.Row
         try:
-            yield conn
+            threshold_ms = float(os.environ.get("STOCK_SLOW_QUERY_MS", "0") or 0)
+        except ValueError:
+            threshold_ms = 0.0
+        try:
+            yield (_SlowQueryLoggingConnection(conn, threshold_ms)
+                   if threshold_ms > 0 else conn)
             conn.commit()
         except Exception:
             conn.rollback()
@@ -804,6 +915,54 @@ class Store:
             conn.execute(
                 "DELETE FROM api_keys WHERE id = ? AND user_id = ?", (kid, user_id))
 
+    # -- plans & subscriptions -------------------------------------------------
+    def upsert_plan(self, plan_id, name, price_usd, max_alerts, max_api_keys):
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO plans (id, name, price_usd, max_alerts, max_api_keys) "
+                "VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET "
+                "name = excluded.name, price_usd = excluded.price_usd, "
+                "max_alerts = excluded.max_alerts, max_api_keys = excluded.max_api_keys",
+                (str(plan_id), str(name), float(price_usd), int(max_alerts),
+                 int(max_api_keys)))
+
+    def get_plan(self, plan_id):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT id, name, price_usd, max_alerts, max_api_keys FROM plans "
+                "WHERE id = ?", (str(plan_id),)).fetchone()
+        return dict(row) if row else None
+
+    def get_subscription(self, user_id):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT user_id, plan_id, status, stripe_customer_id, "
+                "stripe_subscription_id, updated_at FROM subscriptions "
+                "WHERE user_id = ?", (int(user_id or 0),)).fetchone()
+        return dict(row) if row else None
+
+    def get_subscription_by_stripe(self, stripe_subscription_id):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT user_id, plan_id, status FROM subscriptions "
+                "WHERE stripe_subscription_id = ?",
+                (str(stripe_subscription_id),)).fetchone()
+        return dict(row) if row else None
+
+    def set_subscription(self, user_id, plan_id, status="active",
+                         stripe_customer_id=None, stripe_subscription_id=None):
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO subscriptions (user_id, plan_id, status, "
+                "stripe_customer_id, stripe_subscription_id) VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT(user_id) DO UPDATE SET plan_id = excluded.plan_id, "
+                "status = excluded.status, "
+                "stripe_customer_id = COALESCE(excluded.stripe_customer_id, subscriptions.stripe_customer_id), "
+                "stripe_subscription_id = COALESCE(excluded.stripe_subscription_id, subscriptions.stripe_subscription_id), "
+                "updated_at = CURRENT_TIMESTAMP",
+                (int(user_id or 0), str(plan_id), str(status),
+                 stripe_customer_id, stripe_subscription_id))
+
     def touch_api_key(self, kid):
         with self._connect() as conn:
             conn.execute(
@@ -973,6 +1132,84 @@ class Store:
             return [dict(r) for r in conn.execute(
                 "SELECT id, action, detail, created_at FROM audit_log "
                 "WHERE user_id = ? ORDER BY id DESC LIMIT ?", (user_id, limit))]
+
+    # -- outbound webhook deliveries -------------------------------------------
+    _WEBHOOK_FIELDS = {"status", "attempts", "max_attempts", "next_attempt_at",
+                       "last_status", "last_error", "updated_at", "delivered_at"}
+
+    def _webhook_row(self, row):
+        out = dict(row)
+        try:
+            out["envelope"] = json.loads(out.pop("envelope_json"))
+        except (TypeError, ValueError):
+            out["envelope"] = {}
+        try:
+            out["payload"] = json.loads(out.pop("payload_json"))
+        except (TypeError, ValueError):
+            out["payload"] = {}
+        return out
+
+    def create_webhook_delivery(self, user_id, event_id, event_type, url,
+                                envelope, payload, max_attempts=5):
+        from datetime import datetime
+        now = datetime.now().isoformat(timespec="seconds")
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO webhook_deliveries (user_id, event_id, event_type, url, "
+                "envelope_json, payload_json, status, attempts, max_attempts, "
+                "next_attempt_at, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?)",
+                (int(user_id or 0), str(event_id), str(event_type), str(url),
+                 json.dumps(envelope), json.dumps(payload), int(max_attempts),
+                 now, now, now))
+            delivery_id = cur.lastrowid
+        return self.webhook_delivery(delivery_id)
+
+    def webhook_delivery(self, delivery_id):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM webhook_deliveries WHERE id = ?",
+                (int(delivery_id),)).fetchone()
+        return self._webhook_row(row) if row else None
+
+    def update_webhook_delivery(self, delivery_id, **fields):
+        allowed = {k: v for k, v in fields.items()
+                   if k in self._WEBHOOK_FIELDS}
+        if not allowed:
+            return False
+        cols = ", ".join(f"{k} = ?" for k in allowed)  # whitelisted names only
+        with self._connect() as conn:
+            cur = conn.execute(
+                f"UPDATE webhook_deliveries SET {cols} WHERE id = ?",
+                (*allowed.values(), int(delivery_id)))
+            return cur.rowcount > 0
+
+    def due_webhook_deliveries(self, now_iso, limit=100):
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM webhook_deliveries WHERE status = 'pending' "
+                "AND (next_attempt_at IS NULL OR next_attempt_at <= ?) "
+                "ORDER BY next_attempt_at, id LIMIT ?",
+                (str(now_iso), int(limit))).fetchall()
+        return [self._webhook_row(r) for r in rows]
+
+    def reset_webhook_delivery(self, delivery_id, next_attempt_at=None):
+        from datetime import datetime
+        now = datetime.now().isoformat(timespec="seconds")
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE webhook_deliveries SET status = 'pending', attempts = 0, "
+                "next_attempt_at = ?, last_error = '', updated_at = ? WHERE id = ?",
+                (next_attempt_at or now, now, int(delivery_id)))
+            return cur.rowcount > 0
+
+    def list_webhook_deliveries(self, user_id, limit=50):
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM webhook_deliveries WHERE user_id = ? "
+                "ORDER BY id DESC LIMIT ?",
+                (int(user_id or 0), int(limit))).fetchall()
+        return [self._webhook_row(r) for r in rows]
 
     # -- alert templates ---------------------------------------------------------
     def templates(self, user_id):
@@ -1526,3 +1763,208 @@ class Store:
             conn.execute(
                 "UPDATE alerts SET active = 1, triggered_at = NULL, "
                 "triggered_price = NULL WHERE id = ?", (alert_id,))
+
+    def create_share_link(self, token_id, user_id, kind, payload, expires_at):
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO share_links (token_id, user_id, kind, payload_json, expires_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (token_id, int(user_id or 0), str(kind or "snapshot"),
+                 json.dumps(payload), str(expires_at)),
+            )
+
+    def get_share_link(self, token_id):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT token_id, kind, payload_json, expires_at, revoked, created_at "
+                "FROM share_links WHERE token_id = ?", (token_id,)
+            ).fetchone()
+        if not row:
+            return None
+        return {
+            "token_id": row[0],
+            "kind": row[1],
+            "payload": json.loads(row[2]),
+            "expires_at": row[3],
+            "revoked": bool(row[4]),
+            "created_at": row[5],
+        }
+
+    def list_share_links(self, user_id, limit=50):
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT token_id, kind, expires_at, revoked, created_at FROM share_links "
+                "WHERE user_id = ? ORDER BY created_at DESC LIMIT ?",
+                (int(user_id or 0), int(limit)),
+            ).fetchall()
+        return [{"token_id": r[0], "kind": r[1], "expires_at": r[2],
+                 "revoked": bool(r[3]), "created_at": r[4]} for r in rows]
+
+    def revoke_share_link(self, token_id, user_id=None):
+        with self._connect() as conn:
+            if user_id is not None:
+                cur = conn.execute(
+                    "UPDATE share_links SET revoked = 1 WHERE token_id = ? AND user_id = ?",
+                    (token_id, int(user_id)),
+                )
+            else:
+                cur = conn.execute(
+                    "UPDATE share_links SET revoked = 1 WHERE token_id = ?",
+                    (token_id,),
+                )
+            return cur.rowcount > 0
+
+_POSTGRES_PREFIXES = ("postgres://", "postgresql://")
+
+
+def is_postgres_url(url):
+    return str(url or "").strip().startswith(_POSTGRES_PREFIXES)
+
+
+def schema_statements(schema=SCHEMA):
+    """Ordered individual DDL statements (used by the migration runner)."""
+    return [s.strip() for s in str(schema).split(";") if s.strip()]
+
+
+def _rewrite_insert_variants(sql):
+    import re
+    m = re.match(r"\s*INSERT\s+OR\s+REPLACE\s+INTO\s+(\w+)\s*\(([^)]+)\)", sql, re.I)
+    if m:
+        table, cols = m.group(1), [c.strip() for c in m.group(2).split(",")]
+        head = f"INSERT INTO {table} ({', '.join(cols)})"
+        rest = sql[m.end():]
+        updates = ", ".join(f"{c} = excluded.{c}" for c in cols[1:])
+        conflict = (f" ON CONFLICT DO UPDATE SET {updates}" if updates
+                    else " ON CONFLICT DO NOTHING")
+        return head + rest + conflict
+    m = re.match(r"\s*INSERT\s+OR\s+IGNORE\s+INTO\s+(\w+)\s*\(([^)]+)\)", sql, re.I)
+    if m:
+        table, cols = m.group(1), [c.strip() for c in m.group(2).split(",")]
+        return (f"INSERT INTO {table} ({', '.join(cols)})" + sql[m.end():]
+                + " ON CONFLICT DO NOTHING")
+    return sql
+
+
+def adapt_sql_for_postgres(sql):
+    """Translate SQLite SQL and qmark placeholders for Postgres/psycopg."""
+    out = _rewrite_insert_variants(str(sql))
+    out = out.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "SERIAL PRIMARY KEY")
+    out = out.replace("AUTOINCREMENT", "")
+    out = out.replace("?", "%s")
+    return out
+
+
+class _PgRow(dict):
+    """sqlite3.Row-like access: supports row[0] and row["name"]."""
+
+    def __init__(self, columns, values):
+        super().__init__(zip(columns, values))
+        self._values = tuple(values)
+
+    def __getitem__(self, key):
+        return self._values[key] if isinstance(key, int) else dict.__getitem__(self, key)
+
+
+class _PgCursor:
+    def __init__(self, cur):
+        self._cur = cur
+        self._columns = [c[0] for c in (getattr(cur, "description", None) or [])]
+
+    def _wrap(self, row):
+        return None if row is None else _PgRow(self._columns, row)
+
+    def fetchone(self):
+        return self._wrap(self._cur.fetchone())
+
+    def fetchall(self):
+        return [self._wrap(r) for r in self._cur.fetchall()]
+
+    def __iter__(self):
+        return (self._wrap(r) for r in self._cur)
+
+    @property
+    def rowcount(self):
+        return self._cur.rowcount
+
+    @property
+    def lastrowid(self):
+        # psycopg has no lastrowid; use INSERT ... RETURNING id in the SQL.
+        return getattr(self._cur, "lastrowid", None)
+
+
+class _PgConnection:
+    """sqlite3.Connection-compatible facade over a psycopg connection."""
+
+    def __init__(self, conn):
+        self._conn = conn
+
+    def execute(self, sql, params=()):
+        cur = self._conn.cursor()
+        cur.execute(adapt_sql_for_postgres(sql), params or ())
+        return _PgCursor(cur)
+
+    def executemany(self, sql, seq):
+        cur = self._conn.cursor()
+        cur.executemany(adapt_sql_for_postgres(sql), seq)
+        return _PgCursor(cur)
+
+    def executescript(self, script):
+        cur = self._conn.cursor()
+        for stmt in schema_statements(script):
+            cur.execute(adapt_sql_for_postgres(stmt))
+        return _PgCursor(cur)
+
+    def commit(self):
+        self._conn.commit()
+
+    def rollback(self):
+        self._conn.rollback()
+
+    def close(self):
+        self._conn.close()
+
+
+class PostgresStore(Store):
+    """Optional Postgres backend (psycopg v3 imported lazily).
+
+    Same public API as Store, with qmark placeholders and SQLite DDL
+    translated on the way in. SQLite remains the default and fully tested
+    backend; enable Postgres with STOCK_DATABASE_URL. psycopg has no
+    ``lastrowid``, so methods relying on it need ``RETURNING id``.
+    """
+    dialect = "postgres"
+
+    def __init__(self, dsn):
+        global psycopg
+        try:
+            import psycopg as _psycopg
+            psycopg = _psycopg
+        except ImportError as exc:
+            raise RuntimeError(
+                "STOCK_DATABASE_URL points at Postgres but 'psycopg' is not "
+                "installed. Install with: pip install 'psycopg[binary]'") from exc
+        self.dsn = str(dsn)
+        self.path = self.dsn
+        with self._connect() as conn:
+            self.migrate(conn)
+
+    @contextmanager
+    def _connect(self):
+        conn = _PgConnection(psycopg.connect(self.dsn))
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+
+def get_store(path=None):
+    """Factory: Postgres when STOCK_DATABASE_URL is a postgres URL, else SQLite."""
+    import os
+    url = os.environ.get("STOCK_DATABASE_URL", "").strip()
+    if is_postgres_url(url):
+        return PostgresStore(url)
+    return Store(path or os.environ.get("STOCK_DB_PATH", "stock.db"))
