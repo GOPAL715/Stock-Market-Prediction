@@ -6627,6 +6627,25 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error="Not found"), 404
         return "Not found", 404
 
+    # -- API v1 aliases (5.8): additive; legacy /api paths keep working ------
+    _v1_rules = []
+    for rule in list(app.url_map.iter_rules()):
+        if not rule.rule.startswith("/api/") or rule.rule.startswith("/api/v1/"):
+            continue
+        if rule.endpoint == "static":
+            continue
+        methods = sorted((rule.methods or set()) - {"HEAD", "OPTIONS"})
+        if not methods:
+            continue
+        v1_rule = "/api/v1" + rule.rule[len("/api"):]
+        app.add_url_rule(v1_rule, endpoint=f"v1_{rule.endpoint}",
+                         view_func=app.view_functions[rule.endpoint],
+                         methods=methods)
+        _v1_rules.append((v1_rule, methods, rule.rule))
+    for v1_rule, methods, legacy in _v1_rules:
+        ENDPOINTS.append(("API v1", "/".join(methods), v1_rule,
+                          f"Alias of {legacy}"))
+
     return app
 
 
