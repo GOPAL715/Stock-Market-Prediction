@@ -15,6 +15,14 @@ Claim an issue by commenting "I am working on this"; the `claim` workflow
 assigns you. Every model change requires an A/B experiment with a recorded
 verdict before it ships. Coding agents must read [AGENTS.md](AGENTS.md) first.
 
+## Release v1.56
+
+Streaming warehouse exports: CSV exports of prices, predictions and trades are
+written incrementally with an incremental SHA-256 (no full-file read), each with
+a manifest (rows, checksum, columns, schema version), run as the
+`warehouse_export` job with retention cleanup that always keeps the newest
+export.
+
 ## Release v1.55
 
 v1.55 adds parameterised custom strategies: shorthand indicators with defaults
