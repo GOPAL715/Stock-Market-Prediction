@@ -72,43 +72,100 @@ class JobQueue:
 
 
 def format_screener_digest_csv(rows, top_n=10):
-    """Format screener rows into a deterministic CSV string (stable columns & rounding)."""
+    """Format screener rows into a deterministic CSV string.
+
+    Stable column order and rounding make the artifact byte-identical for
+    identical inputs, which the golden-file test relies on.
+    """
     import csv
     import io
 
     cols = ("symbol", "name", "market", "price", "change_pct", "score")
+
+    def _num(value, places):
+        try:
+            return round(float(value or 0.0), places)
+        except (TypeError, ValueError):
+            return 0.0
+
     buf = io.StringIO()
     writer = csv.writer(buf, lineterminator="\n")
     writer.writerow(cols)
     for r in (rows or [])[: int(top_n)]:
+        r = r or {}
         writer.writerow([
             str(r.get("symbol") or ""),
             str(r.get("name") or ""),
             str(r.get("market") or ""),
-            round(float(r.get("price") or 0.0), 2),
-            round(float(r.get("change_pct") or 0.0), 2),
-            round(float(r.get("score") or 0.0), 4),
+            _num(r.get("price"), 2),
+            _num(r.get("change_pct"), 2),
+            _num(r.get("score"), 4),
         ])
     return buf.getvalue()
 
 
-def run_screener_digest(payload, progress, scorer=None, out_dir="backups"):
-    """Job handler for `screener_digest`: idempotent per day, writes deterministic CSV."""
-    from datetime import date as _date
+def screener_digest_path(market, day_str, out_dir="backups"):
     from pathlib import Path
+    mf = str(market or "ALL").upper()
+    return Path(out_dir) / f"screener_digest_{mf}_{day_str}.csv"
+
+
+def run_screener_digest(payload, progress, scorer=None, out_dir="backups"):
+    """Job handler for ``screener_digest``.
+
+    Payload keys: ``market``, ``filters``, ``top_n``, ``channel``, optional
+    ``date`` (defaults to today), ``out_dir`` and ``force``.  The handler is
+    idempotent per day: if the day's artifact already exists it returns a
+    ``skipped`` result without rewriting it.  Errors propagate so the job
+    queue records them in the job's ``error`` field.
+    """
+    import inspect
+    from datetime import date as _date
 
     p = payload or {}
     market_filter = str(p.get("market") or "ALL").upper()
-    top_n = int(p.get("top_n") or 10)
+    filters = p.get("filters") if isinstance(p.get("filters"), dict) else {}
+    try:
+        top_n = max(0, int(p.get("top_n") or 10))
+    except (TypeError, ValueError):
+        raise ValueError("top_n must be an integer")
+    channel = str(p.get("channel") or "file").lower()
     day_str = str(p.get("date") or _date.today().isoformat())
-    target_dir = Path(p.get("out_dir") or out_dir)
-    target_dir.mkdir(parents=True, exist_ok=True)
-    out_path = target_dir / f"screener_digest_{market_filter}_{day_str}.csv"
+    target_dir = p.get("out_dir") or out_dir
+    out_path = screener_digest_path(market_filter, day_str, target_dir)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
     if out_path.exists() and not p.get("force"):
         progress(1, 1)
-        return {"status": "skipped", "reason": "already_produced", "date": day_str, "path": str(out_path)}
-    rows = scorer(market_filter, top_n) if scorer else (p.get("rows") or [])
+        return {
+            "status": "skipped", "reason": "already_produced",
+            "date": day_str, "market": market_filter,
+            "channel": channel, "path": str(out_path),
+        }
+    if scorer is not None:
+        # Support the original 2-arg scorer(market, top_n) and the richer
+        # 3-arg scorer(market, filters, top_n).
+        try:
+            sig = inspect.signature(scorer)
+            positional = [x for x in sig.parameters.values()
+                          if x.kind in (x.POSITIONAL_ONLY,
+                                        x.POSITIONAL_OR_KEYWORD)]
+            takes_three = (len(positional) >= 3 or any(
+                x.kind == x.VAR_POSITIONAL for x in sig.parameters.values()))
+        except (TypeError, ValueError):
+            takes_three = True
+        rows = scorer(market_filter, filters, top_n) if takes_three \
+            else scorer(market_filter, top_n)
+    else:
+        rows = p.get("rows") or []
+    if not isinstance(rows, (list, tuple)):
+        raise ValueError("scorer must return a list of rows")
     csv_text = format_screener_digest_csv(rows, top_n=top_n)
-    out_path.write_text(csv_text, encoding="utf-8")
+    tmp = out_path.with_suffix(out_path.suffix + ".tmp")
+    tmp.write_text(csv_text, encoding="utf-8")
+    tmp.replace(out_path)
     progress(1, 1)
-    return {"status": "written", "date": day_str, "count": min(len(rows), top_n), "path": str(out_path)}
+    return {
+        "status": "written", "date": day_str, "market": market_filter,
+        "filters": filters, "top_n": top_n, "channel": channel,
+        "count": min(len(rows), top_n), "path": str(out_path),
+    }

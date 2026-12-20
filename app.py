@@ -214,7 +214,7 @@ def create_app(db_path=None, market=None, start_live=True,
     app.config["MARKET"] = market
     app.config["STORE"] = store
 
-    from jobs import JobQueue
+    from jobs import JobQueue, run_screener_digest, screener_digest_path
 
     _n_workers = 2 if start_live else 0
     try:
@@ -1354,6 +1354,46 @@ def create_app(db_path=None, market=None, start_live=True,
             work()
         return True
 
+    _screener_digest_state = {"date": None, "job_id": None}
+
+    def maybe_screener_digest(force=False, threaded=False):
+        """Once per day: enqueue the deterministic screener digest job.
+
+        Skips enqueueing when today's artifact already exists (or when this
+        process already scheduled today's run). The job itself is also
+        idempotent per day, so duplicate enqueues produce no duplicate file.
+        """
+        today = datetime.now().date().isoformat()
+        if not force and _screener_digest_state.get("date") == today:
+            return False
+        out_dir = app.config.get("SCREENER_DIGEST_OUT_DIR") \
+            or os.environ.get("STOCK_DIGEST_DIR", "backups")
+        mf = str(app.config.get("SCREENER_DIGEST_MARKET")
+                 or os.environ.get("STOCK_DIGEST_MARKET", "ALL")).upper()
+        if mf not in {"ALL", "US", "IN"}:
+            mf = "ALL"
+        if screener_digest_path(mf, today, out_dir).exists() and not force:
+            _screener_digest_state["date"] = today
+            return False
+        try:
+            top_n = int(app.config.get("SCREENER_DIGEST_TOP_N", 10) or 10)
+        except (TypeError, ValueError):
+            top_n = 10
+        filters = app.config.get("SCREENER_DIGEST_FILTERS") or {}
+        payload = {
+            "market": mf,
+            "filters": filters if isinstance(filters, dict) else {},
+            "top_n": top_n,
+            "channel": str(app.config.get("SCREENER_DIGEST_CHANNEL") or "file"),
+            "date": today,
+            "out_dir": out_dir,
+        }
+        row = job_queue.enqueue(0, "screener_digest", payload)
+        _screener_digest_state.update(date=today, job_id=row.get("id"))
+        return True
+
+    app.config["SCREENER_DIGEST"] = maybe_screener_digest
+
     def _on_tick():
         evaluate_alerts_now()
         maybe_log_live_predictions()
@@ -1366,6 +1406,7 @@ def create_app(db_path=None, market=None, start_live=True,
         maybe_precompute_relative(threaded=True)
         maybe_check_signal_flips(threaded=True)
         maybe_daily_digest()
+        maybe_screener_digest(threaded=True)
         maybe_check_fundamental_alerts(threaded=True)
         maybe_check_formula_alerts(threaded=True)
         _fn = app.config.get("CHECK_STRATEGY_ALERTS")
@@ -2806,6 +2847,64 @@ def create_app(db_path=None, market=None, start_live=True,
         return {"warmed": len(symbols), "market": mf}
 
     job_queue.register("warm_forecasts", _warm_handler)
+
+    def screener_digest_scorer(market_filter, filters=[], top_n=10):
+        """Score symbols with the same forecast inputs the screener uses.
+
+        Keeps the digest deterministic: ranked by predicted change (desc),
+        ties broken by symbol; only the digest columns are emitted.
+        """
+        filters = filters if isinstance(filters, dict) else {}
+        try:
+            horizon = int(filters.get("horizon", 30) or 30)
+        except (TypeError, ValueError):
+            horizon = 30
+        if horizon not in HORIZONS:
+            horizon = 30
+        signal = str(filters.get("signal") or "any").lower()
+        sector = str(filters.get("sector") or "any").lower()
+        min_change = filters.get("min_change_pct")
+        try:
+            min_change = None if min_change in (None, "") else float(min_change)
+        except (TypeError, ValueError):
+            min_change = None
+        rows = []
+        for quote in market.list_all(market=market_filter):
+            if sector != "any" and str(quote.get("sector", "")).lower() != sector:
+                continue
+            try:
+                p = get_prediction(quote["symbol"])
+            except Exception:
+                continue
+            pred = next((x for x in (p.get("predictions") or [])
+                         if x.get("horizon_days") == horizon), None)
+            if pred is None:
+                continue
+            sig = (p.get("signals") or {}).get(str(horizon))
+            if signal != "any" and str(sig or "").lower() != signal:
+                continue
+            change_pct = pred.get("change_pct")
+            if min_change is not None and (change_pct is None
+                                           or change_pct < min_change):
+                continue
+            rows.append({
+                "symbol": quote.get("symbol", ""),
+                "name": quote.get("name", ""),
+                "market": quote.get("market", ""),
+                "price": quote.get("price", 0.0),
+                "change_pct": change_pct if change_pct is not None else 0.0,
+                "score": round(float(change_pct or 0.0), 4),
+                "signal": sig,
+                "confidence": p.get("confidence"),
+            })
+        rows.sort(key=lambda r: (-float(r.get("score") or 0.0),
+                                 str(r.get("symbol") or "")))
+        return rows[: int(top_n)]
+
+    job_queue.register(
+        "screener_digest",
+        lambda payload, progress: run_screener_digest(
+            payload, progress, scorer=screener_digest_scorer))
 
     @app.post("/api/screener/warm")
     def api_screener_warm():

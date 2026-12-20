@@ -15,6 +15,18 @@ Claim an issue by commenting "I am working on this"; the `claim` workflow
 assigns you. Every model change requires an A/B experiment with a recorded
 verdict before it ships. Coding agents must read [AGENTS.md](AGENTS.md) first.
 
+## Release v1.56
+
+v1.56 adds scheduled, deterministic screener digests: the `screener_digest`
+background job (registered on the durable job queue) takes `market`, `filters`,
+`top_n` and `channel`, writes a stable-column CSV artifact under
+`STOCK_DIGEST_DIR` (default `backups/`), is idempotent per day (a repeat run
+for the same date skips without duplicating the file), and runs once per day
+from the scheduler tick. Last digest status is visible through the existing
+`/api/jobs` and `/api/jobs/<id>` endpoints; failures are recorded in the job's
+`error` field. `STOCK_DIGEST_MARKET` / `STOCK_DIGEST_FILTERS` can configure
+the scheduled run.
+
 ## Release v1.55
 
 v1.55 adds parameterised custom strategies: shorthand indicators with defaults
