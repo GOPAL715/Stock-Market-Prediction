@@ -58,7 +58,8 @@ from fundamentals import (FundamentalsCache, fetch_dividends as _fetch_dividends
                           fetch_quarterly_financials as _fetch_quarterly_yahoo,
                           fetch_insider_transactions as _fetch_insider_yahoo,
                           fetch_institutional_holders as _fetch_holders_yahoo,
-                          fetch_options_summary as _fetch_options_yahoo)
+                          fetch_options_summary as _fetch_options_yahoo,
+                          options_analytics)
 from narratives import (build_facts, generate_narrative_result,
                         is_llm_enabled, local_model_adapter)
 from market import MarketEngine
@@ -4943,6 +4944,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Earnings", "POST", "/api/options/refresh-all?market=", "Refresh options summaries (+IV snapshots) for all symbols"),
         ("Earnings", "GET", "/api/options/oi-history?symbol=&days=", "Per-strike OI time-series, PCR trend, and max pain from stored snapshots"),
         ("Earnings", "GET", "/api/stocks/<symbol>/options/iv-history", "ATM IV snapshot history + percentile stats"),
+        ("Earnings", "GET", "/api/stocks/<symbol>/options/analytics?kind=&expiry=&r=", "Per-strike IV solver, Black-Scholes Greeks, ATM IV, skew, IV rank/percentile"),
         ("Earnings", "GET", "/api/stocks/<symbol>/options/iv-surface?expiries=", "IV by strike across expiries (surface)"),
         ("Earnings", "GET", "/api/stocks/<symbol>/options/chain?expiry=", "Full options chain (near-ATM)"),
         ("Earnings", "POST", "/api/stocks/<symbol>/options/chain/refresh", "Refresh options chain"),
@@ -5772,6 +5774,39 @@ def create_app(db_path=None, market=None, start_live=True,
         if row is None:
             return jsonify(error="Options chain unavailable from provider"), 502
         return jsonify(symbol=sym, chain=row, cached=True)
+
+    @app.get("/api/stocks/<symbol>/options/analytics")
+    def api_options_analytics(symbol):
+        sym = symbol.upper()
+        if not market.has(sym):
+            return jsonify(error="Unknown symbol"), 404
+        kind = (request.args.get("kind") or "call").lower()
+        if kind not in {"call", "put"}:
+            return jsonify(error="kind must be call or put"), 400
+        try:
+            rate = float(request.args.get("r", 0) or 0)
+        except (TypeError, ValueError):
+            return jsonify(error="r must be a number"), 400
+        expiry = request.args.get("expiry")
+        chain = options_chain_data.get(sym)
+        if chain is None or (expiry and chain.get("expiry") != expiry):
+            chain = _fetch_chain(sym, expiry)
+        if chain is None:
+            return jsonify(error="Options chain unavailable from provider"), 502
+        try:
+            spot = float(chain.get("current_price") or market.get(sym)["price"])
+        except (TypeError, ValueError):
+            spot = float(market.get(sym)["price"])
+        try:
+            expiry_date = datetime.strptime(str(chain.get("expiry"))[:10], "%Y-%m-%d")
+            days = max(1, (expiry_date - datetime.now()).days)
+        except (TypeError, ValueError):
+            days = 30
+        rows = chain.get(kind + "s") or chain.get(kind) or []
+        return jsonify(
+            symbol=sym, expiry=chain.get("expiry"),
+            **options_analytics(rows, spot, days / 365.0, r=rate, kind=kind,
+                                iv_history=fundamentals_cache.iv_history(sym)))
 
     @app.get("/api/stocks/<symbol>/options/oi-changes")
     def api_options_oi_changes(symbol):
