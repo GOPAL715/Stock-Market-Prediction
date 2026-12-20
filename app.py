@@ -7,6 +7,7 @@ simulated fallback per symbol).
 """
 
 import csv
+import functools
 import hashlib
 import hmac
 import io
@@ -213,6 +214,13 @@ def create_app(db_path=None, market=None, start_live=True,
     store = Store(db_path)
     app.config["MARKET"] = market
     app.config["STORE"] = store
+    from billing import PLANS as _BILLING_PLANS
+    for _pid, _plan in _BILLING_PLANS.items():
+        try:
+            store.upsert_plan(_pid, _plan["name"], _plan["price_usd"],
+                              _plan["max_alerts"], _plan["max_api_keys"])
+        except Exception:
+            pass  # plan seeding is best-effort; defaults still apply
 
     from jobs import JobQueue
 
@@ -368,6 +376,30 @@ def create_app(db_path=None, market=None, start_live=True,
 
     def current_user_id():
         return getattr(g, "user_id", None) or session.get("user_id", 0)
+
+    def plan_limit(kind):
+        """Server-side plan gate: over-limit alert/key creation -> 402."""
+        def deco(fn):
+            @functools.wraps(fn)
+            def wrapper(*args, **kwargs):
+                from billing import PLANS, get_user_plan
+                uid = current_user_id()
+                plan = get_user_plan(store, uid)
+                limits = PLANS.get(plan, PLANS["free"])
+                if kind == "alerts":
+                    used, cap = len(store.alerts(user_id=uid)), limits["max_alerts"]
+                elif kind == "api_keys":
+                    used, cap = len(store.api_keys(uid)), limits["max_api_keys"]
+                else:
+                    used, cap = 0, 0
+                if used >= cap:
+                    return jsonify(
+                        error=f"{plan} plan limit reached ({kind}: {cap})",
+                        code="plan_limit", plan=plan, limit=cap, used=used,
+                        upgrade_url="/api/billing/checkout"), 402
+                return fn(*args, **kwargs)
+            return wrapper
+        return deco
 
     @app.before_request
     def api_key_auth():
@@ -2427,6 +2459,7 @@ def create_app(db_path=None, market=None, start_live=True,
         return jsonify(enriched_alerts())
 
     @app.post("/api/alerts")
+    @plan_limit("alerts")
     def api_alert_add():
         data = request.get_json(silent=True) or {}
         symbol = str(data.get("symbol", "")).upper()
@@ -4010,21 +4043,47 @@ def create_app(db_path=None, market=None, start_live=True,
         plan = get_user_plan(store, current_user_id())
         return jsonify(plan=plan, limits=PLANS[plan])
 
+    @app.post("/api/billing/checkout")
+    def api_billing_checkout():
+        from billing import PLANS, create_checkout_session
+        data = request.get_json(silent=True) or {}
+        plan = str(data.get("plan") or "pro")
+        if plan not in PLANS or plan == "free":
+            return jsonify(error=f"plan must be one of {[p for p in PLANS if p != 'free']}"), 400
+        checkout = create_checkout_session(plan, current_user_id(), request.host_url)
+        audit("billing_checkout", f"{plan} {checkout['id']}")
+        return jsonify(session=checkout), 201
+
     @app.post("/api/billing/webhook")
     def api_billing_webhook():
         import os
-        from billing import set_user_plan, verify_stripe_signature
+        from billing import (PLANS, parse_webhook_event, set_user_plan,
+                             verify_stripe_signature)
         secret = app.config.get("STRIPE_WEBHOOK_SECRET") or os.environ.get("STRIPE_WEBHOOK_SECRET", "")
         raw = request.get_data()
         sig = request.headers.get("Stripe-Signature", "")
         if not verify_stripe_signature(raw, sig, secret):
             return jsonify(error="Invalid Stripe signature"), 400
-        ev = json.loads(raw.decode("utf-8"))
+        ev = parse_webhook_event(raw)
+        if ev is None:
+            return jsonify(error="Invalid webhook payload"), 400
+        obj = ((ev.get("data") or {}).get("object") or {})
         if ev.get("type") == "checkout.session.completed":
-            meta = ((ev.get("data") or {}).get("object") or {}).get("metadata") or {}
-            uid = int(meta.get("user_id") or 0)
+            meta = obj.get("metadata") or {}
+            try:
+                uid = int(meta.get("user_id") or 0)
+            except (TypeError, ValueError):
+                return jsonify(error="Invalid user_id metadata"), 400
             plan = meta.get("plan") or "pro"
-            set_user_plan(store, uid, plan)
+            if plan not in PLANS:
+                return jsonify(error="Invalid plan metadata"), 400
+            set_user_plan(store, uid, plan,
+                          stripe_customer_id=obj.get("customer"),
+                          stripe_subscription_id=obj.get("subscription"))
+        elif ev.get("type") == "customer.subscription.deleted":
+            sub = store.get_subscription_by_stripe(obj.get("id"))
+            if sub:
+                set_user_plan(store, sub["user_id"], "free", status="canceled")
         return jsonify(received=True)
 
     @app.get("/api/backtests")
@@ -4190,6 +4249,7 @@ def create_app(db_path=None, market=None, start_live=True,
         return jsonify(store.api_keys(current_user_id()))
 
     @app.post("/api/account/api-keys")
+    @plan_limit("api_keys")
     def api_key_create():
         data = request.get_json(silent=True) or {}
         name = str(data.get("name", "")).strip()[:60] or "unnamed"
@@ -4533,6 +4593,8 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Predictions", "GET", "/api/stocks/<symbol>/backtest/intraday?interval=&days=", "Strategy backtest on intraday bars"),
         ("Predictions", "POST", "/api/stocks/<symbol>/backtest/save", "Run and save a backtest"),
         ("Settings", "GET", "/api/billing/plan", "Get current user plan and limits"),
+        ("Settings", "POST", "/api/billing/checkout", "Create a sandbox checkout session for a paid plan"),
+        ("Settings", "POST", "/api/billing/webhook", "Stripe webhook (HMAC verified, timestamp tolerance)"),
         ("Settings", "POST", "/api/billing/webhook", "Verified Stripe sandbox webhook handler"),
         ("Predictions", "GET", "/api/backtests", "List saved backtests"),
         ("Predictions", "GET", "/api/backtests/<int:bid>/export", "Export a saved backtest's parameters as JSON"),

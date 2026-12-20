@@ -15,6 +15,13 @@ Claim an issue by commenting "I am working on this"; the `claim` workflow
 assigns you. Every model change requires an A/B experiment with a recorded
 verdict before it ships. Coding agents must read [AGENTS.md](AGENTS.md) first.
 
+## Release v1.56
+
+Plans and sandbox billing: additive `plans`/`subscriptions` tables, server-side
+plan gates on alert and API-key creation (402 with a machine-readable code),
+sandbox checkout sessions that never charge, and a Stripe webhook verified
+with HMAC signatures plus a 5-minute timestamp tolerance.
+
 ## Release v1.55
 
 v1.55 adds parameterised custom strategies: shorthand indicators with defaults
@@ -236,6 +243,8 @@ price history/forecasts/backfill are shared. Passwords use PBKDF2-HMAC.
 |---|---|
 | `STOCK_SECRET_KEY` | Session signing key — **set a long random value in production** |
 | `STOCK_MARKET_MODE` | `simulated` \| `auto` \| `real` (script default: `auto`) |
+| `STRIPE_WEBHOOK_SECRET` | HMAC secret for `/api/billing/webhook` (never commit a live key) |
+| `STRIPE_SECRET_KEY` | Optional Stripe sandbox key; checkout works without it in sandbox mode |
 
 Security headers (CSP `default-src 'self'`, `nosniff`, `DENY` framing,
 same-origin referrer) are sent on every response.
