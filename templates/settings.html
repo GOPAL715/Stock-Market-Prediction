@@ -47,6 +47,14 @@ their login flow; Dhan also needs your client id and a security-id map
 </form>
 <p id="brokerMsg" class="muted"></p>
 <p id="brokerList" class="muted"></p>
+<h3>Upstox</h3>
+<p class="muted">Connect through the official Upstox login. Standard access tokens expire at 3:30 AM IST; reconnect when needed. Market-data and portfolio reads only.</p>
+<p class="toolbar">
+  <button type="button" id="upstoxConnect">Connect / reconnect Upstox</button>
+  <button type="button" id="upstoxDisconnect" disabled>Disconnect</button>
+  <span id="upstoxStatus" role="status" class="muted"></span>
+</p>
+<p><a href="{{ url_for('index_options_page') }}">Open index option chains</a></p>
 
 <h2>Web push</h2>
 <p><button type="button" id="pushEnableBtn">Enable push notifications</button>

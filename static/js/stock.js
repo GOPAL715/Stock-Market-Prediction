@@ -969,8 +969,12 @@ async function loadBrokerQuote() {
   if (!el) return;
   try {
     const d = await (await fetch(`/api/broker-quote?symbol=${encodeURIComponent(symbol)}`)).json();
-    if (d.configured && d.price != null)
-      el.textContent = `Your broker (${d.provider}): ${fmt(d.price, quote?.currency)}`;
+    if (d.configured && d.price != null) {
+      el.textContent = `Your broker (${d.provider}): ${fmt(d.price, quote?.currency)}`
+        + (d.timestamp ? ` · quote timestamp ${d.timestamp}` : "");
+    } else if (d.error) {
+      el.textContent = "Broker quote unavailable: " + d.error;
+    }
   } catch { /* BYOK is optional */ }
 }
 

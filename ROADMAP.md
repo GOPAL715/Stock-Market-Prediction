@@ -101,3 +101,6 @@ snapshots), and #1 is the only one that can move measured accuracy.
 1. A/B experiment loop for every model idea — verdict recorded in `scripts/`.
 2. Smoke + targeted suites before every tag; README release note updated.
 3. Data honesty checks: bhavcopy vs Yahoo divergence, cache staleness alarms.
+4. Upstox read-only integration (follow-up to PR #77): verify live OAuth, official
+   instrument identities, V3 candles, streams and Indian index option chains
+   against a connected account; A/B gate before any forecast-source change.
