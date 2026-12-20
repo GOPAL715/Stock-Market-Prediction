@@ -100,6 +100,22 @@ function _smaMinMax(seriesValues, smaLines) {
   return [Math.min(...vals), Math.max(...vals)];
 }
 
+// Visible index window for pinch-zoom / two-finger pan (0-based, inclusive).
+function _viewFor(canvas, count) {
+  const last = Math.max(0, count - 1);
+  const v = canvas._view;
+  if (!v) return { start: 0, end: last };
+  const start = Math.max(0, Math.min(v.start, last));
+  const end = Math.max(start + 1, Math.min(v.end, last));
+  return { start, end };
+}
+
+function _installZoom(canvas, redraw, count) {
+  canvas._viewCount = count;
+  canvas._redraw = redraw;
+  if (!canvas._view) canvas._view = { start: 0, end: Math.max(0, count - 1) };
+}
+
 function _drawVolume(ctx, series, xCenter, barW, top, bottom) {
   const vols = series.map((p) => p.volume || 0);
   const maxV = Math.max(...vols);
@@ -311,13 +327,17 @@ function drawChart(canvas, series, onHover, forecast, smaLines, fan, markers, lo
   const values = series.map((p) => p.close);
   const fc = forecast && forecast.length ? forecast : [];
   const all = values.concat(fc);
-  let [min, max] = _smaMinMax(all, smaLines);
+  const view = _viewFor(canvas, all.length);
+  const spanIdx = Math.max(1, view.end - view.start);
+  const visibleSma = (smaLines || []).map(
+    (l) => ({ ...l, values: l.values.slice(view.start, view.end + 1) }));
+  let [min, max] = _smaMinMax(all.slice(view.start, view.end + 1), visibleSma);
   if (fan && fan.length) {
     min = Math.min(min, ...fan.map((f) => f.p10));
     max = Math.max(max, ...fan.map((f) => f.p90));
   }
   const span = max - min || 1;
-  const x = (i) => PAD.l + (i / (all.length - 1)) * (W - PAD.l - PAD.r);
+  const x = (i) => PAD.l + ((i - view.start) / spanIdx) * (W - PAD.l - PAD.r);
   const hasVol = series.some((p) => p.volume > 0);
   const volH = hasVol ? Math.round((H - PAD.t - PAD.b) * 0.16) : 0;
   const mainBottom = H - PAD.b - (hasVol ? volH + 8 : 0);
@@ -330,7 +350,8 @@ function drawChart(canvas, series, onHover, forecast, smaLines, fan, markers, lo
   const color = up ? "#2ea043" : "#da3633";
   canvas._chartScale = {
     count: all.length,
-    invertX: (px) => ((px - PAD.l) / (W - PAD.l - PAD.r)) * (all.length - 1),
+    view,
+    invertX: (px) => view.start + ((px - PAD.l) / (W - PAD.l - PAD.r)) * spanIdx,
     invertY: _invertY(min, max, useLog, mainBottom),
   };
 
@@ -354,7 +375,7 @@ function drawChart(canvas, series, onHover, forecast, smaLines, fan, markers, lo
   if (hasVol) {
     ctx.strokeStyle = "#2a343f";
     ctx.beginPath(); ctx.moveTo(PAD.l, mainBottom + 4); ctx.lineTo(W - PAD.r, mainBottom + 4); ctx.stroke();
-    const slotW = (W - PAD.l - PAD.r) / Math.max(1, all.length - 1);
+    const slotW = (W - PAD.l - PAD.r) / Math.max(1, spanIdx);
     _drawVolume(ctx, series, x, Math.max(1, slotW * 0.7), mainBottom + 8, H - PAD.b);
   }
 
@@ -418,13 +439,15 @@ function drawChart(canvas, series, onHover, forecast, smaLines, fan, markers, lo
   canvas.onmousemove = (e) => {
     const rect = canvas.getBoundingClientRect(), sx = (e.clientX - rect.left) * (W / rect.width);
     const i = Math.max(0, Math.min(values.length - 1,
-      Math.round(((sx - PAD.l) / (W - PAD.l - PAD.r)) * (all.length - 1))));
+      Math.round(view.start + ((sx - PAD.l) / (W - PAD.l - PAD.r)) * spanIdx)));
     drawChart(canvas, series, onHover, fc, smaLines, fan, markers, useLog, draws, null);
     ctx.beginPath(); ctx.arc(x(i), y(values[i]), 4, 0, Math.PI * 2);
     ctx.fillStyle = color; ctx.fill();
     onHover && onHover(series[i]);
   };
   canvas.onmouseleave = () => { drawChart(canvas, series, null, fc, smaLines, fan, markers, useLog, draws, focusIndex ?? null); onHover && onHover(null); };
+  _installZoom(canvas, () => drawChart(canvas, series, onHover, forecast, smaLines,
+    fan, markers, logScale, draws, focusIndex), all.length);
 }
 
 function drawCandles(canvas, series, onHover, smaLines, markers, logScale, drawings, focusIndex) {
@@ -432,11 +455,16 @@ function drawCandles(canvas, series, onHover, smaLines, markers, logScale, drawi
   canvas._drawings = draws;
   const ctx = canvas.getContext("2d");
   const W = canvas.width, H = canvas.height;
-  const lows = series.map((p) => p.low), highs = series.map((p) => p.high);
-  const [min, max] = _smaMinMax([...lows, ...highs], smaLines);
+  const view = _viewFor(canvas, series.length);
+  const spanIdx = Math.max(1, view.end - view.start);
+  const visible = series.slice(view.start, view.end + 1);
+  const visibleSma = (smaLines || []).map(
+    (l) => ({ ...l, values: l.values.slice(view.start, view.end + 1) }));
+  const [min, max] = _smaMinMax(
+    visible.flatMap((p) => [p.low, p.high]), visibleSma);
   const span = max - min || 1;
-  const slot = (W - PAD.l - PAD.r) / series.length;
-  const x = (i) => PAD.l + slot * (i + 0.5);
+  const slot = (W - PAD.l - PAD.r) / (spanIdx + 1);
+  const x = (i) => PAD.l + slot * (i - view.start + 0.5);
   const hasVol = series.some((p) => p.volume > 0);
   const volH = hasVol ? Math.round((H - PAD.t - PAD.b) * 0.16) : 0;
   const mainBottom = H - PAD.b - (hasVol ? volH + 8 : 0);
@@ -448,7 +476,8 @@ function drawCandles(canvas, series, onHover, smaLines, markers, logScale, drawi
   const bodyW = Math.max(1, slot * 0.65);
   canvas._chartScale = {
     count: series.length,
-    invertX: (px) => (px - PAD.l) / slot - 0.5,
+    view,
+    invertX: (px) => view.start + (px - PAD.l) / slot - 0.5,
     invertY: _invertY(min, max, useLog, mainBottom),
   };
 
@@ -492,50 +521,99 @@ function drawCandles(canvas, series, onHover, smaLines, markers, logScale, drawi
 
   canvas.onmousemove = (e) => {
     const rect = canvas.getBoundingClientRect(), sx = (e.clientX - rect.left) * (W / rect.width);
-    const i = Math.max(0, Math.min(series.length - 1, Math.floor((sx - PAD.l) / slot)));
+    const i = Math.max(0, Math.min(series.length - 1,
+      Math.floor(view.start + (sx - PAD.l) / slot)));
     drawCandles(canvas, series, onHover, smaLines, markers, useLog, draws, null);
     ctx.beginPath(); ctx.arc(x(i), y(series[i].close), 4, 0, Math.PI * 2);
     ctx.fillStyle = "#e6edf3"; ctx.fill();
     onHover && onHover(series[i]);
   };
   canvas.onmouseleave = () => { drawCandles(canvas, series, null, smaLines, markers, useLog, draws, focusIndex ?? null); onHover && onHover(null); };
+  _installZoom(canvas, () => drawCandles(canvas, series, onHover, smaLines,
+    markers, logScale, draws, focusIndex), series.length);
 }
 
-// Touch & Pointer Events support for chart canvases (3.1)
+// Touch & Pointer Events for chart canvases (3.1): pinch-zoom, two-finger
+// pan and double-tap reset. `touch-action: pan-y` keeps vertical page
+// scrolling while horizontal/pinch gestures are handled here.
 (function () {
+  const MIN_SPAN = 10;
+
+  function clampView(start, end, count) {
+    const last = Math.max(0, count - 1);
+    const minSpan = Math.min(last, MIN_SPAN);
+    let s = Math.max(0, Math.min(start, last)), e = Math.min(last, Math.max(end, s + 1));
+    if (e - s < minSpan) {
+      const mid = (s + e) / 2;
+      s = Math.max(0, mid - minSpan / 2);
+      e = Math.min(last, s + minSpan);
+      s = Math.max(0, e - minSpan);
+    }
+    return { start: s, end: e };
+  }
+
   function attachTouchGestures(canvas) {
     if (!canvas || canvas.dataset.touchBound) return;
     canvas.dataset.touchBound = "1";
-    canvas.style.touchAction = "none";
+    canvas.style.touchAction = "pan-y";
     const pointers = new Map();
-    let lastDist = null;
+    let base = null, lastDist = null, lastMid = null, lastTap = 0;
+
+    function reset() {
+      if (!canvas._redraw) return;
+      canvas._view = { start: 0, end: Math.max(0, canvas._viewCount - 1) };
+      canvas._redraw();
+    }
+
     canvas.addEventListener("pointerdown", function (e) {
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pointers.size === 2 && canvas._view) {
+        base = { ...canvas._view };
+        lastDist = null;
+        lastMid = null;
+      }
     });
+
     canvas.addEventListener("pointermove", function (e) {
       if (!pointers.has(e.pointerId)) return;
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (pointers.size === 2) {
-        const pts = Array.from(pointers.values());
-        const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-        if (lastDist !== null && Math.abs(dist - lastDist) > 2) {
-          canvas.dispatchEvent(new WheelEvent("wheel", {
-            deltaY: lastDist - dist,
-            clientX: (pts[0].x + pts[1].x) / 2,
-            clientY: (pts[0].y + pts[1].y) / 2,
-            bubbles: true,
-          }));
-        }
-        lastDist = dist;
+      if (pointers.size !== 2 || !base || !canvas._redraw) return;
+      const pts = Array.from(pointers.values());
+      const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      const mid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+      if (lastDist && lastMid) {
+        const rect = canvas.getBoundingClientRect();
+        const plotW = Math.max(1, rect.width - PAD.l - PAD.r);
+        const span = Math.max(1, base.end - base.start);
+        const pxPerIdx = plotW / span;
+        const anchor = base.start + (mid.x - rect.left - PAD.l) / pxPerIdx;
+        const zoomed = Math.max(MIN_SPAN, Math.min(canvas._viewCount - 1, span * (lastDist / dist)));
+        const panIdx = -(mid.x - lastMid.x) / pxPerIdx;  // fingers right -> show older
+        const start = anchor - (anchor - base.start) * (zoomed / span) + panIdx;
+        canvas._view = clampView(start, start + zoomed, canvas._viewCount);
+        canvas._redraw();
       }
+      lastDist = dist;
+      lastMid = mid;
     });
+
     function clear(e) {
       pointers.delete(e.pointerId);
-      if (pointers.size < 2) lastDist = null;
+      if (pointers.size < 2) { base = null; lastDist = null; lastMid = null; }
     }
     canvas.addEventListener("pointerup", clear);
     canvas.addEventListener("pointercancel", clear);
+
+    // Double-tap / double-click resets to the full range.
+    canvas.addEventListener("pointerup", function (e) {
+      if (e.pointerType === "mouse") return;
+      const now = Date.now();
+      if (now - lastTap < 320) reset();
+      lastTap = now;
+    });
+    canvas.addEventListener("dblclick", reset);
   }
+
   if (typeof document !== "undefined") {
     document.addEventListener("DOMContentLoaded", function () {
       document.querySelectorAll("canvas").forEach(attachTouchGestures);
