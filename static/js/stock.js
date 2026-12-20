@@ -657,6 +657,65 @@ document.querySelector("#btImportFile").addEventListener("change", async (e) => 
     msg.textContent = "Could not parse that JSON file.";
   }
 });
+document.querySelector("#stratExportBtn")?.addEventListener("click", async () => {
+  const form = document.querySelector("#backtestForm");
+  const data = Object.fromEntries(new FormData(form));
+  const msg = document.querySelector("#stratMsg");
+  try {
+    const res = await fetch("/api/strategies/export", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: `${symbol}-${data.strategy || "custom"}`,
+        entry: data.entry || "", exit: data.exit || "",
+        params: { fast: Number(data.fast) || undefined, slow: Number(data.slow) || undefined },
+        config: {
+          fee_pct: Number(data.fee) || 0, slippage_pct: Number(data.slippage) || 0,
+          exec: data.exec || "close", allow_short: !!data.short,
+          pyramiding: !!data.pyramid,
+        },
+      }),
+    });
+    const doc = await res.json();
+    if (!res.ok) { msg.textContent = doc.error || "Export failed"; return; }
+    const blob = new Blob([JSON.stringify(doc, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `strategy-${symbol}.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    msg.textContent = "Strategy exported.";
+  } catch { msg.textContent = "Export failed."; }
+});
+document.querySelector("#stratImportBtn")?.addEventListener("click", () =>
+  document.querySelector("#stratImportFile").click());
+document.querySelector("#stratImportFile")?.addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const msg = document.querySelector("#stratMsg");
+  try {
+    const payload = JSON.parse(await file.text());
+    const res = await fetch("/api/strategies/import", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const doc = await res.json();
+    if (!res.ok) { msg.textContent = doc.error || "Import failed"; return; }
+    const form = document.querySelector("#backtestForm");
+    form.elements.strategy.value = "custom";
+    form.elements.entry.value = doc.entry || "";
+    form.elements.exit.value = doc.exit || "";
+    const params = doc.params || {};
+    if (params.fast != null) form.elements.fast.value = params.fast;
+    if (params.slow != null) form.elements.slow.value = params.slow;
+    const cfg = doc.config || {};
+    if (cfg.fee_pct != null) form.elements.fee.value = cfg.fee_pct;
+    if (cfg.slippage_pct != null) form.elements.slippage.value = cfg.slippage_pct;
+    if (cfg.exec) form.elements.exec.value = cfg.exec;
+    form.elements.short.checked = !!cfg.allow_short;
+    form.elements.pyramid.checked = !!cfg.pyramiding;
+    msg.textContent = "Strategy imported into the form.";
+  } catch { msg.textContent = "Could not parse that JSON file."; }
+});
 document.querySelector("#chartPngBtn").addEventListener("click", () => {
   const a = document.createElement("a");
   a.href = document.querySelector("#chart").toDataURL("image/png");
