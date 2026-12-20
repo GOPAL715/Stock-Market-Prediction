@@ -40,7 +40,7 @@ from backtest import (bollinger_breakout, custom_strategy,
                       rsi_mean_reversion, sma_crossover)
 from auth import (LoginThrottle, generate_api_key, generate_vapid_keypair,
                   hash_api_key, hash_password, verify_password)
-from db import Store
+from db import Store, get_store
 from fundamentals import (FundamentalsCache, fetch_dividends as _fetch_dividends_yahoo,
                           fetch_earnings as _fetch_earnings_yahoo,
                           fetch_earnings_history as _fetch_earnings_history_yahoo,
@@ -214,7 +214,9 @@ def create_app(db_path=None, market=None, start_live=True,
             cache = PriceCache(db_path)  # shares stock.db with the Store
         market = MarketEngine(mode=market_mode, fetcher=fetcher, cache=cache,
                               intraday_fetcher=intraday_fetcher)
-    store = Store(db_path)
+    # SQLite by default; STOCK_DATABASE_URL switches to the optional Postgres
+    # backend (see README) without changing any route code.
+    store = get_store(db_path)
     app.config["MARKET"] = market
     app.config["STORE"] = store
     from billing import PLANS as _BILLING_PLANS
