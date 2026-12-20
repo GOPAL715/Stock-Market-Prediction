@@ -15,6 +15,17 @@ Claim an issue by commenting "I am working on this"; the `claim` workflow
 assigns you. Every model change requires an A/B experiment with a recorded
 verdict before it ships. Coding agents must read [AGENTS.md](AGENTS.md) first.
 
+### Upstox live integration
+
+The app supports a read-only Upstox connection using OAuth 2.0. Set
+`UPSTOX_CLIENT_ID`, `UPSTOX_CLIENT_SECRET`, and optionally
+`UPSTOX_REDIRECT_URI` on the server, then use `/api/brokers/upstox/connect`.
+Access tokens are encrypted with the app secret. The integration exposes
+profile, holdings, positions, orders, historical candles, quote snapshots, and
+optional V3 WebSocket events through the existing `/api/stream` SSE channel.
+Live streaming requires the optional `upstox-python-sdk` dependency. Order
+placement is intentionally not exposed by this integration.
+
 ## Release v1.56
 
 Shareable strategy JSON: the stock-page backtest toolbar can export a custom
