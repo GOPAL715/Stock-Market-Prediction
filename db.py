@@ -1323,8 +1323,36 @@ class Store:
                 "INSERT INTO audit_log (user_id, action, detail) VALUES (?, ?, ?)",
                 (user_id, action, detail))
 
+    # -- read-replica routing (optional; default is the primary) --------------
+    def _open_primary(self):
+        return sqlite3.connect(self.path)
+
+    def _open_replica(self, url):
+        return sqlite3.connect(url)
+
+    def configure_read_replica(self, url):
+        """Route read-only queries to ``url`` with failover to the primary."""
+        from scale import ReadReplicaRouter
+        self._read_router = ReadReplicaRouter(
+            self._open_primary, [lambda: self._open_replica(url)])
+        return self._read_router
+
+    @contextmanager
+    def read_connect(self):
+        """Connection for read-only queries (replica when configured)."""
+        router = getattr(self, "_read_router", None)
+        if router is None:
+            with self._connect() as conn:
+                yield conn
+            return
+        conn = router.for_read()
+        try:
+            yield conn
+        finally:
+            conn.close()
+
     def audit_log(self, user_id, limit=100):
-        with self._connect() as conn:
+        with self.read_connect() as conn:
             return [dict(r) for r in conn.execute(
                 "SELECT id, action, detail, created_at FROM audit_log "
                 "WHERE user_id = ? ORDER BY id DESC LIMIT ?", (user_id, limit))]
