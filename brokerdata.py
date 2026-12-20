@@ -26,6 +26,36 @@ DEFAULT_TEST_SYMBOL = {"zerodha": "RELIANCE", "upstox": "RELIANCE",
                        "dhan": "RELIANCE", "alpaca": "AAPL"}
 
 
+def upstox_authorization_url(client_id, redirect_uri, state):
+    """Build the server-owned Upstox OAuth authorization URL."""
+    from urllib.parse import urlencode
+    if not client_id or not redirect_uri or not state:
+        raise BrokerError("upstox: OAuth configuration is incomplete")
+    return "https://api.upstox.com/v2/login/authorization/dialog?" + urlencode({
+        "response_type": "code", "client_id": client_id,
+        "redirect_uri": redirect_uri, "state": state,
+    })
+
+
+def exchange_upstox_code(code, client_id, client_secret, redirect_uri,
+                        transport=None):
+    """Exchange a single-use OAuth code without exposing the client secret."""
+    if not code or not client_id or not client_secret or not redirect_uri:
+        raise BrokerError("upstox: OAuth configuration is incomplete")
+    transport = transport or _requests_transport
+    status, data = transport(
+        "POST", "https://api.upstox.com/v2/login/authorization/token",
+        headers={"Accept": "application/json",
+                 "Content-Type": "application/x-www-form-urlencoded"},
+        form_body={"code": code, "client_id": client_id,
+                   "client_secret": client_secret,
+                   "redirect_uri": redirect_uri,
+                   "grant_type": "authorization_code"})
+    if status != 200 or not (data or {}).get("access_token"):
+        raise BrokerError("upstox: token exchange failed")
+    return data
+
+
 def _fernet(secret):
     from cryptography.fernet import Fernet
 
@@ -56,13 +86,16 @@ def mask(value):
 
 
 def _requests_transport(method, url, headers=None, params=None, json_body=None,
-                        timeout=10):
+                        form_body=None, timeout=10):
     import requests
 
     if method == "GET":
         resp = requests.get(url, headers=headers, params=params, timeout=timeout)
     else:
-        resp = requests.post(url, headers=headers, json=json_body, timeout=timeout)
+        resp = requests.post(url, headers=headers,
+                             data=form_body if form_body is not None else None,
+                             json=json_body if form_body is None else None,
+                             timeout=timeout)
     try:
         parsed = resp.json()
     except ValueError:
@@ -116,12 +149,16 @@ def fetch_quote(provider, symbol, creds, currency="INR", transport=None):
         data = _call("GET", "https://api.upstox.com/v2/market-quote/quotes",
                      headers={"Authorization": f"Bearer {creds['access_token']}",
                               "Accept": "application/json"},
-                     params={"symbol": instr})
+                     params={"instrument_key": instr})
         row = ((data.get("data") or {}).get(instr) or {})
         price = row.get("last_price")
         if price is None:
             raise BrokerError("upstox: no quote returned for " + instr)
-        return {"symbol": symbol, "provider": provider, "price": float(price)}
+        return {"symbol": symbol, "provider": provider, "price": float(price),
+                "instrument_key": instr,
+                "bid": ((row.get("depth") or {}).get("buy") or [{}])[0].get("price"),
+                "ask": ((row.get("depth") or {}).get("sell") or [{}])[0].get("price"),
+                "volume": row.get("volume"), "timestamp": row.get("timestamp")}
 
     if provider == "dhan":
         _require_creds(provider, creds, "access_token", "client_id")
@@ -155,3 +192,94 @@ def fetch_quote(provider, symbol, creds, currency="INR", transport=None):
         return {"symbol": symbol, "provider": provider, "price": float(price)}
 
     raise BrokerError(f"unknown provider: {provider}")
+
+
+def _upstox_request(path, access_token, method="GET", params=None,
+                    json_body=None, transport=None):
+    transport = transport or _requests_transport
+    status, data = transport(
+        method, "https://api.upstox.com" + path,
+        headers={"Authorization": f"Bearer {access_token}",
+                 "Accept": "application/json", "Content-Type": "application/json"},
+        params=params, json_body=json_body)
+    if status != 200:
+        raise BrokerError(f"upstox HTTP {status}")
+    return data or {}
+
+
+def fetch_upstox_profile(creds, transport=None):
+    _require_creds("upstox", creds, "access_token")
+    return _upstox_request("/v2/user/profile", creds["access_token"],
+                           transport=transport)
+
+
+def fetch_upstox_holdings(creds, transport=None):
+    _require_creds("upstox", creds, "access_token")
+    return _upstox_request("/v2/portfolio/long-term-holdings",
+                           creds["access_token"], transport=transport)
+
+
+def fetch_upstox_positions(creds, transport=None):
+    _require_creds("upstox", creds, "access_token")
+    return _upstox_request("/v2/portfolio/short-term-positions",
+                           creds["access_token"], transport=transport)
+
+
+def fetch_upstox_orders(creds, transport=None):
+    _require_creds("upstox", creds, "access_token")
+    return _upstox_request("/v2/order/retrieve-all", creds["access_token"],
+                           transport=transport)
+
+
+def fetch_upstox_candles(instrument_key, interval="1minute", to_date=None,
+                         from_date=None, access_token=None, transport=None):
+    """Fetch candles using Upstox V3 history; returns the provider payload."""
+    if not access_token:
+        raise BrokerError("upstox: access token is required")
+    from urllib.parse import quote
+    allowed = {"1minute", "3minute", "5minute", "15minute", "30minute",
+               "day", "week", "month"}
+    if interval not in allowed:
+        raise BrokerError("upstox: unsupported candle interval")
+    if not to_date:
+        from datetime import date
+        to_date = date.today().isoformat()
+    path = "/v3/historical-candle/{}/{}/{}".format(
+        quote(instrument_key, safe=""), interval, to_date)
+    if from_date:
+        path += "/" + from_date
+    return _upstox_request(path, access_token, transport=transport)
+
+
+class UpstoxStream:
+    """Optional SDK-backed V3 stream wrapper.
+
+    The SDK is imported only when streaming is requested, keeping offline mode
+    and the test suite dependency-light. Callbacks receive decoded SDK payloads.
+    """
+
+    def __init__(self, access_token, on_message=None, on_error=None):
+        if not access_token:
+            raise BrokerError("upstox: access token is required")
+        self.access_token = access_token
+        self.on_message = on_message or (lambda _data: None)
+        self.on_error = on_error or (lambda _error: None)
+        self.streamer = None
+
+    def start(self, instrument_keys, mode="ltpc"):
+        try:
+            import upstox_client
+        except ImportError as exc:
+            raise BrokerError("upstox: install upstox-python-sdk for live streaming") from exc
+        configuration = upstox_client.Configuration()
+        configuration.access_token = self.access_token
+        client = upstox_client.ApiClient(configuration)
+        self.streamer = upstox_client.MarketDataStreamerV3(client)
+        self.streamer.on("open", lambda: self.streamer.subscribe(instrument_keys, mode))
+        self.streamer.on("message", self.on_message)
+        self.streamer.on("error", self.on_error)
+        self.streamer.connect()
+
+    def close(self):
+        if self.streamer is not None:
+            self.streamer.disconnect()
