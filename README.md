@@ -15,6 +15,14 @@ Claim an issue by commenting "I am working on this"; the `claim` workflow
 assigns you. Every model change requires an A/B experiment with a recorded
 verdict before it ships. Coding agents must read [AGENTS.md](AGENTS.md) first.
 
+## Release v1.56
+
+Significance-gated seasonality: month-of-year and day-of-week effects tested
+with reproducible permutation tests and a sub-period stability check, exposed
+at `/api/stocks/<symbol>/seasonality`. Results are descriptive, not predictive,
+and only effects passing both gates are surfaced (`scripts/ab_seasonality.py`
+records the SHIP verdict).
+
 ## Release v1.55
 
 v1.55 adds parameterised custom strategies: shorthand indicators with defaults

@@ -58,6 +58,7 @@ from fundamentals import (FundamentalsCache, fetch_dividends as _fetch_dividends
                           fetch_institutional_holders as _fetch_holders_yahoo,
                           fetch_options_summary as _fetch_options_yahoo)
 from market import MarketEngine
+from seasonality import analyze_seasonality
 from realdata import INDEX_OPTIONS
 import prediction as _prediction_mod
 from planner import required_sip, sip_projection
@@ -4470,6 +4471,24 @@ def create_app(db_path=None, market=None, start_live=True,
 
     _peer_cache = {}
 
+    @app.get("/api/stocks/<symbol>/seasonality")
+    def api_seasonality(symbol):
+        sym = symbol.upper()
+        if not market.has(sym):
+            return jsonify(error="Unknown symbol"), 404
+        try:
+            permutations = int(request.args.get("permutations", 1000))
+        except (TypeError, ValueError):
+            return jsonify(error="permutations must be an integer"), 400
+        if not 100 <= permutations <= 5000:
+            return jsonify(error="permutations must be between 100 and 5000"), 400
+        mode = request.args.get("mode")
+        if mode is not None and mode not in ("month", "weekday"):
+            return jsonify(error="mode must be month or weekday"), 400
+        modes = (mode,) if mode else ("month", "weekday")
+        return jsonify(symbol=sym, **analyze_seasonality(
+            market.dated_closes(sym), modes=modes, permutations=permutations))
+
     @app.get("/api/stocks/<symbol>/correlated-peers")
     def api_correlated_peers(symbol):
         if not market.has(symbol.upper()):
@@ -4485,6 +4504,7 @@ def create_app(db_path=None, market=None, start_live=True,
     # -- API: self-hosted docs -------------------------------------------------------------
     ENDPOINTS = [
         ("Market", "GET", "/api/health", "Mode, real/simulated/cached symbol counts"),
+        ("Market", "GET", "/api/stocks/<symbol>/seasonality?mode=&permutations=", "Significance+stability gated month/weekday seasonality (descriptive)"),
         ("Market", "GET", "/api/stocks?q=&sort=&order=&market=", "All quotes (market=ALL|US|IN)"),
         ("Market", "GET", "/api/stocks/<symbol>", "Single quote incl. data source"),
         ("Market", "GET", "/api/stocks/<symbol>/history?range=&format=&agg=", "Close or OHLC series (agg=week|month)"),

@@ -2043,26 +2043,4 @@ def evaluate(rows, dated_by_symbol, meta_by_symbol):
     }
 
 
-def monthly_seasonality(dated_closes, alpha=0.05):
-    """Significance-gated monthly seasonality (Bonferroni-corrected t-test)."""
-    import math as _math
-    by_month = {m: [] for m in range(1, 13)}
-    for i in range(1, len(dated_closes)):
-        d, c = dated_closes[i]
-        prev = dated_closes[i - 1][1]
-        if prev > 0:
-            m = int(str(d)[5:7])
-            by_month[m].append((c / prev - 1.0) * 100.0)
-    z_thresh = 3.0  # conservative Bonferroni-like gate for 12 months
-    significant = []
-    for m, rets in by_month.items():
-        n = len(rets)
-        if n < 10:
-            continue
-        mu = sum(rets) / n
-        sd = _math.sqrt(sum((r - mu) ** 2 for r in rets) / (n - 1))
-        if sd > 0:
-            t_stat = abs(mu) / (sd / _math.sqrt(n))
-            if t_stat >= z_thresh:
-                significant.append({"month": m, "mean_pct": round(mu, 3), "t_stat": round(t_stat, 2), "n": n})
-    return {"significant_months": significant}
+
