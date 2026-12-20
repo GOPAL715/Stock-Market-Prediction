@@ -356,6 +356,16 @@ CREATE TABLE IF NOT EXISTS digest_snapshots (
 );
 CREATE INDEX IF NOT EXISTS idx_digest_snapshots_user
     ON digest_snapshots (user_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_prediction_log_symbol_date
+    ON prediction_log (symbol, as_of_date, horizon_days);
+CREATE INDEX IF NOT EXISTS idx_prediction_log_user
+    ON prediction_log (user_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_paper_trades_user
+    ON paper_trades (user_id, id);
+CREATE INDEX IF NOT EXISTS idx_alerts_user_active
+    ON alerts (user_id, active);
+CREATE INDEX IF NOT EXISTS idx_audit_log_user
+    ON audit_log (user_id, id DESC);
 
 CREATE TABLE IF NOT EXISTS share_links (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -367,6 +377,7 @@ CREATE TABLE IF NOT EXISTS share_links (
     revoked INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+>>>>>>> origin/main
 """
 
 
