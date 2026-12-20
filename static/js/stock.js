@@ -548,6 +548,9 @@ function renderBtStats(bt) {
       `${bt.win_rate_pct}% <small>(${bt.closed_trades} closed · avg win ${bt.avg_win_pct ?? "—"}% / avg loss ${bt.avg_loss_pct ?? "—"}%)</small>`)] : []),
     ...(bt.mc_final_p50 != null ? [card("Trade Monte Carlo",
       `${bt.mc_final_p50} <small>(p5 ${bt.mc_final_p5} – p95 ${bt.mc_final_p95}, shuffled closed trades)</small>`)] : []),
+    ...(bt.margin_used != null ? [card("Peak margin used",
+      `${bt.margin_used}${bt.margin_blocked ? ` <small>(${bt.margin_blocked} entries blocked by margin)</small>` : ""}`)] : []),
+    ...(bt.borrow_cost != null && bt.borrow_cost > 0 ? [card("Borrow cost", bt.borrow_cost)] : []),
     ...(bt.sharpe_ratio != null ? [card("Sharpe / Sortino",
       `${bt.sharpe_ratio}${bt.sortino_ratio != null ? ` / ${bt.sortino_ratio}` : ""}${bt.cagr_pct != null && bt.max_drawdown_pct < 0 ? ` <small>(Calmar ${(bt.cagr_pct / Math.abs(bt.max_drawdown_pct)).toFixed(2)})</small>` : ""}`)] : []),
   ].join("");
@@ -555,7 +558,7 @@ function renderBtStats(bt) {
 
 async function loadBacktest() {
   const data = Object.fromEntries(new FormData(document.querySelector("#backtestForm")));
-  const res = await fetch(`/api/stocks/${symbol}/backtest?fast=${data.fast}&slow=${data.slow}&fee=${data.fee}&strategy=${data.strategy || "sma"}&slippage=${data.slippage ?? 0}&entry=${encodeURIComponent(data.entry || "")}&exit=${encodeURIComponent(data.exit || "")}&short=${data.short ? 1 : 0}&pyramid=${data.pyramid ? 1 : 0}&exec=${data.exec || "close"}&sl=${data.sl || 0}&tp=${data.tp || 0}&trail=${data.trail || 0}&limit=${data.limit || 0}&cps=${data.cps || 0}`);
+  const res = await fetch(`/api/stocks/${symbol}/backtest?fast=${data.fast}&slow=${data.slow}&fee=${data.fee}&strategy=${data.strategy || "sma"}&slippage=${data.slippage ?? 0}&entry=${encodeURIComponent(data.entry || "")}&exit=${encodeURIComponent(data.exit || "")}&short=${data.short ? 1 : 0}&pyramid=${data.pyramid ? 1 : 0}&exec=${data.exec || "close"}&sl=${data.sl || 0}&tp=${data.tp || 0}&trail=${data.trail || 0}&limit=${data.limit || 0}&cps=${data.cps || 0}&margin=${data.margin || 100}&borrow=${data.borrow || 0}`);
   const bt = await res.json();
   if (!res.ok) { document.querySelector("#backtestStats").innerHTML = `<p class="down">${bt.error}</p>`; return; }
   renderBtStats(bt);
@@ -565,7 +568,7 @@ async function loadBacktest() {
 document.querySelector("#intraBtBtn").addEventListener("click", async () => {
   const data = Object.fromEntries(new FormData(document.querySelector("#backtestForm")));
   const interval = document.querySelector("#intraInterval").value;
-  const res = await fetch(`/api/stocks/${symbol}/backtest/intraday?interval=${interval}&days=5&fast=${data.fast}&slow=${data.slow}&fee=${data.fee}&strategy=${data.strategy || "sma"}&slippage=${data.slippage ?? 0}&entry=${encodeURIComponent(data.entry || "")}&exit=${encodeURIComponent(data.exit || "")}&short=${data.short ? 1 : 0}&pyramid=${data.pyramid ? 1 : 0}&exec=${data.exec || "close"}&sl=${data.sl || 0}&tp=${data.tp || 0}&trail=${data.trail || 0}&limit=${data.limit || 0}&cps=${data.cps || 0}`);
+  const res = await fetch(`/api/stocks/${symbol}/backtest/intraday?interval=${interval}&days=5&fast=${data.fast}&slow=${data.slow}&fee=${data.fee}&strategy=${data.strategy || "sma"}&slippage=${data.slippage ?? 0}&entry=${encodeURIComponent(data.entry || "")}&exit=${encodeURIComponent(data.exit || "")}&short=${data.short ? 1 : 0}&pyramid=${data.pyramid ? 1 : 0}&exec=${data.exec || "close"}&sl=${data.sl || 0}&tp=${data.tp || 0}&trail=${data.trail || 0}&limit=${data.limit || 0}&cps=${data.cps || 0}&margin=${data.margin || 100}&borrow=${data.borrow || 0}`);
   const bt = await res.json();
   const stats = document.querySelector("#backtestStats");
   if (!res.ok) { stats.innerHTML = `<p class="down">${bt.error}</p>`; return; }
@@ -656,6 +659,65 @@ document.querySelector("#btImportFile").addEventListener("change", async (e) => 
   } catch {
     msg.textContent = "Could not parse that JSON file.";
   }
+});
+document.querySelector("#stratExportBtn")?.addEventListener("click", async () => {
+  const form = document.querySelector("#backtestForm");
+  const data = Object.fromEntries(new FormData(form));
+  const msg = document.querySelector("#stratMsg");
+  try {
+    const res = await fetch("/api/strategies/export", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: `${symbol}-${data.strategy || "custom"}`,
+        entry: data.entry || "", exit: data.exit || "",
+        params: { fast: Number(data.fast) || undefined, slow: Number(data.slow) || undefined },
+        config: {
+          fee_pct: Number(data.fee) || 0, slippage_pct: Number(data.slippage) || 0,
+          exec: data.exec || "close", allow_short: !!data.short,
+          pyramiding: !!data.pyramid,
+        },
+      }),
+    });
+    const doc = await res.json();
+    if (!res.ok) { msg.textContent = doc.error || "Export failed"; return; }
+    const blob = new Blob([JSON.stringify(doc, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `strategy-${symbol}.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    msg.textContent = "Strategy exported.";
+  } catch { msg.textContent = "Export failed."; }
+});
+document.querySelector("#stratImportBtn")?.addEventListener("click", () =>
+  document.querySelector("#stratImportFile").click());
+document.querySelector("#stratImportFile")?.addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const msg = document.querySelector("#stratMsg");
+  try {
+    const payload = JSON.parse(await file.text());
+    const res = await fetch("/api/strategies/import", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const doc = await res.json();
+    if (!res.ok) { msg.textContent = doc.error || "Import failed"; return; }
+    const form = document.querySelector("#backtestForm");
+    form.elements.strategy.value = "custom";
+    form.elements.entry.value = doc.entry || "";
+    form.elements.exit.value = doc.exit || "";
+    const params = doc.params || {};
+    if (params.fast != null) form.elements.fast.value = params.fast;
+    if (params.slow != null) form.elements.slow.value = params.slow;
+    const cfg = doc.config || {};
+    if (cfg.fee_pct != null) form.elements.fee.value = cfg.fee_pct;
+    if (cfg.slippage_pct != null) form.elements.slippage.value = cfg.slippage_pct;
+    if (cfg.exec) form.elements.exec.value = cfg.exec;
+    form.elements.short.checked = !!cfg.allow_short;
+    form.elements.pyramid.checked = !!cfg.pyramiding;
+    msg.textContent = "Strategy imported into the form.";
+  } catch { msg.textContent = "Could not parse that JSON file."; }
 });
 document.querySelector("#chartPngBtn").addEventListener("click", () => {
   const a = document.createElement("a");
@@ -1137,6 +1199,32 @@ function drawIvSurface(canvas, surface) {
   });
 }
 
+async function loadOiHistory(expiry) {
+  const wrap = document.querySelector("#oiHistoryWrap");
+  if (!wrap) return;
+  try {
+    const q = new URLSearchParams({ symbol, days: "90" });
+    if (expiry) q.set("expiry", expiry);
+    const res = await fetch(`/api/options/oi-history?${q.toString()}`);
+    if (!res.ok) { wrap.hidden = true; return; }
+    const d = await res.json();
+    const snaps = d.snapshots || [];
+    if (!snaps.length) { wrap.hidden = true; return; }
+    wrap.hidden = false;
+    const last = snaps[snaps.length - 1];
+    document.querySelector("#oiHistoryMeta").textContent =
+      `${snaps.length} snapshot(s) - expiry ${d.expiry || "?"} - latest PCR ${last.pcr ?? "-"} - max pain ${last.max_pain ?? "-"}`;
+    const strikes = d.strikes || [];
+    const cell = (s, k) => (s.by_strike?.[String(k)]?.[k] ?? 0).toLocaleString();
+    const head = `<thead><tr><th>Strike</th>${snaps.map((s) =>
+      `<th>${String(s.fetched_at || "").slice(0, 16)}<br>P/C ${s.pcr ?? "-"}</th>`).join("")}</tr></thead>`;
+    const rows = strikes.map((k) =>
+      `<tr><td><strong>${k}</strong></td>${snaps.map((s) =>
+        `<td>C ${cell(s, "call")} / P ${cell(s, "put")}</td>`).join("")}</tr>`).join("");
+    document.querySelector("#oiHistoryTable").innerHTML = `${head}<tbody>${rows}</tbody>`;
+  } catch { wrap.hidden = true; }
+}
+
 async function loadIvSurface() {
   try {
     const d = await (await fetch(`/api/stocks/${symbol}/options/iv-surface?expiries=3`)).json();
@@ -1225,6 +1313,7 @@ async function loadOptionsChain(expiry) {
       <canvas id="ivSkew" width="1000" height="160" role="img" aria-label="IV skew chart" hidden></canvas>`;
     drawIvSkew(chain);
     loadIvSurface();
+    loadOiHistory(chain.expiry);
   } catch { panel.innerHTML = `<p class="muted">Options chain unavailable.</p>`; }
 }
 document.querySelector("#ivRefreshBtn").addEventListener("click", async () => {

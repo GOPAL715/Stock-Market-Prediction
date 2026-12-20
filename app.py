@@ -30,6 +30,7 @@ from flask import (Flask, Response, g, jsonify, redirect, render_template,
 from alerts import CONDITIONS, condition_met, enrich as enrich_alert
 from backtest import (bollinger_breakout, custom_strategy,
                       custom_strategy_ohlc, eval_strategy_expr,
+                      export_strategy_json, validate_strategy_json,
                       walk_forward_bollinger, walk_forward_custom,
                       walk_forward_macd, walk_forward_rsi, walk_forward_sma,
                       macd_strategy,
@@ -64,7 +65,7 @@ from planner import required_sip, sip_projection
 from prediction import HORIZONS, monte_carlo_fan, predict_symbol, widening_factor
 from tracking import backfill as backfill_predictions
 from tracking import evaluate as evaluate_log
-from tracking import (compare_series, compare_snapshots, correlation_matrix,
+from tracking import (compare_series, compare_snapshots, correlation_matrix, paper_portfolio_risk,
                       dividend_income, diversification_benefit, earnings_coverage,
                       surprise_streak, trending_news, earnings_events,
                       earnings_event_stats, iv_stats,
@@ -214,7 +215,7 @@ def create_app(db_path=None, market=None, start_live=True,
     app.config["MARKET"] = market
     app.config["STORE"] = store
 
-    from jobs import JobQueue
+    from jobs import JobQueue, run_screener_digest, screener_digest_path
 
     _n_workers = 2 if start_live else 0
     try:
@@ -1377,6 +1378,46 @@ def create_app(db_path=None, market=None, start_live=True,
             work()
         return True
 
+    _screener_digest_state = {"date": None, "job_id": None}
+
+    def maybe_screener_digest(force=False, threaded=False):
+        """Once per day: enqueue the deterministic screener digest job.
+
+        Skips enqueueing when today's artifact already exists (or when this
+        process already scheduled today's run). The job itself is also
+        idempotent per day, so duplicate enqueues produce no duplicate file.
+        """
+        today = datetime.now().date().isoformat()
+        if not force and _screener_digest_state.get("date") == today:
+            return False
+        out_dir = app.config.get("SCREENER_DIGEST_OUT_DIR") \
+            or os.environ.get("STOCK_DIGEST_DIR", "backups")
+        mf = str(app.config.get("SCREENER_DIGEST_MARKET")
+                 or os.environ.get("STOCK_DIGEST_MARKET", "ALL")).upper()
+        if mf not in {"ALL", "US", "IN"}:
+            mf = "ALL"
+        if screener_digest_path(mf, today, out_dir).exists() and not force:
+            _screener_digest_state["date"] = today
+            return False
+        try:
+            top_n = int(app.config.get("SCREENER_DIGEST_TOP_N", 10) or 10)
+        except (TypeError, ValueError):
+            top_n = 10
+        filters = app.config.get("SCREENER_DIGEST_FILTERS") or {}
+        payload = {
+            "market": mf,
+            "filters": filters if isinstance(filters, dict) else {},
+            "top_n": top_n,
+            "channel": str(app.config.get("SCREENER_DIGEST_CHANNEL") or "file"),
+            "date": today,
+            "out_dir": out_dir,
+        }
+        row = job_queue.enqueue(0, "screener_digest", payload)
+        _screener_digest_state.update(date=today, job_id=row.get("id"))
+        return True
+
+    app.config["SCREENER_DIGEST"] = maybe_screener_digest
+
     def _on_tick():
         evaluate_alerts_now()
         maybe_log_live_predictions()
@@ -1389,6 +1430,7 @@ def create_app(db_path=None, market=None, start_live=True,
         maybe_precompute_relative(threaded=True)
         maybe_check_signal_flips(threaded=True)
         maybe_daily_digest()
+        maybe_screener_digest(threaded=True)
         maybe_check_fundamental_alerts(threaded=True)
         maybe_check_formula_alerts(threaded=True)
         _fn = app.config.get("CHECK_STRATEGY_ALERTS")
@@ -2265,6 +2307,18 @@ def create_app(db_path=None, market=None, start_live=True,
         return jsonify(generated_at=datetime.now().isoformat(timespec="seconds"),
                        **portfolio_risk(market, summary["holdings"]))
 
+    @app.get("/api/paper-trades/risk")
+    def api_paper_trades_risk():
+        try:
+            conf = float(request.args.get("confidence", 0.95) or 0.95)
+            thresh = float(request.args.get("threshold", 0.25) or 0.25)
+        except (TypeError, ValueError):
+            return jsonify(error="confidence and threshold must be numbers"), 400
+        if not 0.5 <= conf < 1.0:
+            return jsonify(error="confidence must be in [0.5, 1.0)"), 400
+        return jsonify(paper_portfolio_risk(market, store, user_id=current_user_id(),
+                                            confidence=conf, concentration_threshold=thresh))
+
     @app.get("/api/portfolio/tax-buckets")
     def api_tax_buckets():
         """Unrealised gains split ≤365d vs >365d holding period, per currency.
@@ -2829,6 +2883,64 @@ def create_app(db_path=None, market=None, start_live=True,
         return {"warmed": len(symbols), "market": mf}
 
     job_queue.register("warm_forecasts", _warm_handler)
+
+    def screener_digest_scorer(market_filter, filters=[], top_n=10):
+        """Score symbols with the same forecast inputs the screener uses.
+
+        Keeps the digest deterministic: ranked by predicted change (desc),
+        ties broken by symbol; only the digest columns are emitted.
+        """
+        filters = filters if isinstance(filters, dict) else {}
+        try:
+            horizon = int(filters.get("horizon", 30) or 30)
+        except (TypeError, ValueError):
+            horizon = 30
+        if horizon not in HORIZONS:
+            horizon = 30
+        signal = str(filters.get("signal") or "any").lower()
+        sector = str(filters.get("sector") or "any").lower()
+        min_change = filters.get("min_change_pct")
+        try:
+            min_change = None if min_change in (None, "") else float(min_change)
+        except (TypeError, ValueError):
+            min_change = None
+        rows = []
+        for quote in market.list_all(market=market_filter):
+            if sector != "any" and str(quote.get("sector", "")).lower() != sector:
+                continue
+            try:
+                p = get_prediction(quote["symbol"])
+            except Exception:
+                continue
+            pred = next((x for x in (p.get("predictions") or [])
+                         if x.get("horizon_days") == horizon), None)
+            if pred is None:
+                continue
+            sig = (p.get("signals") or {}).get(str(horizon))
+            if signal != "any" and str(sig or "").lower() != signal:
+                continue
+            change_pct = pred.get("change_pct")
+            if min_change is not None and (change_pct is None
+                                           or change_pct < min_change):
+                continue
+            rows.append({
+                "symbol": quote.get("symbol", ""),
+                "name": quote.get("name", ""),
+                "market": quote.get("market", ""),
+                "price": quote.get("price", 0.0),
+                "change_pct": change_pct if change_pct is not None else 0.0,
+                "score": round(float(change_pct or 0.0), 4),
+                "signal": sig,
+                "confidence": p.get("confidence"),
+            })
+        rows.sort(key=lambda r: (-float(r.get("score") or 0.0),
+                                 str(r.get("symbol") or "")))
+        return rows[: int(top_n)]
+
+    job_queue.register(
+        "screener_digest",
+        lambda payload, progress: run_screener_digest(
+            payload, progress, scorer=screener_digest_scorer))
 
     @app.post("/api/screener/warm")
     def api_screener_warm():
@@ -3915,6 +4027,8 @@ def create_app(db_path=None, market=None, start_live=True,
 
             try:
                 if str(get("exec") or "").lower() == "open":
+                    margin_pct = _pct_param("margin") or 100.0
+                    borrow_rate = _pct_param("borrow")
                     return custom_strategy_ohlc(
                         dated_ohlc if dated_ohlc is not None
                         else market.dated_ohlcv(sym_upper),
@@ -3926,7 +4040,9 @@ def create_app(db_path=None, market=None, start_live=True,
                         take_profit_pct=_pct_param("tp"),
                         trailing_pct=_pct_param("trail"),
                         limit_entry_pct=_pct_param("limit"),
-                        commission_per_share=_pct_param("cps")), None
+                        commission_per_share=_pct_param("cps"),
+                        margin_pct=margin_pct,
+                        borrow_rate_annual_pct=borrow_rate), None
                 return custom_strategy(
                     dated, entry_expr, exit_expr, fee_pct=c_fee,
                     slippage_pct=slip, allow_short=_flag(get("short")),
@@ -4075,6 +4191,30 @@ def create_app(db_path=None, market=None, start_live=True,
         if err:
             return err
         return jsonify(_persist_backtest(sym, result)), 201
+
+    @app.post("/api/strategies/export")
+    def api_strategies_export():
+        body = request.get_json(silent=True) or {}
+        try:
+            doc = export_strategy_json(
+                body.get("name", "custom"),
+                body.get("entry", ""),
+                body.get("exit", ""),
+                params=body.get("params"),
+                config=body.get("config"),
+            )
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        return jsonify(doc)
+
+    @app.post("/api/strategies/import")
+    def api_strategies_import():
+        body = request.get_json(silent=True)
+        try:
+            doc = validate_strategy_json(body)
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        return jsonify(doc)
 
     @app.get("/api/backtests")
     def api_backtests_list():
@@ -4589,6 +4729,8 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Predictions", "POST", "/api/backtests/import", "Import backtest parameters (run + save)"),
         ("Predictions", "DELETE", "/api/backtests/<int:bid>", "Delete saved backtest"),
         ("Predictions", "POST", "/api/backtest/<symbol>/sweep", "Parameterised walk-forward sweep for custom strategies (OOS-ranked)"),
+        ("Predictions", "POST", "/api/strategies/export", "Export strategy DSL + params + config as strategy-v1 JSON"),
+        ("Predictions", "POST", "/api/strategies/import", "Validate and import a strategy-v1 JSON payload"),
         ("Predictions", "GET", "/api/stocks/<symbol>/backtest/optimize?strategy=&sort=", "Split-half parameter search; rank by return/sharpe/sortino/calmar/robust"),
         ("Predictions", "GET", "/api/stocks/<symbol>/backtest/walkforward?strategy=&windows=", "Expanding-window walk-forward: adaptive + fixed-param out-of-sample ranking"),
         ("Accuracy", "GET", "/api/prediction-accuracy?market=&source=&horizon=", "Score logged forecasts vs actuals"),
@@ -4621,6 +4763,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Reports", "GET", "/api/portfolio/rebalance.csv", "Rebalance order ticket CSV"),
         ("Portfolio", "GET", "/api/portfolio/sector-allocation", "Sector weights per currency (+combined USD)"),
         ("Portfolio", "GET", "/api/portfolio/risk", "Volatility/drawdown/beta + equity curve"),
+        ("Portfolio", "GET", "/api/paper-trades/risk?confidence=&threshold=", "Paper portfolio VaR (hist/param), correlation matrix, beta, concentration warnings"),
         ("Portfolio", "GET", "/api/portfolio/backtest?fast=&slow=&fee=&strategy=", "Strategy backtest (sma/rsi/macd/bollinger/custom) on the whole portfolio"),
         ("Portfolio", "GET", "/api/portfolio/rebalance-backtest?freq=&fee=&slippage=", "Periodic equal-weight rebalance backtest"),
         ("Portfolio", "GET", "/api/portfolio/backtest/optimize?strategy=&sort=", "Split-half grid search on portfolio series; same ranking options"),
@@ -4682,6 +4825,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Earnings", "GET", "/api/stocks/<symbol>/options", "Options-implied move (cached, US chains)"),
         ("Earnings", "POST", "/api/stocks/<symbol>/options/refresh", "Refresh options summary"),
         ("Earnings", "POST", "/api/options/refresh-all?market=", "Refresh options summaries (+IV snapshots) for all symbols"),
+        ("Earnings", "GET", "/api/options/oi-history?symbol=&days=", "Per-strike OI time-series, PCR trend, and max pain from stored snapshots"),
         ("Earnings", "GET", "/api/stocks/<symbol>/options/iv-history", "ATM IV snapshot history + percentile stats"),
         ("Earnings", "GET", "/api/stocks/<symbol>/options/iv-surface?expiries=", "IV by strike across expiries (surface)"),
         ("Earnings", "GET", "/api/stocks/<symbol>/options/chain?expiry=", "Full options chain (near-ATM)"),
@@ -5394,6 +5538,22 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error="Options data unavailable from provider"), 502
         return jsonify(symbol=symbol.upper(),
                        options=options_data[symbol.upper()], cached=True)
+
+    @app.get("/api/options/oi-history")
+    def api_options_oi_history():
+        sym = (request.args.get("symbol") or "").strip().upper()
+        if not sym:
+            return jsonify(error="symbol is required"), 400
+        if not market.get(sym):
+            return jsonify(error=f"Unknown symbol: {sym}"), 404
+        try:
+            days = int(request.args.get("days", 30) or 30)
+        except (TypeError, ValueError):
+            return jsonify(error="days must be an integer"), 400
+        if not 1 <= days <= 365:
+            return jsonify(error="days must be between 1 and 365"), 400
+        expiry = request.args.get("expiry") or None
+        return jsonify(fundamentals_cache.oi_history(sym, days=days, expiry=expiry))
 
     @app.post("/api/options/refresh-all")
     def api_options_refresh_all():
