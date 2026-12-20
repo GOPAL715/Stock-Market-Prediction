@@ -15,6 +15,13 @@ Claim an issue by commenting "I am working on this"; the `claim` workflow
 assigns you. Every model change requires an A/B experiment with a recorded
 verdict before it ships. Coding agents must read [AGENTS.md](AGENTS.md) first.
 
+## Release v1.56
+
+Public API keys with quotas: per-key daily limits enforced atomically in
+SQLite with `429` JSON responses and rate-limit headers, immediate key rotation
+(old key invalidated, new plaintext shown once), hashed storage only, and
+developer docs on the API docs page.
+
 ## Release v1.55
 
 v1.55 adds parameterised custom strategies: shorthand indicators with defaults
@@ -236,6 +243,7 @@ price history/forecasts/backfill are shared. Passwords use PBKDF2-HMAC.
 |---|---|
 | `STOCK_SECRET_KEY` | Session signing key — **set a long random value in production** |
 | `STOCK_MARKET_MODE` | `simulated` \| `auto` \| `real` (script default: `auto`) |
+| `STOCK_API_QUOTA_DAILY` | Daily request quota per API key (default `1000`) |
 
 Security headers (CSP `default-src 'self'`, `nosniff`, `DENY` framing,
 same-origin referrer) are sent on every response.

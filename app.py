@@ -202,6 +202,11 @@ def create_app(db_path=None, market=None, start_live=True,
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
     )
+    try:
+        app.config["API_QUOTA_DAILY"] = max(
+            1, int(os.environ.get("STOCK_API_QUOTA_DAILY", "1000")))
+    except ValueError:
+        app.config["API_QUOTA_DAILY"] = 1000
     cache = None
     if market is None:
         if market_mode != "simulated":
@@ -381,6 +386,21 @@ def create_app(db_path=None, market=None, start_live=True,
             return
         g.user_id = row["user_id"]
         g.api_key_id = row["id"]
+        limit = int(app.config.get("API_QUOTA_DAILY", 1000))
+        now = datetime.now()
+        allowed, used = store.consume_api_quota(
+            row["id"], now.date().isoformat(), limit)
+        g.api_quota = (limit, used)
+        if not allowed:
+            retry = max(1, int((now.replace(hour=23, minute=59, second=59)
+                                - now).total_seconds()) + 1)
+            resp = jsonify(error="API quota exceeded", code="quota_exceeded",
+                           limit=limit, used=used,
+                           retry_after_seconds=retry)
+            resp.headers["Retry-After"] = str(retry)
+            resp.headers["X-RateLimit-Limit"] = str(limit)
+            resp.headers["X-RateLimit-Remaining"] = "0"
+            return resp, 429
         # Throttle last_used writes to hourly.
         stamp = row.get("last_used_at")
         try:
@@ -418,6 +438,12 @@ def create_app(db_path=None, market=None, start_live=True,
             "Content-Security-Policy",
             "default-src 'self'; script-src 'self'; style-src 'self'; "
             "img-src 'self' data:")
+        quota = getattr(g, "api_quota", None)
+        if quota is not None:
+            limit, used = quota
+            resp.headers.setdefault("X-RateLimit-Limit", str(limit))
+            resp.headers.setdefault("X-RateLimit-Remaining",
+                                    str(max(0, limit - used)))
         return resp
 
     _stream_subscribers = set()
@@ -4186,6 +4212,21 @@ def create_app(db_path=None, market=None, start_live=True,
         audit("api_key_revoked", str(kid))
         return jsonify(id=kid, removed=True)
 
+    @app.post("/api/account/api-keys/<int:kid>/rotate")
+    def api_key_rotate(kid):
+        old = next((k for k in store.api_keys(current_user_id())
+                    if k["id"] == kid), None)
+        if old is None:
+            return jsonify(error="Unknown API key"), 404
+        plaintext, key_hash, prefix = generate_api_key()
+        row = store.create_api_key(current_user_id(), old["name"], key_hash, prefix)
+        # Revoke the old key immediately; only the new plaintext is ever shown.
+        store.delete_api_key(kid, current_user_id())
+        audit("api_key_rotated", f"{kid}->{row['id']}")
+        return jsonify({**{k: row[k] for k in
+                           ("id", "name", "prefix", "created_at", "last_used_at")},
+                        "key": plaintext, "rotated_from": kid}), 201
+
     @app.get("/api/stocks/<symbol>/backtest/optimize")
     def api_backtest_optimize(symbol):
         if not market.has(sym := symbol.upper()):
@@ -4637,6 +4678,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Account", "PUT", "/api/account/settings", "Update settings (validated)"),
         ("Account", "GET/POST", "/api/account/api-keys", "List / create API keys (plain key shown once)"),
         ("Account", "DELETE", "/api/account/api-keys/<int:kid>", "Revoke API key"),
+        ("Account", "POST", "/api/account/api-keys/<int:kid>/rotate", "Rotate API key (old key invalidated immediately, new key shown once)"),
         ("Screener", "GET/POST", "/api/screener/presets", "List / save named screener presets"),
         ("Screener", "DELETE", "/api/screener/presets/<int:preset_id>", "Delete preset"),
         ("Market", "GET", "/api/stocks/<symbol>/correlated-peers", "Most-correlated peers"),

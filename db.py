@@ -77,6 +77,12 @@ CREATE TABLE IF NOT EXISTS api_keys (
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     last_used_at TEXT
 );
+CREATE TABLE IF NOT EXISTS api_key_usage (
+    key_id INTEGER NOT NULL,
+    day TEXT NOT NULL,
+    used INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (key_id, day)
+);
 CREATE TABLE IF NOT EXISTS watchlist_groups (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL DEFAULT 0,
@@ -803,6 +809,21 @@ class Store:
         with self._connect() as conn:
             conn.execute(
                 "DELETE FROM api_keys WHERE id = ? AND user_id = ?", (kid, user_id))
+
+    def consume_api_quota(self, key_id, day, limit):
+        """Atomically count one request for a key/day. Returns (allowed, used)."""
+        limit = max(0, int(limit))
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO api_key_usage (key_id, day, used) VALUES (?, ?, 1) "
+                "ON CONFLICT(key_id, day) DO UPDATE SET used = used + 1 "
+                "WHERE api_key_usage.used < ?",
+                (int(key_id), str(day), limit))
+            allowed = cur.rowcount > 0
+            row = conn.execute(
+                "SELECT used FROM api_key_usage WHERE key_id = ? AND day = ?",
+                (int(key_id), str(day))).fetchone()
+        return allowed, (row[0] if row else 0)
 
     def touch_api_key(self, kid):
         with self._connect() as conn:
