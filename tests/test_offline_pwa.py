@@ -25,6 +25,13 @@ class OfflinePwaTests(unittest.TestCase):
         self.assertIn("DATA_MAX_ENTRIES", self.sw)
         self.assertIn("IMAGE_MAX_ENTRIES", self.sw)
 
+    def test_upstox_private_responses_never_cached(self):
+        self.assertIn("broker-quote|brokers|stream", self.sw)
+        self.assertIn('url.searchParams.get("provider") === "upstox"', self.sw)
+        self.assertLess(self.sw.index('if (SENSITIVE_API.test(url.pathname)'),
+                        self.sw.index('if (req.mode === "navigate")'))
+        self.assertIn("no-store", self.sw)
+
     def test_outbox_rejects_conflicts_instead_of_last_write_wins(self):
         self.assertNotIn("last-write-wins", self.app_js.lower())
         self.assertIn("_notifyConflict", self.app_js)
