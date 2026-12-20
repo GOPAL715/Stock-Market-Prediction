@@ -77,6 +77,21 @@ CREATE TABLE IF NOT EXISTS api_keys (
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     last_used_at TEXT
 );
+CREATE TABLE IF NOT EXISTS plans (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    price_usd REAL NOT NULL DEFAULT 0,
+    max_alerts INTEGER NOT NULL DEFAULT 5,
+    max_api_keys INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS subscriptions (
+    user_id INTEGER PRIMARY KEY,
+    plan_id TEXT NOT NULL DEFAULT 'free',
+    status TEXT NOT NULL DEFAULT 'active',
+    stripe_customer_id TEXT,
+    stripe_subscription_id TEXT,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 CREATE TABLE IF NOT EXISTS watchlist_groups (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL DEFAULT 0,
@@ -803,6 +818,54 @@ class Store:
         with self._connect() as conn:
             conn.execute(
                 "DELETE FROM api_keys WHERE id = ? AND user_id = ?", (kid, user_id))
+
+    # -- plans & subscriptions -------------------------------------------------
+    def upsert_plan(self, plan_id, name, price_usd, max_alerts, max_api_keys):
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO plans (id, name, price_usd, max_alerts, max_api_keys) "
+                "VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET "
+                "name = excluded.name, price_usd = excluded.price_usd, "
+                "max_alerts = excluded.max_alerts, max_api_keys = excluded.max_api_keys",
+                (str(plan_id), str(name), float(price_usd), int(max_alerts),
+                 int(max_api_keys)))
+
+    def get_plan(self, plan_id):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT id, name, price_usd, max_alerts, max_api_keys FROM plans "
+                "WHERE id = ?", (str(plan_id),)).fetchone()
+        return dict(row) if row else None
+
+    def get_subscription(self, user_id):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT user_id, plan_id, status, stripe_customer_id, "
+                "stripe_subscription_id, updated_at FROM subscriptions "
+                "WHERE user_id = ?", (int(user_id or 0),)).fetchone()
+        return dict(row) if row else None
+
+    def get_subscription_by_stripe(self, stripe_subscription_id):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT user_id, plan_id, status FROM subscriptions "
+                "WHERE stripe_subscription_id = ?",
+                (str(stripe_subscription_id),)).fetchone()
+        return dict(row) if row else None
+
+    def set_subscription(self, user_id, plan_id, status="active",
+                         stripe_customer_id=None, stripe_subscription_id=None):
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO subscriptions (user_id, plan_id, status, "
+                "stripe_customer_id, stripe_subscription_id) VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT(user_id) DO UPDATE SET plan_id = excluded.plan_id, "
+                "status = excluded.status, "
+                "stripe_customer_id = COALESCE(excluded.stripe_customer_id, subscriptions.stripe_customer_id), "
+                "stripe_subscription_id = COALESCE(excluded.stripe_subscription_id, subscriptions.stripe_subscription_id), "
+                "updated_at = CURRENT_TIMESTAMP",
+                (int(user_id or 0), str(plan_id), str(status),
+                 stripe_customer_id, stripe_subscription_id))
 
     def touch_api_key(self, kid):
         with self._connect() as conn:
