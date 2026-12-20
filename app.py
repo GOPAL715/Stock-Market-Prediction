@@ -240,12 +240,27 @@ def create_app(db_path=None, market=None, start_live=True,
     app.config.setdefault("CSRF_EXEMPT_ENDPOINTS", set())
     cache = None
     if market is None:
+        provider = None
         if market_mode != "simulated":
             from realdata import PriceCache
 
             cache = PriceCache(db_path)  # shares stock.db with the Store
+            provider_name = os.environ.get("STOCK_DATA_PROVIDER", "").strip()
+            if provider_name:
+                try:
+                    from providers import discover_providers
+
+                    provider = discover_providers().get(provider_name)
+                    if provider is None:
+                        app.logger.warning(
+                            "Unknown STOCK_DATA_PROVIDER %r; using default",
+                            provider_name)
+                except Exception as exc:  # plugin discovery must not break startup
+                    app.logger.warning(
+                        "Data-provider discovery failed (%s); using default", exc)
         market = MarketEngine(mode=market_mode, fetcher=fetcher, cache=cache,
-                              intraday_fetcher=intraday_fetcher)
+                              intraday_fetcher=intraday_fetcher,
+                              provider=provider)
     # SQLite by default; STOCK_DATABASE_URL switches to the optional Postgres
     # backend (see README) without changing any route code.
     store = get_store(db_path)
