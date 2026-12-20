@@ -1,9 +1,50 @@
 """SQLite persistence for the watchlist and portfolio holdings (stdlib only)."""
 
 import json
+import os
 import sqlite3
+import time
 from contextlib import contextmanager
 from datetime import date
+
+
+class _SlowQueryLoggingConnection:
+    """sqlite3 connection proxy that logs slow statements by shape only.
+
+    Enabled only when STOCK_SLOW_QUERY_MS is set; parameter values are never
+    logged (observability.params_shape records Python types only).
+    """
+
+    def __init__(self, conn, threshold_ms):
+        self._conn = conn
+        self._threshold_ms = float(threshold_ms)
+
+    def _timed(self, fn, sql, *args):
+        started = time.perf_counter()
+        try:
+            return fn(sql, *args)
+        finally:
+            duration_ms = (time.perf_counter() - started) * 1000
+            if duration_ms >= self._threshold_ms:
+                try:
+                    from observability import log_slow_query
+                    params = args[0] if args else None
+                    log_slow_query(duration_ms, sql, params,
+                                   threshold_ms=self._threshold_ms)
+                except Exception:
+                    pass  # observability must never break a query
+
+    def execute(self, sql, parameters=()):
+        return self._timed(self._conn.execute, sql, parameters)
+
+    def executemany(self, sql, seq_of_parameters):
+        return self._timed(self._conn.executemany, sql, seq_of_parameters)
+
+    def executescript(self, sql_script):
+        return self._timed(self._conn.executescript, sql_script)
+
+    def __getattr__(self, name):
+        return getattr(self._conn, name)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS watchlist (
@@ -477,7 +518,12 @@ class Store:
         conn = sqlite3.connect(self.path)
         conn.row_factory = sqlite3.Row
         try:
-            yield conn
+            threshold_ms = float(os.environ.get("STOCK_SLOW_QUERY_MS", "0") or 0)
+        except ValueError:
+            threshold_ms = 0.0
+        try:
+            yield (_SlowQueryLoggingConnection(conn, threshold_ms)
+                   if threshold_ms > 0 else conn)
             conn.commit()
         except Exception:
             conn.rollback()
