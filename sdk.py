@@ -24,3 +24,17 @@ class StockTrackerClient:
 
     def prediction(self, symbol):
         return self._request("GET", f"/api/v1/stocks/{symbol.upper()}/prediction")
+
+    def stocks(self, query=""):
+        from urllib.parse import quote
+        path = "/api/v1/stocks" + (f"?q={quote(query)}" if query else "")
+        return self._request("GET", path)
+
+    def stock(self, symbol):
+        return self._request("GET", f"/api/v1/stocks/{symbol.upper()}")
+
+    def paper_trades(self):
+        return self._request("GET", "/api/v1/paper-trades")
+
+    def metrics(self):
+        return self._request("GET", "/metrics")

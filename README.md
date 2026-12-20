@@ -15,6 +15,13 @@ Claim an issue by commenting "I am working on this"; the `claim` workflow
 assigns you. Every model change requires an A/B experiment with a recorded
 verdict before it ships. Coding agents must read [AGENTS.md](AGENTS.md) first.
 
+## Release v1.56
+
+Versioned API and thin Python client: every JSON API route is also served under
+`/api/v1/...` (legacy `/api/...` paths keep working), the client SDK covers
+health, quotes, predictions and paper trades, and the deprecation policy is
+documented (no legacy path is removed without a release of notice).
+
 ## Release v1.55
 
 v1.55 adds parameterised custom strategies: shorthand indicators with defaults
