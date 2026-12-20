@@ -15,6 +15,13 @@ Claim an issue by commenting "I am working on this"; the `claim` workflow
 assigns you. Every model change requires an A/B experiment with a recorded
 verdict before it ships. Coding agents must read [AGENTS.md](AGENTS.md) first.
 
+## Release v1.56
+
+v1.56 explains every forecast: the prediction payload now carries a compact
+`drivers` attribution across momentum, volatility, RSI, MA distance, volume
+and regime that sums to the predicted change, and the stock page renders a
+compact +/‑ driver bar list beside the forecast.
+
 ## Release v1.55
 
 v1.55 adds parameterised custom strategies: shorthand indicators with defaults
