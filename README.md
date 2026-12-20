@@ -17,10 +17,13 @@ verdict before it ships. Coding agents must read [AGENTS.md](AGENTS.md) first.
 
 ## Release v1.56
 
-Options analytics: a bounded-bisection IV solver, Black-Scholes Greeks per
-strike, ATM IV, 10%-skew, and IV rank/percentile from snapshot history, exposed
-at `/api/stocks/<symbol>/options/analytics` and in a new table on the stock
-options panel.
+Shareable strategy JSON: the stock-page backtest toolbar can export a custom
+strategy (DSL, params, config) as a versioned `strategy-v1` document and import
+one back into the form; unknown schema versions are rejected.
+
+OHLC backtest realism: margin requirement per position (with entries blocked
+when free margin is insufficient), annual borrow cost on short positions, and
+gap-through stop/take-profit fills, all exposed in the backtest toolbar.
 
 ## Release v1.55
 

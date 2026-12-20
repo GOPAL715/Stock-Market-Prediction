@@ -53,14 +53,40 @@
   <footer>US &amp; India prices via Yahoo Finance (delayed) when available, simulated fallback otherwise — not investment advice.</footer>
   {% block scripts %}{% endblock %}
   <button type="button" id="installBtn" hidden>Install app</button>
+  <div id="installSheet" class="bottom-sheet" role="dialog" aria-modal="true"
+       aria-label="Install Stock Tracker">
+    <h3>Install Stock Tracker</h3>
+    <p class="muted">Add it to your home screen for offline access and a faster start.</p>
+    <p>
+      <button type="button" id="installSheetInstall">Install</button>
+      <button type="button" id="installSheetClose">Close</button>
+    </p>
+  </div>
   <script>
+    // Reusable bottom-sheet toggle (mobile panel) + PWA install prompt.
+    window.toggleBottomSheet = function (id, force) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.classList.toggle("open", force);
+    };
     let _deferredInstall = null;
     window.addEventListener("beforeinstallprompt", (e) => {
       e.preventDefault();
       _deferredInstall = e;
       document.querySelector("#installBtn").hidden = false;
     });
-    document.querySelector("#installBtn").addEventListener("click", async () => {
+    document.querySelector("#installBtn").addEventListener("click", () => {
+      if (window.matchMedia("(max-width: 480px)").matches) {
+        window.toggleBottomSheet("installSheet", true);
+      } else {
+        document.querySelector("#installSheetInstall").click();
+      }
+    });
+    document.querySelector("#installSheetClose").addEventListener("click", () => {
+      window.toggleBottomSheet("installSheet", false);
+    });
+    document.querySelector("#installSheetInstall").addEventListener("click", async () => {
+      window.toggleBottomSheet("installSheet", false);
       if (!_deferredInstall) return;
       _deferredInstall.prompt();
       await _deferredInstall.userChoice;
