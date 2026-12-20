@@ -1,7 +1,22 @@
 {% extends "base.html" %}
 {% block title %}Portfolio — Stock Tracker{% endblock %}
 {% block content %}
-<h1>Portfolio</h1>
+<h1 data-i18n="portfolio.title">Portfolio</h1>
+<div class="toolbar">
+  <label><span data-i18n="common.language">Language</span>
+    <select id="localeSelect">
+      <option value="en">English</option>
+      <option value="hi">हिन्दी</option>
+      <option value="es">Español</option>
+    </select></label>
+  <label><span data-i18n="common.currency">Display currency</span>
+    <select id="currencySelect">
+      <option value="USD">USD</option><option value="INR">INR</option>
+      <option value="EUR">EUR</option><option value="JPY">JPY</option>
+      <option value="CHF">CHF</option><option value="SEK">SEK</option>
+      <option value="NOK">NOK</option>
+    </select></label>
+</div>
 <div class="cards" id="summary"><p class="muted">Loading…</p></div>
 <p><a href="/api/reports/portfolio.csv">Download portfolio CSV</a> ·
 <a href="/api/export">Download all data (JSON export)</a></p>
@@ -87,6 +102,7 @@
   <span id="paperMsg" class="muted"></span>
 </form>
 <div class="cards" id="paperSummary"></div>
+<div class="cards" id="paperRisk"></div>
 <table class="stocks">
   <thead><tr><th>When</th><th>Symbol</th><th>Side</th><th>Qty</th><th>Price</th><th>Source</th><th>Note</th><th></th></tr></thead>
   <tbody id="paperRows"><tr><td colspan="8">Loading…</td></tr></tbody>
@@ -144,5 +160,24 @@
 <p><label>Broker CSV/Excel <input type="file" id="brokerCsvFile" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label>
 <button type="button" id="brokerImportBtn">Import broker file</button>
 <span id="brokerMsg" class="muted"></span></p>
+<h2>Realized capital gains</h2>
+<p class="muted">Educational only, not tax advice. FIFO over your paper trades;
+India STCG/LTCG by financial year, or a US-style annual summary with wash-sale flags.</p>
+<div class="toolbar">
+  <select id="taxJurisdiction" aria-label="Tax jurisdiction">
+    <option value="IN">India (STCG/LTCG)</option>
+    <option value="US">US-style summary</option>
+  </select>
+  <span id="taxMsg" class="muted"></span>
+</div>
+<div id="taxReportPanel"><p class="muted">Loading&hellip;</p></div>
+<h2>Stress test</h2>
+<p class="muted">Illustrative scenarios propagated through each position's beta vs its country index plus a sector tilt &mdash; not forecasts.</p>
+<div id="stressPanel" class="cards"><p class="muted">Loading&hellip;</p></div>
+<h2>Share links</h2>
+<p class="muted">Create a read-only, expiring link to a snapshot of your paper portfolio.</p>
+<p><button type="button" id="shareCreateBtn">Create share link</button>
+<span id="shareMsg" class="muted"></span></p>
+<ul id="shareList" class="muted"></ul>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='js/portfolio.js') }}"></script>{% endblock %}

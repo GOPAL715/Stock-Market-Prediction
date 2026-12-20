@@ -400,3 +400,5 @@ document.addEventListener("submit", (e) => {
   });
   form.dispatchEvent(new CustomEvent("offline-queued", { bubbles: true }));
 });
+// Bottom-sheet toggle and the PWA install prompt live in templates/base.html
+// so every page gets the same implementation (3.1).
