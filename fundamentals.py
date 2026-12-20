@@ -1381,6 +1381,70 @@ class FundamentalsCache:
         changes.sort(key=lambda c: -abs(c["change"]))
         return exp, changes
 
+    def oi_history(self, symbol, days=30, expiry=None):
+        """Return per-snapshot OI totals, PCR, max pain, and per-strike OI series."""
+        from datetime import timedelta
+        sym = symbol.upper()
+        cutoff = (datetime.now() - timedelta(days=int(days))).isoformat(timespec="seconds") if days else ""
+        with self._connect() as conn:
+            if expiry:
+                exp = str(expiry)
+            else:
+                row = conn.execute(
+                    "SELECT expiry FROM oi_snapshots WHERE symbol = ? "
+                    "ORDER BY fetched_at DESC LIMIT 1", (sym,)).fetchone()
+                if not row:
+                    return {"symbol": sym, "days": days, "expiry": None, "snapshots": [], "strikes": []}
+                exp = row[0]
+            sql = ("SELECT fetched_at, strike, kind, open_interest FROM oi_snapshots "
+                   "WHERE symbol = ? AND expiry = ?")
+            params = [sym, exp]
+            if cutoff:
+                sql += " AND fetched_at >= ?"
+                params.append(cutoff)
+            sql += " ORDER BY fetched_at ASC, strike ASC"
+            rows = conn.execute(sql, params).fetchall()
+
+        by_ts = {}
+        all_strikes = set()
+        for ts, strike, kind, oi in rows:
+            s_val = float(strike)
+            all_strikes.add(s_val)
+            b = by_ts.setdefault(ts, {"calls": {}, "puts": {}})
+            if kind == "call":
+                b["calls"][s_val] = int(oi or 0)
+            elif kind == "put":
+                b["puts"][s_val] = int(oi or 0)
+
+        snapshots = []
+        for ts in sorted(by_ts):
+            calls_d = by_ts[ts]["calls"]
+            puts_d = by_ts[ts]["puts"]
+            call_oi = sum(calls_d.values())
+            put_oi = sum(puts_d.values())
+            pcr = round(put_oi / call_oi, 3) if call_oi > 0 else None
+            calls_list = [{"strike": k, "open_interest": v} for k, v in calls_d.items()]
+            puts_list = [{"strike": k, "open_interest": v} for k, v in puts_d.items()]
+            mp = max_pain_strike(calls_list, puts_list)
+            snapshots.append({
+                "fetched_at": ts,
+                "call_oi": call_oi,
+                "put_oi": put_oi,
+                "pcr": pcr,
+                "max_pain": mp,
+                "by_strike": {
+                    str(k): {"call": calls_d.get(k, 0), "put": puts_d.get(k, 0)}
+                    for k in sorted(all_strikes)
+                },
+            })
+        return {
+            "symbol": sym,
+            "days": days,
+            "expiry": exp,
+            "strikes": sorted(all_strikes),
+            "snapshots": snapshots,
+        }
+
     def latest_oi_batch(self, symbol):
         """(expiry, fetched_at) of the newest OI snapshot, or (None, None)."""
         with self._connect() as conn:
@@ -1607,3 +1671,168 @@ def peer_comparison(symbol, universe_meta, fundamentals_map, limit=5):
             "fields": [{"key": k, "label": label}
                        for k, label in PEER_COMPARISON_FIELDS],
             "peers": rows}
+def _norm_cdf(x):
+    import math
+    return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
+
+
+def _norm_pdf(x):
+    import math
+    return math.exp(-0.5 * x * x) / math.sqrt(2.0 * math.pi)
+
+
+def black_scholes_greeks(S, K, T, r, sigma, kind="call"):
+    """Exact Black-Scholes price and Greeks (delta, gamma, theta/yr, vega/100%)."""
+    import math
+    if T <= 0 or sigma <= 0 or S <= 0 or K <= 0:
+        intrinsic = max(0.0, S - K) if kind == "call" else max(0.0, K - S)
+        return {"price": intrinsic, "delta": 0.0, "gamma": 0.0, "theta": 0.0, "vega": 0.0}
+    sqT = math.sqrt(T)
+    d1 = (math.log(S / K) + (r + 0.5 * sigma * sigma) * T) / (sigma * sqT)
+    d2 = d1 - sigma * sqT
+    nd1 = _norm_pdf(d1)
+    disc = math.exp(-r * T)
+    if kind == "call":
+        price = S * _norm_cdf(d1) - K * disc * _norm_cdf(d2)
+        delta = _norm_cdf(d1)
+        theta = -(S * nd1 * sigma) / (2.0 * sqT) - r * K * disc * _norm_cdf(d2)
+    else:
+        price = K * disc * _norm_cdf(-d2) - S * _norm_cdf(-d1)
+        delta = _norm_cdf(d1) - 1.0
+        theta = -(S * nd1 * sigma) / (2.0 * sqT) + r * K * disc * _norm_cdf(-d2)
+    gamma = nd1 / (S * sigma * sqT)
+    vega = S * nd1 * sqT
+    return {"price": price, "delta": delta, "gamma": gamma, "theta": theta, "vega": vega}
+
+
+def iv_rank(current_iv, iv_history):
+    """IV Rank (0..100) over iv_history; returns None if range is 0 or empty."""
+    vals = [float(v) for v in (iv_history or []) if v is not None]
+    if not vals:
+        return None
+    lo, hi = min(vals), max(vals)
+    if hi <= lo:
+        return None
+    return round(max(0.0, min(100.0, (float(current_iv) - lo) / (hi - lo) * 100.0)), 2)
+
+
+def iv_percentile(current_iv, iv_history):
+    """Percent of historical IV observations at or below ``current_iv``."""
+    vals = [float(v) for v in (iv_history or []) if v is not None]
+    if not vals:
+        return None
+    return round(sum(1 for v in vals if v <= float(current_iv)) / len(vals) * 100.0, 2)
+
+
+def implied_volatility(price, S, K, T, r, kind="call", tol=1e-6, max_iter=100):
+    """Solve Black-Scholes IV by bounded bisection on [1e-4, 5.0].
+
+    Returns None (never NaN) when the price has no time value, violates
+    arbitrage bounds, or the solver does not converge.
+    """
+    import math
+    price, S, K, T, r = (float(price), float(S), float(K), float(T), float(r))
+    if not all(math.isfinite(v) for v in (price, S, K, T, r)):
+        return None
+    if price <= 0 or S <= 0 or K <= 0 or T <= 0:
+        return None
+    disc = math.exp(-r * T)
+    intrinsic = max(0.0, S - K * disc) if kind == "call" else max(0.0, K * disc - S)
+    if price <= intrinsic + 1e-12:
+        return None
+
+    def diff(sigma):
+        return black_scholes_greeks(S, K, T, r, sigma, kind)["price"] - price
+
+    lo, hi = 1e-4, 5.0
+    d_lo, d_hi = diff(lo), diff(hi)
+    if d_lo * d_hi > 0:
+        return None
+    mid = (lo + hi) / 2.0
+    for _ in range(int(max_iter)):
+        mid = (lo + hi) / 2.0
+        d_mid = diff(mid)
+        if abs(d_mid) < tol:
+            return mid
+        if d_lo * d_mid <= 0:
+            hi, d_hi = mid, d_mid
+        else:
+            lo, d_lo = mid, d_mid
+    return mid if abs(diff(mid)) < 1e-4 else None
+
+
+def _finite_or_none(value):
+    import math
+    try:
+        f = float(value)
+    except (TypeError, ValueError):
+        return None
+    return f if math.isfinite(f) else None
+
+
+def option_mid_price(row):
+    """Bid/ask midpoint when both sides are quoted, else last price, else None."""
+    bid = _finite_or_none(row.get("bid"))
+    ask = _finite_or_none(row.get("ask"))
+    if bid and ask and bid > 0 and ask > 0:
+        return round((bid + ask) / 2.0, 4)
+    return _finite_or_none(row.get("last_price"))
+
+
+def options_analytics(rows, spot, T, r=0.0, kind="call", iv_history=None):
+    """Per-strike IV/Greeks plus ATM IV, skew and IV rank/percentile.
+
+    Illiquid strikes (no usable price or no IV convergence) keep None fields
+    and are excluded from ATM/skew; nothing is ever NaN.
+    """
+    import math
+    spot = _finite_or_none(spot) or 0.0
+    out = []
+    for row in rows or []:
+        strike = _finite_or_none(row.get("strike"))
+        price = option_mid_price(row)
+        iv = (implied_volatility(price, spot, strike, T, r, kind)
+              if strike and price else None)
+        greeks = (black_scholes_greeks(spot, strike, T, r, iv, kind)
+                  if iv is not None else None)
+        clean = lambda v, nd=4: (round(v, nd) if v is not None and math.isfinite(v) else None)
+        out.append({
+            "strike": strike,
+            "mid_price": price,
+            "iv_pct": clean(iv * 100.0, 2) if iv is not None else None,
+            "delta": clean(greeks["delta"]) if greeks else None,
+            "gamma": clean(greeks["gamma"], 6) if greeks else None,
+            "theta": clean(greeks["theta"]) if greeks else None,
+            "vega": clean(greeks["vega"]) if greeks else None,
+        })
+    valid = [o for o in out if o["iv_pct"] is not None]
+    atm_iv = None
+    if valid and spot:
+        atm = min(valid, key=lambda o: abs(o["strike"] - spot))
+        atm_iv = atm["iv_pct"]
+    skew = None
+    if len(valid) >= 2 and spot:
+        xs = [math.log(o["strike"] / spot) for o in valid]
+        ys = [o["iv_pct"] for o in valid]
+        mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
+        var = sum((x - mx) ** 2 for x in xs)
+        if var:
+            # IV percentage-point change per 10% higher strike.
+            skew = round(sum((x - mx) * (y - my) for x, y in zip(xs, ys))
+                         / var * math.log(1.1), 2)
+    history = [h.get("iv_pct") if isinstance(h, dict) else h
+               for h in (iv_history or [])]
+    history = [float(v) for v in history if v is not None]
+    return {
+        "spot": round(spot, 4),
+        "days_to_expiry": round(float(T) * 365.0, 1) if T else None,
+        "kind": kind,
+        "rows": out,
+        "liquid_strikes": len(valid),
+        "atm_iv_pct": atm_iv,
+        "skew_10pct": skew,
+        "iv_rank": iv_rank(atm_iv, history) if atm_iv is not None else None,
+        "iv_percentile": (iv_percentile(atm_iv, history)
+                          if atm_iv is not None else None),
+        "iv_history_count": len(history),
+    }
