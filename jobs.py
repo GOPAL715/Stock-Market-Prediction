@@ -8,14 +8,16 @@ progress_cb(done, total) persists progress for status polling.
 """
 import queue as _queue
 import threading
+import time
 
 
 class JobQueue:
-    def __init__(self, store, workers=0):
+    def __init__(self, store, workers=0, metrics=None):
         self.store = store
         self.handlers = {}
         self._q = _queue.Queue()
         self._threads = []
+        self.metrics = metrics
         self.workers = max(0, int(workers or 0))
 
     def register(self, kind, fn):
@@ -62,10 +64,19 @@ class JobQueue:
             self.store.update_job(job_id, progress_done=int(done),
                                   progress_total=int(total))
 
+        started = time.perf_counter()
+        outcome = "error"
         try:
             result = handler(row.get("payload") or {}, progress)
             self.store.update_job(
                 job_id, status="done",
                 result=result if isinstance(result, dict) else {"result": result})
+            outcome = "done"
         except Exception as exc:  # noqa: BLE001 - record and continue
             self.store.update_job(job_id, status="error", error=str(exc))
+        finally:
+            if self.metrics is not None:
+                self.metrics.observe("job_duration_ms",
+                                     (time.perf_counter() - started) * 1000)
+                self.metrics.inc(f"job_{outcome}_total")
+                self.metrics.inc(f"job_kind_{row['kind']}_{outcome}_total")

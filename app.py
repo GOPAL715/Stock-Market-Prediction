@@ -58,6 +58,7 @@ from fundamentals import (FundamentalsCache, fetch_dividends as _fetch_dividends
                           fetch_institutional_holders as _fetch_holders_yahoo,
                           fetch_options_summary as _fetch_options_yahoo)
 from market import MarketEngine
+from observability import MetricsRegistry
 from realdata import INDEX_OPTIONS
 import prediction as _prediction_mod
 from planner import required_sip, sip_projection
@@ -214,6 +215,26 @@ def create_app(db_path=None, market=None, start_live=True,
     app.config["MARKET"] = market
     app.config["STORE"] = store
 
+    metrics = MetricsRegistry()
+    app.config["METRICS"] = metrics
+    _started_at = time.time()
+
+    @app.before_request
+    def _metrics_start():
+        g._metrics_started = time.perf_counter()
+
+    @app.after_request
+    def _metrics_record(resp):
+        started = getattr(g, "_metrics_started", None)
+        if started is not None:
+            metrics.observe("http_request_ms",
+                            (time.perf_counter() - started) * 1000)
+            status_class = f"{resp.status_code // 100}xx"
+            metrics.inc(f"http_{status_class}_total")
+            rule = request.url_rule.rule if request.url_rule else "unmatched"
+            metrics.inc(f"http_route_{rule}_{status_class}_total")
+        return resp
+
     from jobs import JobQueue
 
     _n_workers = 2 if start_live else 0
@@ -221,7 +242,8 @@ def create_app(db_path=None, market=None, start_live=True,
         _n_workers = int(os.environ.get("STOCK_WORKER_THREADS", _n_workers))
     except ValueError:
         pass
-    job_queue = JobQueue(store, workers=_n_workers if start_live else 0)
+    job_queue = JobQueue(store, workers=_n_workers if start_live else 0,
+                         metrics=metrics)
     job_queue.register("ping", lambda payload, progress: {"pong": True, **(payload or {})})
     app.config["JOB_QUEUE"] = job_queue
     if start_live:
@@ -1718,6 +1740,12 @@ def create_app(db_path=None, market=None, start_live=True,
                        simulated_symbols=len(market.symbols()) - len(market.real_symbols),
                        cached_symbols=cache.count_symbols() if cache else 0,
                        prediction_logs=store.prediction_log_count())
+
+    @app.get("/metrics")
+    def metrics_endpoint():
+        snap = metrics.snapshot()
+        snap["uptime_seconds"] = round(time.time() - _started_at, 1)
+        return jsonify(mode=market.mode, **snap)
 
     @app.get("/api/stocks")
     def api_stocks():
@@ -4485,6 +4513,7 @@ def create_app(db_path=None, market=None, start_live=True,
     # -- API: self-hosted docs -------------------------------------------------------------
     ENDPOINTS = [
         ("Market", "GET", "/api/health", "Mode, real/simulated/cached symbol counts"),
+        ("Market", "GET", "/metrics", "Process metrics: HTTP/job counters and timings (JSON)"),
         ("Market", "GET", "/api/stocks?q=&sort=&order=&market=", "All quotes (market=ALL|US|IN)"),
         ("Market", "GET", "/api/stocks/<symbol>", "Single quote incl. data source"),
         ("Market", "GET", "/api/stocks/<symbol>/history?range=&format=&agg=", "Close or OHLC series (agg=week|month)"),
