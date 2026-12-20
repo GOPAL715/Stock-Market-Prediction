@@ -15,6 +15,13 @@ Claim an issue by commenting "I am working on this"; the `claim` workflow
 assigns you. Every model change requires an A/B experiment with a recorded
 verdict before it ships. Coding agents must read [AGENTS.md](AGENTS.md) first.
 
+## Release v1.56
+
+Scenario stress simulator: four documented scenarios (index gap, rate shock,
+volatility spike, sector rotation) propagated through per-position beta vs the
+country index plus sector tilts, with a P&L table, totals and worst position on
+the portfolio page.
+
 ## Release v1.55
 
 v1.55 adds parameterised custom strategies: shorthand indicators with defaults

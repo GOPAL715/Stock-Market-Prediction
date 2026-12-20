@@ -482,3 +482,23 @@ setInterval(load, 5000);
 setInterval(loadForecast, 60000);
 setInterval(loadDrift, 60000);
 setInterval(loadSectorAllocation, 60000);
+
+async function loadStress() {
+  const panel = document.querySelector("#stressPanel");
+  if (!panel) return;
+  try {
+    const d = await (await fetch("/api/paper-trades/stress")).json();
+    const rows = Object.entries(d.scenarios || {}).map(([key, s]) => {
+      const worst = s.worst_position
+        ? `${s.worst_position.symbol} (${s.worst_position.pnl})` : "&mdash;";
+      return `<tr><td><strong>${s.scenario?.label || key}</strong><br>
+        <small class="muted">${s.scenario?.rationale || ""}</small></td>
+        <td class="${s.portfolio_impact_pct >= 0 ? "up" : "down"}">${s.portfolio_impact_pct}%</td>
+        <td>${s.total_pnl}</td><td>${worst}</td></tr>`;
+    }).join("");
+    panel.innerHTML = `<table class="stocks"><thead><tr><th>Scenario</th>
+      <th>Portfolio impact</th><th>P&amp;L</th><th>Worst position</th></tr></thead>
+      <tbody>${rows || `<tr><td colspan="4" class="muted">Add paper trades to run a stress test.</td></tr>`}</tbody></table>`;
+  } catch { panel.innerHTML = `<p class="muted">Stress test unavailable.</p>`; }
+}
+loadStress();
