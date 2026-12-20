@@ -11,6 +11,121 @@ import math
 import sqlite3
 from datetime import date, datetime
 
+SEGMENTS_TTL_SECONDS = 24 * 60 * 60
+
+
+def _num_or_none(v):
+    try:
+        f = float(v)
+        return f if math.isfinite(f) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _normalise_segments(raw):
+    """Normalise provider segment payloads (list/dict/DataFrame) into a stable
+    list of {name, revenue, share_pct} sorted by revenue desc then name."""
+    if raw is None:
+        return []
+    rows = []
+    try:
+        if hasattr(raw, "to_dict") and not isinstance(raw, (list, tuple, dict)):
+            raw = raw.to_dict("records") if hasattr(raw, "index") else raw.to_dict()
+    except Exception:
+        return []
+    if isinstance(raw, dict):
+        items = []
+        for k, v in raw.items():
+            if isinstance(v, dict):
+                items.append({"name": v.get("name", k), **v})
+            else:
+                items.append({"name": str(k), "revenue": v})
+        raw = items
+    if not isinstance(raw, (list, tuple)):
+        return []
+    for item in raw:
+        if isinstance(item, dict):
+            name = item.get("name") or item.get("segment") or item.get("label") \
+                or item.get("index") or item.get("Segment")
+            if name is None:
+                continue
+            # Accept common provider field aliases.
+            revenue = _num_or_none(item.get("revenue", item.get("Revenue",
+                                  item.get("total_revenue", item.get("value")))))
+            share = _num_or_none(item.get("share_pct", item.get("share",
+                                  item.get("percentage", item.get("pct")))))
+        elif isinstance(item, (list, tuple)) and len(item) >= 2:
+            name, revenue, share = item[0], _num_or_none(item[1]), None
+        else:
+            continue
+        name = str(name).strip()
+        if not name:
+            continue
+        rows.append({"name": name, "revenue": revenue, "share_pct": share})
+    total = sum(r["revenue"] for r in rows if r["revenue"] is not None)
+    for r in rows:
+        if r["share_pct"] is None and r["revenue"] is not None and total > 0:
+            r["share_pct"] = round(r["revenue"] / total * 100, 2)
+        elif r["share_pct"] is not None:
+            r["share_pct"] = round(r["share_pct"], 2)
+        if r["revenue"] is not None:
+            r["revenue"] = round(r["revenue"], 2)
+    rows.sort(key=lambda r: (-(r["revenue"] if r["revenue"] is not None else float("-inf")),
+                             r["name"]))
+    return rows
+
+
+def fetch_segments(symbol_currency):
+    """Best-effort {symbol: [{name, revenue, share_pct}]} from Yahoo's
+    segment revenue breakdown. Symbols/providers without segments are omitted."""
+    import yfinance as yf  # lazy: only needed when refreshing
+
+    from realdata import yahoo_symbol
+
+    out = {}
+    for symbol, currency in (symbol_currency or {}).items():
+        try:
+            ticker = yf.Ticker(yahoo_symbol(symbol, currency))
+            raw = None
+            for attr in ("segments", "revenue_by_segment"):
+                try:
+                    raw = getattr(ticker, attr)
+                except Exception:
+                    raw = None
+                if raw is not None:
+                    break
+            rows = _normalise_segments(raw)
+            if rows:
+                out[symbol.upper()] = rows
+        except Exception:
+            continue
+    return out
+
+
+def market_cap_band(market_cap):
+    """Deterministic size band used to keep peer sets comparable."""
+    cap = _num_or_none(market_cap)
+    if cap is None or cap <= 0:
+        return "unknown"
+    if cap >= 200_000_000_000:
+        return "mega"
+    if cap >= 10_000_000_000:
+        return "large"
+    if cap >= 2_000_000_000:
+        return "mid"
+    if cap >= 300_000_000:
+        return "small"
+    return "micro"
+
+
+PEER_COMPARISON_FIELDS = (
+    ("pe_ratio", "P/E"),
+    ("profit_margin_pct", "Margin %"),
+    ("revenue_growth_pct", "Revenue growth %"),
+    ("debt_to_equity", "Debt/Equity"),
+    ("dividend_yield", "Dividend yield %"),
+)
+
 
 def fetch_fundamentals(symbol_currency):
     """{symbol: currency} -> {symbol: {market_cap, pe_ratio, dividend_yield}}.
@@ -918,6 +1033,9 @@ class FundamentalsCache:
                 "symbol TEXT NOT NULL, quarter TEXT NOT NULL, promoter_pct REAL, "
                 "fii_pct REAL, dii_pct REAL, public_pct REAL, "
                 "PRIMARY KEY (symbol, quarter));"
+                "CREATE TABLE IF NOT EXISTS fundamentals_segments ("
+                "symbol TEXT PRIMARY KEY, segments_json TEXT, "
+                "fetched_at TEXT NOT NULL);"
                 "CREATE TABLE IF NOT EXISTS corp_actions_cache ("
                 "symbol TEXT PRIMARY KEY, payload_json TEXT, "
                 "fetched_at TEXT NOT NULL);"
@@ -1158,6 +1276,43 @@ class FundamentalsCache:
     def holders(self, symbol):
         return self._load_payload("holders_cache", symbol, "holders")
 
+    # -- segment revenue breakdown (TTL cache) ------------------------------
+    def save_segments(self, symbol, rows, fetched_at=None):
+        stamp = fetched_at or datetime.now().isoformat(timespec="seconds")
+        clean = _normalise_segments(rows or [])
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO fundamentals_segments "
+                "(symbol, segments_json, fetched_at) VALUES (?, ?, ?)",
+                (symbol.upper(), json.dumps(clean), stamp))
+        return self.segments(symbol, max_age_seconds=None)
+
+    def segments(self, symbol, max_age_seconds=SEGMENTS_TTL_SECONDS, now=None):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT segments_json, fetched_at FROM fundamentals_segments "
+                "WHERE symbol = ?", (symbol.upper(),)).fetchone()
+        if not row:
+            return None
+        if max_age_seconds is not None:
+            try:
+                fetched = datetime.fromisoformat(row["fetched_at"])
+            except (TypeError, ValueError):
+                return None
+            ref = now or datetime.now()
+            if ref.tzinfo is not None and fetched.tzinfo is None:
+                ref = ref.replace(tzinfo=None)
+            if fetched.tzinfo is not None and ref.tzinfo is None:
+                fetched = fetched.replace(tzinfo=None)
+            if (ref - fetched).total_seconds() > max_age_seconds:
+                return None
+        try:
+            rows = json.loads(row["segments_json"]) or []
+        except (TypeError, ValueError):
+            rows = []
+        return {"segments": rows if isinstance(rows, list) else [],
+                "fetched_at": row["fetched_at"]}
+
     # -- open-interest snapshots (change tracking) ---------------------------
     def save_oi_snapshot(self, symbol, chain_row):
         """Record one chain fetch's OI rows as a timestamped batch."""
@@ -1225,6 +1380,70 @@ class FundamentalsCache:
             })
         changes.sort(key=lambda c: -abs(c["change"]))
         return exp, changes
+
+    def oi_history(self, symbol, days=30, expiry=None):
+        """Return per-snapshot OI totals, PCR, max pain, and per-strike OI series."""
+        from datetime import timedelta
+        sym = symbol.upper()
+        cutoff = (datetime.now() - timedelta(days=int(days))).isoformat(timespec="seconds") if days else ""
+        with self._connect() as conn:
+            if expiry:
+                exp = str(expiry)
+            else:
+                row = conn.execute(
+                    "SELECT expiry FROM oi_snapshots WHERE symbol = ? "
+                    "ORDER BY fetched_at DESC LIMIT 1", (sym,)).fetchone()
+                if not row:
+                    return {"symbol": sym, "days": days, "expiry": None, "snapshots": [], "strikes": []}
+                exp = row[0]
+            sql = ("SELECT fetched_at, strike, kind, open_interest FROM oi_snapshots "
+                   "WHERE symbol = ? AND expiry = ?")
+            params = [sym, exp]
+            if cutoff:
+                sql += " AND fetched_at >= ?"
+                params.append(cutoff)
+            sql += " ORDER BY fetched_at ASC, strike ASC"
+            rows = conn.execute(sql, params).fetchall()
+
+        by_ts = {}
+        all_strikes = set()
+        for ts, strike, kind, oi in rows:
+            s_val = float(strike)
+            all_strikes.add(s_val)
+            b = by_ts.setdefault(ts, {"calls": {}, "puts": {}})
+            if kind == "call":
+                b["calls"][s_val] = int(oi or 0)
+            elif kind == "put":
+                b["puts"][s_val] = int(oi or 0)
+
+        snapshots = []
+        for ts in sorted(by_ts):
+            calls_d = by_ts[ts]["calls"]
+            puts_d = by_ts[ts]["puts"]
+            call_oi = sum(calls_d.values())
+            put_oi = sum(puts_d.values())
+            pcr = round(put_oi / call_oi, 3) if call_oi > 0 else None
+            calls_list = [{"strike": k, "open_interest": v} for k, v in calls_d.items()]
+            puts_list = [{"strike": k, "open_interest": v} for k, v in puts_d.items()]
+            mp = max_pain_strike(calls_list, puts_list)
+            snapshots.append({
+                "fetched_at": ts,
+                "call_oi": call_oi,
+                "put_oi": put_oi,
+                "pcr": pcr,
+                "max_pain": mp,
+                "by_strike": {
+                    str(k): {"call": calls_d.get(k, 0), "put": puts_d.get(k, 0)}
+                    for k in sorted(all_strikes)
+                },
+            })
+        return {
+            "symbol": sym,
+            "days": days,
+            "expiry": exp,
+            "strikes": sorted(all_strikes),
+            "snapshots": snapshots,
+        }
 
     def latest_oi_batch(self, symbol):
         """(expiry, fetched_at) of the newest OI snapshot, or (None, None)."""
@@ -1397,3 +1616,223 @@ class FundamentalsCache:
         if len(vals) < 3:
             return None
         return round(sum(1 for v in vals if v <= current) / len(vals) * 100, 1)
+
+
+def peer_comparison(symbol, universe_meta, fundamentals_map, limit=5):
+    """Deterministic peer set from sector + market-cap band (same currency is
+    intentionally not required; size band keeps mega-caps comparable to peers
+    in the same sector). Missing metrics degrade per-row to None."""
+    sym = symbol.upper()
+    target = universe_meta.get(sym) or {}
+    target_f = fundamentals_map.get(sym) or {}
+    sector = target.get("sector")
+    country = target.get("country")
+    target_cap = target.get("market_cap")
+    if target_cap is None:
+        target_cap = target_f.get("market_cap")
+    target_band = market_cap_band(target_cap)
+    peers = []
+    for s in sorted(universe_meta):
+        if s == sym:
+            continue
+        m = universe_meta.get(s) or {}
+        if not sector or m.get("sector") != sector:
+            continue
+        cap = m.get("market_cap")
+        if cap is None:
+            cap = (fundamentals_map.get(s) or {}).get("market_cap")
+        if market_cap_band(cap) != target_band:
+            continue
+        peers.append(s)
+    peers = peers[:max(0, int(limit))]
+    rows = []
+    for s in [sym] + peers:
+        f = fundamentals_map.get(s) or {}
+        m = universe_meta.get(s) or {}
+        cap = m.get("market_cap")
+        if cap is None:
+            cap = f.get("market_cap")
+        rows.append({
+            "symbol": s,
+            "is_target": s == sym,
+            "market_cap": _num_or_none(cap),
+            "market_cap_band": market_cap_band(cap),
+            "pe_ratio": f.get("pe_ratio"),
+            "pb_ratio": f.get("pb_ratio"),
+            "roe_pct": f.get("roe_pct", f.get("return_on_equity_pct")),
+            "profit_margin_pct": f.get("profit_margin_pct",
+                                       f.get("net_margin_pct")),
+            "revenue_growth_pct": f.get("revenue_growth_pct"),
+            "debt_to_equity": f.get("debt_to_equity"),
+            "dividend_yield": f.get("dividend_yield"),
+        })
+    return {"symbol": sym, "sector": sector, "country": country,
+            "market_cap_band": target_band,
+            "fields": [{"key": k, "label": label}
+                       for k, label in PEER_COMPARISON_FIELDS],
+            "peers": rows}
+def _norm_cdf(x):
+    import math
+    return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
+
+
+def _norm_pdf(x):
+    import math
+    return math.exp(-0.5 * x * x) / math.sqrt(2.0 * math.pi)
+
+
+def black_scholes_greeks(S, K, T, r, sigma, kind="call"):
+    """Exact Black-Scholes price and Greeks (delta, gamma, theta/yr, vega/100%)."""
+    import math
+    if T <= 0 or sigma <= 0 or S <= 0 or K <= 0:
+        intrinsic = max(0.0, S - K) if kind == "call" else max(0.0, K - S)
+        return {"price": intrinsic, "delta": 0.0, "gamma": 0.0, "theta": 0.0, "vega": 0.0}
+    sqT = math.sqrt(T)
+    d1 = (math.log(S / K) + (r + 0.5 * sigma * sigma) * T) / (sigma * sqT)
+    d2 = d1 - sigma * sqT
+    nd1 = _norm_pdf(d1)
+    disc = math.exp(-r * T)
+    if kind == "call":
+        price = S * _norm_cdf(d1) - K * disc * _norm_cdf(d2)
+        delta = _norm_cdf(d1)
+        theta = -(S * nd1 * sigma) / (2.0 * sqT) - r * K * disc * _norm_cdf(d2)
+    else:
+        price = K * disc * _norm_cdf(-d2) - S * _norm_cdf(-d1)
+        delta = _norm_cdf(d1) - 1.0
+        theta = -(S * nd1 * sigma) / (2.0 * sqT) + r * K * disc * _norm_cdf(-d2)
+    gamma = nd1 / (S * sigma * sqT)
+    vega = S * nd1 * sqT
+    return {"price": price, "delta": delta, "gamma": gamma, "theta": theta, "vega": vega}
+
+
+def iv_rank(current_iv, iv_history):
+    """IV Rank (0..100) over iv_history; returns None if range is 0 or empty."""
+    vals = [float(v) for v in (iv_history or []) if v is not None]
+    if not vals:
+        return None
+    lo, hi = min(vals), max(vals)
+    if hi <= lo:
+        return None
+    return round(max(0.0, min(100.0, (float(current_iv) - lo) / (hi - lo) * 100.0)), 2)
+
+
+def iv_percentile(current_iv, iv_history):
+    """Percent of historical IV observations at or below ``current_iv``."""
+    vals = [float(v) for v in (iv_history or []) if v is not None]
+    if not vals:
+        return None
+    return round(sum(1 for v in vals if v <= float(current_iv)) / len(vals) * 100.0, 2)
+
+
+def implied_volatility(price, S, K, T, r, kind="call", tol=1e-6, max_iter=100):
+    """Solve Black-Scholes IV by bounded bisection on [1e-4, 5.0].
+
+    Returns None (never NaN) when the price has no time value, violates
+    arbitrage bounds, or the solver does not converge.
+    """
+    import math
+    price, S, K, T, r = (float(price), float(S), float(K), float(T), float(r))
+    if not all(math.isfinite(v) for v in (price, S, K, T, r)):
+        return None
+    if price <= 0 or S <= 0 or K <= 0 or T <= 0:
+        return None
+    disc = math.exp(-r * T)
+    intrinsic = max(0.0, S - K * disc) if kind == "call" else max(0.0, K * disc - S)
+    if price <= intrinsic + 1e-12:
+        return None
+
+    def diff(sigma):
+        return black_scholes_greeks(S, K, T, r, sigma, kind)["price"] - price
+
+    lo, hi = 1e-4, 5.0
+    d_lo, d_hi = diff(lo), diff(hi)
+    if d_lo * d_hi > 0:
+        return None
+    mid = (lo + hi) / 2.0
+    for _ in range(int(max_iter)):
+        mid = (lo + hi) / 2.0
+        d_mid = diff(mid)
+        if abs(d_mid) < tol:
+            return mid
+        if d_lo * d_mid <= 0:
+            hi, d_hi = mid, d_mid
+        else:
+            lo, d_lo = mid, d_mid
+    return mid if abs(diff(mid)) < 1e-4 else None
+
+
+def _finite_or_none(value):
+    import math
+    try:
+        f = float(value)
+    except (TypeError, ValueError):
+        return None
+    return f if math.isfinite(f) else None
+
+
+def option_mid_price(row):
+    """Bid/ask midpoint when both sides are quoted, else last price, else None."""
+    bid = _finite_or_none(row.get("bid"))
+    ask = _finite_or_none(row.get("ask"))
+    if bid and ask and bid > 0 and ask > 0:
+        return round((bid + ask) / 2.0, 4)
+    return _finite_or_none(row.get("last_price"))
+
+
+def options_analytics(rows, spot, T, r=0.0, kind="call", iv_history=None):
+    """Per-strike IV/Greeks plus ATM IV, skew and IV rank/percentile.
+
+    Illiquid strikes (no usable price or no IV convergence) keep None fields
+    and are excluded from ATM/skew; nothing is ever NaN.
+    """
+    import math
+    spot = _finite_or_none(spot) or 0.0
+    out = []
+    for row in rows or []:
+        strike = _finite_or_none(row.get("strike"))
+        price = option_mid_price(row)
+        iv = (implied_volatility(price, spot, strike, T, r, kind)
+              if strike and price else None)
+        greeks = (black_scholes_greeks(spot, strike, T, r, iv, kind)
+                  if iv is not None else None)
+        clean = lambda v, nd=4: (round(v, nd) if v is not None and math.isfinite(v) else None)
+        out.append({
+            "strike": strike,
+            "mid_price": price,
+            "iv_pct": clean(iv * 100.0, 2) if iv is not None else None,
+            "delta": clean(greeks["delta"]) if greeks else None,
+            "gamma": clean(greeks["gamma"], 6) if greeks else None,
+            "theta": clean(greeks["theta"]) if greeks else None,
+            "vega": clean(greeks["vega"]) if greeks else None,
+        })
+    valid = [o for o in out if o["iv_pct"] is not None]
+    atm_iv = None
+    if valid and spot:
+        atm = min(valid, key=lambda o: abs(o["strike"] - spot))
+        atm_iv = atm["iv_pct"]
+    skew = None
+    if len(valid) >= 2 and spot:
+        xs = [math.log(o["strike"] / spot) for o in valid]
+        ys = [o["iv_pct"] for o in valid]
+        mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
+        var = sum((x - mx) ** 2 for x in xs)
+        if var:
+            # IV percentage-point change per 10% higher strike.
+            skew = round(sum((x - mx) * (y - my) for x, y in zip(xs, ys))
+                         / var * math.log(1.1), 2)
+    history = [h.get("iv_pct") if isinstance(h, dict) else h
+               for h in (iv_history or [])]
+    history = [float(v) for v in history if v is not None]
+    return {
+        "spot": round(spot, 4),
+        "days_to_expiry": round(float(T) * 365.0, 1) if T else None,
+        "kind": kind,
+        "rows": out,
+        "liquid_strikes": len(valid),
+        "atm_iv_pct": atm_iv,
+        "skew_10pct": skew,
+        "iv_rank": iv_rank(atm_iv, history) if atm_iv is not None else None,
+        "iv_percentile": (iv_percentile(atm_iv, history)
+                          if atm_iv is not None else None),
+        "iv_history_count": len(history),
+    }
