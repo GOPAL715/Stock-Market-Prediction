@@ -64,6 +64,7 @@ from fundamentals import (FundamentalsCache, fetch_dividends as _fetch_dividends
 from narratives import (build_facts, generate_narrative_result,
                         is_llm_enabled, local_model_adapter)
 from market import MarketEngine
+from security import RateLimiter, new_csrf_token, verify_csrf
 from observability import MetricsRegistry
 from seasonality import analyze_seasonality
 from realdata import INDEX_OPTIONS
@@ -212,6 +213,28 @@ def create_app(db_path=None, market=None, start_live=True,
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
     )
+
+    def _env_int(name, default):
+        try:
+            return int(os.environ.get(name, default))
+        except (TypeError, ValueError):
+            return default
+
+    # Security hardening (5.2): limits are on by default; CSRF is enforced
+    # whenever login is required (the test/dev app with auth_required=False
+    # keeps it off unless STOCK_CSRF=1 is set explicitly).
+    app.config.setdefault("RATE_LIMIT_PER_MIN",
+                          _env_int("STOCK_RATE_LIMIT_PER_MIN", 600))
+    # CSRF defaults on for production-style apps (login required AND an
+    # explicit STOCK_SECRET_KEY); tests/dev can force it with STOCK_CSRF=1.
+    _csrf_default = "1" if (auth_required and os.environ.get("STOCK_SECRET_KEY")) else "0"
+    app.config.setdefault("CSRF_ENABLED",
+                          str(os.environ.get("STOCK_CSRF", _csrf_default)) != "0")
+    app.config["RATE_LIMITERS"] = {
+        "default": RateLimiter(app.config["RATE_LIMIT_PER_MIN"], 60),
+        "auth": RateLimiter(_env_int("STOCK_AUTH_RATE_LIMIT_PER_MIN", 60), 60),
+    }
+    app.config.setdefault("CSRF_EXEMPT_ENDPOINTS", set())
     cache = None
     if market is None:
         if market_mode != "simulated":
@@ -437,6 +460,22 @@ def create_app(db_path=None, market=None, start_live=True,
         return deco
 
     @app.before_request
+    def rate_limit_request():
+        if request.path.startswith("/static/") or request.path in {"/sw.js", "/offline"}:
+            return
+        limiters = app.config["RATE_LIMITERS"]
+        limiter = (limiters["auth"] if request.path in {"/login", "/register"}
+                   else limiters["default"])
+        key = f"{request.remote_addr or '?'}|{request.endpoint or request.path}"
+        if limiter.allow(key):
+            return
+        retry = limiter.retry_after(key)
+        resp = jsonify(error="Rate limit exceeded", code="rate_limited",
+                       retry_after_seconds=retry)
+        resp.headers["Retry-After"] = str(retry)
+        return resp, 429
+
+    @app.before_request
     def api_key_auth():
         key = request.headers.get("X-API-Key")
         if not key:
@@ -475,6 +514,31 @@ def create_app(db_path=None, market=None, start_live=True,
             if path.startswith("/api/"):
                 return jsonify(error="Login required"), 401
             return redirect(url_for("login_page", next=path))
+
+    @app.before_request
+    def csrf_protect():
+        if not app.config.get("CSRF_ENABLED"):
+            return
+        if request.method in {"GET", "HEAD", "OPTIONS", "TRACE"}:
+            return
+        if request.headers.get("X-API-Key"):
+            return  # documented API-token exemption (key auth is header-based)
+        if request.endpoint in app.config.get("CSRF_EXEMPT_ENDPOINTS", set()):
+            return  # e.g. signed provider webhooks
+        submitted = request.headers.get("X-CSRF-Token") or request.form.get("csrf_token")
+        if not submitted and request.is_json:
+            submitted = (request.get_json(silent=True) or {}).get("csrf_token")
+        if not verify_csrf(session.get("csrf_token"), submitted):
+            return jsonify(error="CSRF token missing or invalid",
+                           code="csrf_failed"), 403
+
+    @app.context_processor
+    def csrf_context():
+        token = session.get("csrf_token")
+        if not token:
+            token = new_csrf_token()
+            session["csrf_token"] = token
+        return {"csrf_token": lambda: token}
 
     @app.after_request
     def security_headers(resp):
