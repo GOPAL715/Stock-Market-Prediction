@@ -17,14 +17,54 @@ verdict before it ships. Coding agents must read [AGENTS.md](AGENTS.md) first.
 
 ### Upstox live integration
 
-The app supports a read-only Upstox connection using OAuth 2.0. Set
-`UPSTOX_CLIENT_ID`, `UPSTOX_CLIENT_SECRET`, and optionally
-`UPSTOX_REDIRECT_URI` on the server, then use `/api/brokers/upstox/connect`.
-Access tokens are encrypted with the app secret. The integration exposes
-profile, holdings, positions, orders, historical candles, quote snapshots, and
-optional V3 WebSocket events through the existing `/api/stream` SSE channel.
-Live streaming requires the optional `upstox-python-sdk` dependency. Order
-placement is intentionally not exposed by this integration.
+Upstox is a separate, read-only, bring-your-own-token provider; no broker
+orders are placed. For browser OAuth, register an app in [Upstox Developer
+Apps](https://upstox.com/developer/apps) and set these server environment
+variables (never commit credentials):
+
+- `STOCK_SECRET_KEY`: a stable, strong secret used for session signing and
+  broker credential encryption.
+- `UPSTOX_CLIENT_ID` and `UPSTOX_CLIENT_SECRET`: the registered Upstox app.
+- `UPSTOX_REDIRECT_URI`: the exact registered callback, e.g.
+  `http://127.0.0.1:5000/api/brokers/upstox/callback` for local development.
+  In production use the registered HTTPS URL. If unset, the server uses its
+  external callback URL. Docker Compose passes these variables through.
+
+Open **Settings → Upstox → Connect / reconnect Upstox** and complete the
+broker's official login. Alternatively save a manually generated access token
+in the broker form. Test the saved token using **Test connection** (e.g.
+RELIANCE). Regular OAuth tokens expire at the next 03:30 IST; reconnect rather
+than assuming a refresh token exists. Disconnect removes the local encrypted
+token and stops the stream (it does not revoke the token on Upstox's server).
+
+| Feature | Use |
+|---|---|
+| Quote including depth, OHLC, timestamp and OI | Stock page broker quote or `GET /api/broker-quote?provider=upstox&symbol=NIFTY` |
+| Historical candles | `GET /api/brokers/upstox/candles?symbol=NIFTY&interval=day&from=2025-01-01&to=2025-12-31` |
+| Today's intraday candles | `GET /api/brokers/upstox/candles?symbol=NIFTY&interval=5minute&intraday=1` |
+| Index options, CE/PE, OI/change, IV, PCR, max pain | Index options → choose Upstox (NIFTY, BANKNIFTY, FINNIFTY, SENSEX); `GET /api/indices/NIFTY/options/chain?provider=upstox` |
+| Profile, holdings, positions, order history | `GET /api/brokers/upstox/{profile,holdings,positions,orders}` |
+| Market feed | `POST /api/brokers/upstox/stream` with `{"symbols":["NIFTY","RELIANCE"]}`, then GET status or listen to `/api/stream`; DELETE to stop |
+
+Equities are resolved by an exact match from the official instrument search API;
+explicit instrument keys work for candles and streams. Historical candle
+intervals accept 1–300 minutes, 1–5 hours, day/week/month, subject to Upstox
+history and request limits. A stream uses the optional SDK and is
+process-local: run one app worker for streaming, restart if interrupted.
+Broker payloads are not cached by the browser's offline worker or the shared
+Yahoo option-chain cache. Missing access, unavailable expiries and provider
+errors are surfaced instead of silently substituting other data.
+
+Yahoo/bhavcopy remain the default model inputs. Upstox is a separate source
+for live observation and comparison: integrating it into forecasts requires
+an origins-matched A/B accuracy experiment under AGENTS.md. Live validation
+requires the user's actual Upstox account and a market session.
+
+API references: [instrument search](https://upstox.com/developer/api-documentation/instrument-search/),
+[full quotes](https://upstox.com/developer/api-documentation/get-full-market-quote/),
+[V3 history](https://upstox.com/developer/api-documentation/v3/get-historical-candle-data/),
+[V3 intraday](https://upstox.com/developer/api-documentation/v3/get-intra-day-candle-data/),
+[option chain](https://upstox.com/developer/api-documentation/get-pc-option-chain/).
 
 ## Release v1.56
 

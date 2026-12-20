@@ -644,6 +644,13 @@ def create_app(db_path=None, market=None, start_live=True,
             "Content-Security-Policy",
             "default-src 'self'; script-src 'self'; style-src 'self'; "
             "img-src 'self' data:")
+        api_path = request.path.replace("/api/v1/", "/api/", 1) if request.path.startswith(
+            "/api/v1/") else request.path
+        if (api_path.startswith(("/api/brokers/", "/api/broker-credentials"))
+                or api_path in {"/api/broker-quote", "/api/stream"}
+                or request.args.get("provider") == "upstox"):
+            resp.headers["Cache-Control"] = "no-store"
+            resp.headers["Referrer-Policy"] = "no-referrer"
         quota = getattr(g, "api_quota", None)
         if quota is not None:
             limit, used = quota
@@ -2021,6 +2028,7 @@ def create_app(db_path=None, market=None, start_live=True,
     @app.get("/logout")
     def logout():
         audit("logout")
+        _stop_upstox_stream(current_user_id())
         session.clear()
         return redirect(url_for("login_page"))
 
@@ -5485,7 +5493,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("BrokerData", "GET", "/api/brokers/upstox/holdings", "Upstox long-term holdings"),
         ("BrokerData", "GET", "/api/brokers/upstox/positions", "Upstox open positions"),
         ("BrokerData", "GET", "/api/brokers/upstox/orders", "Upstox order history"),
-        ("BrokerData", "GET", "/api/brokers/upstox/candles", "Upstox historical candles"),
+        ("BrokerData", "GET", "/api/brokers/upstox/candles", "Upstox historical or intraday candles (intraday=1)"),
         ("BrokerData", "POST", "/api/brokers/upstox/stream", "Start Upstox live market stream"),
         ("BrokerData", "GET", "/api/brokers/upstox/stream", "Upstox live stream status"),
         ("BrokerData", "DELETE", "/api/brokers/upstox/stream", "Stop Upstox live market stream"),
@@ -5518,7 +5526,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Earnings", "GET", "/api/stocks/<symbol>/options/oi-changes?expiry=", "Open-interest changes between last two chain fetches"),
         ("Alerts", "GET/POST", "/api/oi-alerts", "Notify when a strike's OI moves >= threshold % between chain fetches"),
         ("Alerts", "DELETE", "/api/oi-alerts/<int:oid>", "Delete OI alert"),
-        ("Earnings", "GET", "/api/indices/<name>/options/chain?expiry=", "Index options chain (NIFTY/BANKNIFTY/FINNIFTY/SENSEX/SPX/NDX)"),
+        ("Earnings", "GET", "/api/indices/<name>/options/chain?expiry=", "Index options chain (provider=upstox for Indian indices, default Yahoo)"),
         ("Earnings", "POST", "/api/indices/<name>/options/chain/refresh", "Refresh index options chain"),
         ("Dividends", "GET", "/api/stocks/<symbol>/dividend", "Next ex-dividend date (cached)"),
         ("Dividends", "POST", "/api/stocks/<symbol>/dividend/refresh", "Refresh dividend for one symbol"),
@@ -6056,6 +6064,9 @@ def create_app(db_path=None, market=None, start_live=True,
 
         row = store.broker_cred(uid, provider)
         if row is None:
+            if provider == "upstox":
+                from brokerdata import BrokerAuthError
+                raise BrokerAuthError("upstox: connect in Settings")
             raise BrokerError(f"{provider} credentials not configured")
         return {
             "api_key": decrypt_secret(row.get("api_key_enc"), app.secret_key),
@@ -6094,6 +6105,10 @@ def create_app(db_path=None, market=None, start_live=True,
         sec_ids = data.get("security_ids")
         if sec_ids is not None and not isinstance(sec_ids, dict):
             return jsonify(error="security_ids must be an object map"), 400
+        if provider == "upstox":
+            if not isinstance(data.get("access_token"), str) or not data["access_token"].strip():
+                return jsonify(error="Upstox access token is required"), 400
+            _stop_upstox_stream(current_user_id())
         row = store.save_broker_cred(
             current_user_id(), provider,
             encrypt_secret(data.get("api_key") or "", app.secret_key),
@@ -6104,6 +6119,8 @@ def create_app(db_path=None, market=None, start_live=True,
 
     @app.delete("/api/broker-credentials/<provider>")
     def api_broker_credential_delete(provider):
+        if provider.lower() == "upstox":
+            _stop_upstox_stream(current_user_id())
         store.delete_broker_cred(current_user_id(), provider.lower())
         return jsonify(provider=provider.lower(), removed=True)
 
@@ -6128,8 +6145,10 @@ def create_app(db_path=None, market=None, start_live=True,
             fetcher = broker_fetcher or fetch_quote
             q = fetcher(provider, symbol, creds,
                         currency=market.get(symbol)["currency"])
-        except (BrokerError, Exception) as exc:  # noqa: BLE001 - surface provider error
+        except BrokerError as exc:
             return jsonify(error=str(exc)), 502
+        except Exception:
+            return jsonify(error="Broker quote request failed"), 502
         return jsonify(configured=True, **q)
 
     @app.post("/api/broker-credentials/test")
@@ -6146,18 +6165,38 @@ def create_app(db_path=None, market=None, start_live=True,
             fetcher = broker_fetcher or fetch_quote
             q = fetcher(provider, symbol, creds,
                         currency=market.get(symbol)["currency"])
-        except (BrokerError, Exception) as exc:  # noqa: BLE001
+        except BrokerError as exc:
             return jsonify(error=str(exc)), 502
+        except Exception:
+            return jsonify(error="Broker quote request failed"), 502
         return jsonify(ok=True, **q)
+
+    def _upstox_oauth_config():
+        return (app.config.get("UPSTOX_CLIENT_ID") or os.environ.get("UPSTOX_CLIENT_ID"),
+                app.config.get("UPSTOX_CLIENT_SECRET") or os.environ.get("UPSTOX_CLIENT_SECRET"),
+                app.config.get("UPSTOX_REDIRECT_URI") or os.environ.get("UPSTOX_REDIRECT_URI")
+                or url_for("api_upstox_callback", _external=True))
+
+    def _stop_upstox_stream(uid):
+        state = _upstox_streams.pop(uid, None)
+        if state:
+            state["running"] = state["connected"] = False
+            try:
+                state["stream"].close()
+            except Exception:
+                pass
 
     @app.get("/api/brokers/upstox/connect")
     def api_upstox_connect():
         from brokerdata import BrokerError, upstox_authorization_url
-        client_id = app.config.get("UPSTOX_CLIENT_ID") or os.environ.get("UPSTOX_CLIENT_ID")
-        redirect_uri = app.config.get("UPSTOX_REDIRECT_URI") or url_for(
-            "api_upstox_callback", _external=True)
+        client_id, client_secret, redirect_uri = _upstox_oauth_config()
+        if not client_id or not client_secret:
+            return jsonify(error="Upstox OAuth is not configured on the server"), 503
+        if getattr(g, "api_key_id", None):
+            return jsonify(error="Use a signed-in browser session for OAuth"), 400
         state = secrets.token_urlsafe(24)
-        session["upstox_oauth_state"] = state
+        session["upstox_oauth_state"] = {"nonce": state, "uid": current_user_id(),
+                                         "created": time.time(), "redirect_uri": redirect_uri}
         try:
             return jsonify(url=upstox_authorization_url(client_id, redirect_uri, state))
         except BrokerError as exc:
@@ -6165,35 +6204,59 @@ def create_app(db_path=None, market=None, start_live=True,
 
     @app.get("/api/brokers/upstox/callback")
     def api_upstox_callback():
-        from brokerdata import BrokerError, exchange_upstox_code, encrypt_secret
+        from brokerdata import (BrokerError, exchange_upstox_code, encrypt_secret,
+                                upstox_token_expiry)
         state = request.args.get("state")
-        if not state or not hmac.compare_digest(state, session.pop("upstox_oauth_state", "")):
-            return jsonify(error="invalid OAuth state"), 400
-        code = request.args.get("code")
-        client_id = app.config.get("UPSTOX_CLIENT_ID") or os.environ.get("UPSTOX_CLIENT_ID")
-        client_secret = app.config.get("UPSTOX_CLIENT_SECRET") or os.environ.get("UPSTOX_CLIENT_SECRET")
-        redirect_uri = app.config.get("UPSTOX_REDIRECT_URI") or url_for(
-            "api_upstox_callback", _external=True)
+        saved = session.pop("upstox_oauth_state", None)
+        if (not isinstance(saved, dict) or not state
+                or not hmac.compare_digest(state, saved["nonce"])
+                or saved["uid"] != current_user_id()
+                or not 0 <= time.time() - saved["created"] <= 600):
+            return jsonify(error="invalid or expired OAuth state; reconnect in Settings"), 400
+        if request.args.get("error") or not request.args.get("code"):
+            return redirect(url_for("settings_page", upstox="cancelled"))
+        client_id, client_secret, _ = _upstox_oauth_config()
         try:
-            token = exchange_upstox_code(code, client_id, client_secret, redirect_uri)
+            token = exchange_upstox_code(request.args["code"], client_id, client_secret,
+                                         saved["redirect_uri"])
+            _stop_upstox_stream(current_user_id())
             store.save_broker_cred(current_user_id(), "upstox", "",
                                    encrypt_secret(token["access_token"], app.secret_key),
-                                   extra={"expires_at": token.get("expires_at")})
-        except BrokerError as exc:
-            return jsonify(error=str(exc)), 502
-        return jsonify(connected=True, provider="upstox")
+                                   extra={"expires_at": upstox_token_expiry()})
+        except BrokerError:
+            return redirect(url_for("settings_page", upstox="failed"))
+        return redirect(url_for("settings_page", upstox="connected"))
 
     @app.get("/api/brokers/upstox/status")
     def api_upstox_status():
+        from brokerdata import decrypt_secret
         row = store.broker_cred(current_user_id(), "upstox")
-        return jsonify(provider="upstox", connected=row is not None,
-                       updated_at=(row or {}).get("updated_at"),
-                       expires_at=((row or {}).get("extra") or {}).get("expires_at"))
+        expires = ((row or {}).get("extra") or {}).get("expires_at")
+        expired = False
+        if expires:
+            try:
+                expired = datetime.fromisoformat(expires) <= datetime.now(ZoneInfo("Asia/Kolkata"))
+            except (TypeError, ValueError):
+                expires = None  # old/manual token; validate against provider
+        connected = bool(row and decrypt_secret(row.get("access_token_enc"), app.secret_key)
+                         and not expired)
+        client_id, client_secret, _ = _upstox_oauth_config()
+        return jsonify(provider="upstox", connected=connected, configured=bool(row),
+                       oauth_available=bool(client_id and client_secret), expired=expired,
+                       updated_at=(row or {}).get("updated_at"), expires_at=expires)
 
     @app.post("/api/brokers/upstox/disconnect")
     def api_upstox_disconnect():
+        _stop_upstox_stream(current_user_id())
+        session.pop("upstox_oauth_state", None)
         store.delete_broker_cred(current_user_id(), "upstox")
         return jsonify(provider="upstox", connected=False)
+
+    def _upstox_error(exc):
+        from brokerdata import BrokerInputError, BrokerAuthError
+        status = 400 if isinstance(exc, BrokerInputError) else (
+            401 if isinstance(exc, BrokerAuthError) else 502)
+        return jsonify(error=str(exc)), status
 
     def _upstox_call_json(kind, fn):
         from brokerdata import BrokerError
@@ -6201,7 +6264,9 @@ def create_app(db_path=None, market=None, start_live=True,
             creds = _broker_creds(current_user_id(), "upstox")
             return jsonify(**fn(creds))
         except BrokerError as exc:
-            return jsonify(error=str(exc)), 502
+            return _upstox_error(exc)
+        except Exception:
+            return jsonify(error="Upstox request failed"), 502
 
     @app.get("/api/brokers/upstox/profile")
     def api_upstox_profile():
@@ -6225,55 +6290,52 @@ def create_app(db_path=None, market=None, start_live=True,
 
     @app.get("/api/brokers/upstox/candles")
     def api_upstox_candles():
-        from brokerdata import BrokerError, fetch_upstox_candles
-        instrument_key = request.args.get("instrument_key", "").strip()
-        symbol = request.args.get("symbol", "").upper().strip()
-        if not instrument_key and symbol:
-            instrument_key = f"NSE_EQ|{symbol}"
-        if not instrument_key:
+        from brokerdata import fetch_upstox_candles, resolve_upstox_key
+        instrument = request.args.get("instrument_key") or request.args.get("symbol")
+        if not instrument:
             return jsonify(error="instrument_key or symbol is required"), 400
-        try:
-            creds = _broker_creds(current_user_id(), "upstox")
-            data = fetch_upstox_candles(
-                instrument_key, interval=request.args.get("interval", "1minute"),
+        def candles(creds):
+            key = resolve_upstox_key(instrument, creds)
+            return fetch_upstox_candles(
+                key, interval=request.args.get("interval", "1minute"),
                 to_date=request.args.get("to"), from_date=request.args.get("from"),
-                access_token=creds["access_token"])
-            return jsonify(**data)
-        except BrokerError as exc:
-            return jsonify(error=str(exc)), 502
+                access_token=creds["access_token"], intraday=request.args.get("intraday") == "1")
+        return _upstox_call_json("candles", candles)
 
     @app.post("/api/brokers/upstox/stream")
     def api_upstox_stream_start():
-        from brokerdata import BrokerError, UpstoxStream
+        from brokerdata import BrokerError, UpstoxStream, resolve_upstox_key
         data = request.get_json(silent=True) or {}
         symbols = data.get("symbols") or []
         if not isinstance(symbols, list) or not symbols or len(symbols) > 100:
             return jsonify(error="symbols must be a non-empty list of at most 100 items"), 400
-        keys = [str(x).strip() if "|" in str(x) else f"NSE_EQ|{str(x).upper().strip()}"
-                for x in symbols if str(x).strip()]
-        if not keys:
-            return jsonify(error="symbols must contain non-empty values"), 400
+        if any(not isinstance(x, str) or not x.strip() for x in symbols):
+            return jsonify(error="symbols must contain non-empty strings"), 400
         uid = current_user_id()
-        old = _upstox_streams.get(uid)
-        if old:
-            old["stream"].close()
         try:
             creds = _broker_creds(uid, "upstox")
+            keys = list(dict.fromkeys(resolve_upstox_key(x, creds) for x in symbols))
+            _stop_upstox_stream(uid)
             state = {"symbols": keys, "connected": False, "running": True,
                      "last_message_at": None, "last_error": None, "latest": {}}
 
             def on_message(payload):
+                if _upstox_streams.get(uid) is not state:
+                    return
                 state["connected"] = True
-                state["last_message_at"] = datetime.utcnow().isoformat() + "Z"
+                state["last_message_at"] = datetime.now(ZoneInfo("UTC")).isoformat()
                 state["latest"] = payload if isinstance(payload, dict) else {"raw": str(payload)}
                 _publish_event({"type": "upstox_quote", "provider": "upstox",
                                 "data": state["latest"]}, user_id=uid)
 
-            def on_error(error):
-                state["running"] = False
-                state["last_error"] = str(error)
+            def on_error(_error):
+                state["connected"] = state["running"] = False
+                state["last_error"] = "Upstox stream failed; reconnect or restart"
 
-            stream = UpstoxStream(creds["access_token"], on_message, on_error)
+            def on_close(*_args):
+                state["connected"] = state["running"] = False
+
+            stream = UpstoxStream(creds["access_token"], on_message, on_error, on_close)
             state["stream"] = stream
             _upstox_streams[uid] = state
 
@@ -6286,7 +6348,9 @@ def create_app(db_path=None, market=None, start_live=True,
             threading.Thread(target=run_stream, daemon=True).start()
             return jsonify(started=True, symbols=keys)
         except BrokerError as exc:
-            return jsonify(error=str(exc)), 502
+            return _upstox_error(exc)
+        except Exception:
+            return jsonify(error="Upstox stream could not start"), 502
 
     @app.get("/api/brokers/upstox/stream")
     def api_upstox_stream_status():
@@ -6300,9 +6364,7 @@ def create_app(db_path=None, market=None, start_live=True,
 
     @app.delete("/api/brokers/upstox/stream")
     def api_upstox_stream_stop():
-        state = _upstox_streams.pop(current_user_id(), None)
-        if state:
-            state["stream"].close()
+        _stop_upstox_stream(current_user_id())
         return jsonify(stopped=True)
 
     @app.post("/api/data/bhavcopy")
@@ -6694,6 +6756,19 @@ def create_app(db_path=None, market=None, start_live=True,
         options_chain_data[key.upper()] = saved
         return saved
 
+    def _upstox_index_chain(key, spec, expiry):
+        from brokerdata import BrokerError, UPSTOX_INDEX_KEYS, fetch_upstox_option_chain
+        if key not in UPSTOX_INDEX_KEYS:
+            return jsonify(error="Upstox option chains are supported for Indian indices only"), 400
+        try:
+            row = fetch_upstox_option_chain(key, _broker_creds(current_user_id(), "upstox"), expiry)
+            return jsonify(symbol=key, name=spec["name"], chain=row,
+                           provider="upstox", cached=False, index=True)
+        except BrokerError as exc:
+            return _upstox_error(exc)
+        except Exception:
+            return jsonify(error="Upstox option chain request failed"), 502
+
     @app.get("/api/indices/<name>/options/chain")
     def api_index_options_chain(name):
         key = name.upper()
@@ -6702,6 +6777,8 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error="Unknown index (try NIFTY, BANKNIFTY, "
                                  "FINNIFTY, SENSEX, SPX, NDX)"), 404
         expiry = request.args.get("expiry")
+        if request.args.get("provider") == "upstox":
+            return _upstox_index_chain(key, spec, expiry)
         cached = options_chain_data.get(key)
         if cached and (not expiry or cached.get("expiry") == expiry):
             return jsonify(symbol=key, name=spec["name"], chain=cached,
@@ -6720,6 +6797,8 @@ def create_app(db_path=None, market=None, start_live=True,
         if not spec:
             return jsonify(error="Unknown index (try NIFTY, BANKNIFTY, "
                                  "FINNIFTY, SENSEX, SPX, NDX)"), 404
+        if request.args.get("provider") == "upstox":
+            return _upstox_index_chain(key, spec, request.args.get("expiry"))
         row = _fetch_index_chain(key, request.args.get("expiry"))
         if row is None:
             return jsonify(error="Index options chain unavailable from "
