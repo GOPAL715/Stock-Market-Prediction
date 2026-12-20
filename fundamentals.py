@@ -11,6 +11,121 @@ import math
 import sqlite3
 from datetime import date, datetime
 
+SEGMENTS_TTL_SECONDS = 24 * 60 * 60
+
+
+def _num_or_none(v):
+    try:
+        f = float(v)
+        return f if math.isfinite(f) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _normalise_segments(raw):
+    """Normalise provider segment payloads (list/dict/DataFrame) into a stable
+    list of {name, revenue, share_pct} sorted by revenue desc then name."""
+    if raw is None:
+        return []
+    rows = []
+    try:
+        if hasattr(raw, "to_dict") and not isinstance(raw, (list, tuple, dict)):
+            raw = raw.to_dict("records") if hasattr(raw, "index") else raw.to_dict()
+    except Exception:
+        return []
+    if isinstance(raw, dict):
+        items = []
+        for k, v in raw.items():
+            if isinstance(v, dict):
+                items.append({"name": v.get("name", k), **v})
+            else:
+                items.append({"name": str(k), "revenue": v})
+        raw = items
+    if not isinstance(raw, (list, tuple)):
+        return []
+    for item in raw:
+        if isinstance(item, dict):
+            name = item.get("name") or item.get("segment") or item.get("label") \
+                or item.get("index") or item.get("Segment")
+            if name is None:
+                continue
+            # Accept common provider field aliases.
+            revenue = _num_or_none(item.get("revenue", item.get("Revenue",
+                                  item.get("total_revenue", item.get("value")))))
+            share = _num_or_none(item.get("share_pct", item.get("share",
+                                  item.get("percentage", item.get("pct")))))
+        elif isinstance(item, (list, tuple)) and len(item) >= 2:
+            name, revenue, share = item[0], _num_or_none(item[1]), None
+        else:
+            continue
+        name = str(name).strip()
+        if not name:
+            continue
+        rows.append({"name": name, "revenue": revenue, "share_pct": share})
+    total = sum(r["revenue"] for r in rows if r["revenue"] is not None)
+    for r in rows:
+        if r["share_pct"] is None and r["revenue"] is not None and total > 0:
+            r["share_pct"] = round(r["revenue"] / total * 100, 2)
+        elif r["share_pct"] is not None:
+            r["share_pct"] = round(r["share_pct"], 2)
+        if r["revenue"] is not None:
+            r["revenue"] = round(r["revenue"], 2)
+    rows.sort(key=lambda r: (-(r["revenue"] if r["revenue"] is not None else float("-inf")),
+                             r["name"]))
+    return rows
+
+
+def fetch_segments(symbol_currency):
+    """Best-effort {symbol: [{name, revenue, share_pct}]} from Yahoo's
+    segment revenue breakdown. Symbols/providers without segments are omitted."""
+    import yfinance as yf  # lazy: only needed when refreshing
+
+    from realdata import yahoo_symbol
+
+    out = {}
+    for symbol, currency in (symbol_currency or {}).items():
+        try:
+            ticker = yf.Ticker(yahoo_symbol(symbol, currency))
+            raw = None
+            for attr in ("segments", "revenue_by_segment"):
+                try:
+                    raw = getattr(ticker, attr)
+                except Exception:
+                    raw = None
+                if raw is not None:
+                    break
+            rows = _normalise_segments(raw)
+            if rows:
+                out[symbol.upper()] = rows
+        except Exception:
+            continue
+    return out
+
+
+def market_cap_band(market_cap):
+    """Deterministic size band used to keep peer sets comparable."""
+    cap = _num_or_none(market_cap)
+    if cap is None or cap <= 0:
+        return "unknown"
+    if cap >= 200_000_000_000:
+        return "mega"
+    if cap >= 10_000_000_000:
+        return "large"
+    if cap >= 2_000_000_000:
+        return "mid"
+    if cap >= 300_000_000:
+        return "small"
+    return "micro"
+
+
+PEER_COMPARISON_FIELDS = (
+    ("pe_ratio", "P/E"),
+    ("profit_margin_pct", "Margin %"),
+    ("revenue_growth_pct", "Revenue growth %"),
+    ("debt_to_equity", "Debt/Equity"),
+    ("dividend_yield", "Dividend yield %"),
+)
+
 
 def fetch_fundamentals(symbol_currency):
     """{symbol: currency} -> {symbol: {market_cap, pe_ratio, dividend_yield}}.
@@ -918,6 +1033,9 @@ class FundamentalsCache:
                 "symbol TEXT NOT NULL, quarter TEXT NOT NULL, promoter_pct REAL, "
                 "fii_pct REAL, dii_pct REAL, public_pct REAL, "
                 "PRIMARY KEY (symbol, quarter));"
+                "CREATE TABLE IF NOT EXISTS fundamentals_segments ("
+                "symbol TEXT PRIMARY KEY, segments_json TEXT, "
+                "fetched_at TEXT NOT NULL);"
                 "CREATE TABLE IF NOT EXISTS corp_actions_cache ("
                 "symbol TEXT PRIMARY KEY, payload_json TEXT, "
                 "fetched_at TEXT NOT NULL);"
@@ -1157,6 +1275,43 @@ class FundamentalsCache:
 
     def holders(self, symbol):
         return self._load_payload("holders_cache", symbol, "holders")
+
+    # -- segment revenue breakdown (TTL cache) ------------------------------
+    def save_segments(self, symbol, rows, fetched_at=None):
+        stamp = fetched_at or datetime.now().isoformat(timespec="seconds")
+        clean = _normalise_segments(rows or [])
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO fundamentals_segments "
+                "(symbol, segments_json, fetched_at) VALUES (?, ?, ?)",
+                (symbol.upper(), json.dumps(clean), stamp))
+        return self.segments(symbol, max_age_seconds=None)
+
+    def segments(self, symbol, max_age_seconds=SEGMENTS_TTL_SECONDS, now=None):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT segments_json, fetched_at FROM fundamentals_segments "
+                "WHERE symbol = ?", (symbol.upper(),)).fetchone()
+        if not row:
+            return None
+        if max_age_seconds is not None:
+            try:
+                fetched = datetime.fromisoformat(row["fetched_at"])
+            except (TypeError, ValueError):
+                return None
+            ref = now or datetime.now()
+            if ref.tzinfo is not None and fetched.tzinfo is None:
+                ref = ref.replace(tzinfo=None)
+            if fetched.tzinfo is not None and ref.tzinfo is None:
+                fetched = fetched.replace(tzinfo=None)
+            if (ref - fetched).total_seconds() > max_age_seconds:
+                return None
+        try:
+            rows = json.loads(row["segments_json"]) or []
+        except (TypeError, ValueError):
+            rows = []
+        return {"segments": rows if isinstance(rows, list) else [],
+                "fetched_at": row["fetched_at"]}
 
     # -- open-interest snapshots (change tracking) ---------------------------
     def save_oi_snapshot(self, symbol, chain_row):
@@ -1400,23 +1555,55 @@ class FundamentalsCache:
 
 
 def peer_comparison(symbol, universe_meta, fundamentals_map, limit=5):
-    """Deterministic sector/country peer comparison with graceful handling of missing metrics."""
+    """Deterministic peer set from sector + market-cap band (same currency is
+    intentionally not required; size band keeps mega-caps comparable to peers
+    in the same sector). Missing metrics degrade per-row to None."""
     sym = symbol.upper()
     target = universe_meta.get(sym) or {}
+    target_f = fundamentals_map.get(sym) or {}
     sector = target.get("sector")
     country = target.get("country")
-    peers = [
-        s for s, m in sorted(universe_meta.items())
-        if s != sym and m.get("sector") == sector and m.get("country") == country
-    ][:limit]
+    target_cap = target.get("market_cap")
+    if target_cap is None:
+        target_cap = target_f.get("market_cap")
+    target_band = market_cap_band(target_cap)
+    peers = []
+    for s in sorted(universe_meta):
+        if s == sym:
+            continue
+        m = universe_meta.get(s) or {}
+        if not sector or m.get("sector") != sector:
+            continue
+        cap = m.get("market_cap")
+        if cap is None:
+            cap = (fundamentals_map.get(s) or {}).get("market_cap")
+        if market_cap_band(cap) != target_band:
+            continue
+        peers.append(s)
+    peers = peers[:max(0, int(limit))]
     rows = []
     for s in [sym] + peers:
         f = fundamentals_map.get(s) or {}
+        m = universe_meta.get(s) or {}
+        cap = m.get("market_cap")
+        if cap is None:
+            cap = f.get("market_cap")
         rows.append({
             "symbol": s,
+            "is_target": s == sym,
+            "market_cap": _num_or_none(cap),
+            "market_cap_band": market_cap_band(cap),
             "pe_ratio": f.get("pe_ratio"),
             "pb_ratio": f.get("pb_ratio"),
-            "roe_pct": f.get("roe_pct"),
+            "roe_pct": f.get("roe_pct", f.get("return_on_equity_pct")),
+            "profit_margin_pct": f.get("profit_margin_pct",
+                                       f.get("net_margin_pct")),
+            "revenue_growth_pct": f.get("revenue_growth_pct"),
             "debt_to_equity": f.get("debt_to_equity"),
+            "dividend_yield": f.get("dividend_yield"),
         })
-    return {"symbol": sym, "sector": sector, "country": country, "peers": rows}
+    return {"symbol": sym, "sector": sector, "country": country,
+            "market_cap_band": target_band,
+            "fields": [{"key": k, "label": label}
+                       for k, label in PEER_COMPARISON_FIELDS],
+            "peers": rows}
