@@ -73,7 +73,12 @@ document.querySelector("#brokerForm").addEventListener("submit", async (e) => {
   const res = await fetch("/api/broker-credentials", { method: "PUT",
     headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
   msg.textContent = res.ok ? "Broker credentials saved (encrypted)." : (await res.json()).error;
-  if (res.ok) loadBrokers();
+  if (res.ok) {
+    e.target.elements.api_key.value = "";
+    e.target.elements.access_token.value = "";
+    loadBrokers();
+    loadUpstox();
+  }
 });
 document.querySelector("#brokerTestBtn").addEventListener("click", async () => {
   const msg = document.querySelector("#brokerMsg");
@@ -85,5 +90,46 @@ document.querySelector("#brokerTestBtn").addEventListener("click", async () => {
   const d = await res.json();
   msg.textContent = res.ok ? `Connected — ${d.symbol}: ${d.price} via ${d.provider}` : d.error;
 });
+async function loadUpstox() {
+  const status = document.querySelector("#upstoxStatus");
+  try {
+    const res = await fetch("/api/brokers/upstox/status", {cache: "no-store"});
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error);
+    document.querySelector("#upstoxConnect").disabled = !data.oauth_available;
+    document.querySelector("#upstoxDisconnect").disabled = !data.configured;
+    status.textContent = data.expired ? "Token expired — reconnect." :
+      data.connected ? "Token saved. Test connection to verify broker access." :
+      "Not connected.";
+    if (!data.oauth_available) status.textContent += " OAuth not configured; manual token entry above is available.";
+    if (data.expires_at) status.textContent += " Expiry: " + data.expires_at;
+    const result = new URLSearchParams(location.search).get("upstox");
+    if (result) {
+      const messages = {connected: "Upstox connected.", cancelled: "Login cancelled.", failed: "Connection failed; try again."};
+      status.textContent = (messages[result] || "") + " " + status.textContent;
+      history.replaceState(null, "", location.pathname);
+    }
+  } catch { status.textContent = "Could not check Upstox status."; }
+}
+document.querySelector("#upstoxConnect").addEventListener("click", async () => {
+  const status = document.querySelector("#upstoxStatus");
+  try {
+    const res = await fetch("/api/brokers/upstox/connect", {cache: "no-store"});
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Connection unavailable");
+    const url = new URL(data.url);
+    if (url.origin !== "https://api.upstox.com") throw new Error("Invalid login URL");
+    location.assign(url.href);
+  } catch (err) { status.textContent = err.message; }
+});
+document.querySelector("#upstoxDisconnect").addEventListener("click", async () => {
+  try {
+    const res = await fetch("/api/brokers/upstox/disconnect", {method: "POST"});
+    if (!res.ok) throw new Error("Disconnect failed");
+    loadBrokers();
+    loadUpstox();
+  } catch (err) { document.querySelector("#upstoxStatus").textContent = err.message; }
+});
 loadBrokers();
+loadUpstox();
 load();
