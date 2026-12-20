@@ -434,11 +434,14 @@ class MarketEngine:
     REAL_MIN_HISTORY = 340
 
     def __init__(self, tick_interval=3.0, mode="simulated", fetcher=None,
-                 cache=None, cache_hours=12, on_tick=None, intraday_fetcher=None):
+                 cache=None, cache_hours=12, on_tick=None, intraday_fetcher=None,
+                 provider=None):
         """mode: "simulated" (default), "auto" (real data where available,
         simulated fallback per symbol), or "real" (raise if unavailable).
         fetcher: optional callable {symbol: currency} -> {symbol: rows}
         used instead of Yahoo Finance (mainly for tests).
+        provider: optional data-provider plugin (see providers.py); when set,
+        its fetch_daily() replaces the default Yahoo fetcher.
         cache: optional PriceCache; fresh cached history is applied
         instantly at startup without hitting the network."""
         if mode not in {"simulated", "auto", "real"}:
@@ -446,6 +449,7 @@ class MarketEngine:
         self.mode = mode
         self.on_tick = on_tick  # optional callable run after each tick/refresh
         self._fetcher = fetcher
+        self._provider = provider
         self._intraday_fetcher = intraday_fetcher
         self._intraday_cache = {}
         self._intraday_at = {}
@@ -510,8 +514,13 @@ class MarketEngine:
     def _call_fetcher(self, period):
         from realdata import PERIOD, fetch_all_daily
 
-        fetcher = self._fetcher or fetch_all_daily
         sc = {s: UNIVERSE[s][2] for s in UNIVERSE}
+        if self._provider is not None:
+            try:
+                return self._provider.fetch_daily(sc, period=period) or {}
+            except TypeError:
+                return self._provider.fetch_daily(sc) or {}
+        fetcher = self._fetcher or fetch_all_daily
         try:
             return fetcher(sc, period=period) or {}
         except TypeError:

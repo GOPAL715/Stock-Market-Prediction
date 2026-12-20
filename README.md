@@ -17,11 +17,13 @@ verdict before it ships. Coding agents must read [AGENTS.md](AGENTS.md) first.
 
 ## Release v1.56
 
-Multi-user workspaces and roles: additive `workspaces`, `workspace_members`
-and `workspace_invites` tables with an idempotent personal-workspace backfill,
-a viewer/editor/admin permission matrix, invite/accept flow, role-gated API
-routes (non-members get 404, insufficient roles 403) and member management on
-the account page.
+Shareable strategy JSON: the stock-page backtest toolbar can export a custom
+strategy (DSL, params, config) as a versioned `strategy-v1` document and import
+one back into the form; unknown schema versions are rejected.
+
+OHLC backtest realism: margin requirement per position (with entries blocked
+when free margin is insufficient), annual borrow cost on short positions, and
+gap-through stop/take-profit fills, all exposed in the backtest toolbar.
 
 ## Release v1.55
 
@@ -257,6 +259,32 @@ STOCK_SECRET_KEY=... STOCK_MARKET_MODE=auto \
   gunicorn --bind 0.0.0.0:5000 --workers 1 --threads 4 app:app
 # or:  docker build -t stock-market . && docker run -p 5000:5000 -e STOCK_SECRET_KEY=... stock-market
 ```
+
+### Docker deployment
+
+The image is multi-stage and runs as the non-root `app` user with gunicorn
+(never the Flask dev server). `docker compose up --build` starts it with a
+named volume for `/data` and a healthcheck on `/api/health`.
+
+Required/optional environment variables:
+
+| Env var | Required | Purpose |
+|---|---|---|
+| `STOCK_SECRET_KEY` | yes | Session signing + BYOK encryption root |
+| `STOCK_MARKET_MODE` | no (`auto`) | `simulated` \| `auto` \| `real` |
+| `STOCK_DB_PATH` | no (`/data/stock.db`) | SQLite file; keep it on the volume |
+| `STOCK_WORKER_THREADS` | no (`2`) | Background job workers |
+| `STOCK_BACKUP_DIR` | no (`/data/backups`) | Backup output directory |
+
+Cold boot from an empty volume: `docker compose up --build` creates
+`/data/stock.db` on first start and the schema migrates itself. Data persists
+across `docker compose down` / `up` because it lives in the `stock-data`
+volume.
+
+Upgrading: `git pull && docker compose up --build -d`. Migrations are additive
+and idempotent, so an existing volume keeps its data. Back up first with
+`docker compose exec stock-tracker python scripts/backup.py --db /data/stock.db --outdir /data/backups`
+(encrypted: add `--encrypt` with `STOCK_SECRET_KEY` set).
 
 ## Test
 
