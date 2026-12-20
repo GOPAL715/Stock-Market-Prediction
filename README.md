@@ -17,10 +17,13 @@ verdict before it ships. Coding agents must read [AGENTS.md](AGENTS.md) first.
 
 ## Release v1.56
 
-Observability: structured JSON logs with recursive secret redaction, request
-timing and status counters, job duration/outcome metrics, a JSON `GET /metrics`
-endpoint, and opt-in slow-query logging (`STOCK_SLOW_QUERY_MS`) that records SQL
-and parameter *shapes* only, never values.
+Shareable strategy JSON: the stock-page backtest toolbar can export a custom
+strategy (DSL, params, config) as a versioned `strategy-v1` document and import
+one back into the form; unknown schema versions are rejected.
+
+OHLC backtest realism: margin requirement per position (with entries blocked
+when free margin is insufficient), annual borrow cost on short positions, and
+gap-through stop/take-profit fills, all exposed in the backtest toolbar.
 
 ## Release v1.55
 
