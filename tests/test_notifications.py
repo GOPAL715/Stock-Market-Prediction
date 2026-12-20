@@ -112,6 +112,30 @@ class TelegramAlertsTests(unittest.TestCase):
         self.assertFalse(fail_resp.get_json()["ok"])
         self.assertIn("network down", fail_resp.get_json()["error"])
 
+        # notify_user dispatches to Telegram as well (injected transport)
+        sent.clear()
+        app.config["TELEGRAM_TRANSPORT"] = lambda url, payload: sent.append((url, payload))
+        app.config["NOTIFY_USER"](0, "price", "AAPL alert", "crossed 200")
+        import time
+        for _ in range(50):
+            if sent:
+                break
+            time.sleep(0.02)
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(sent[0][1]["text"], "AAPL alert\ncrossed 200")
+
+    def test_error_message_never_leaks_bot_token(self):
+        from alerts import send_telegram_message
+        token = "123456:ABC-SECRET-9876"
+
+        def fail_transport(url, payload):
+            raise RuntimeError(f"POST failed for {url}")
+
+        ok, err = send_telegram_message(token, "1", "hi", transport=fail_transport)
+        self.assertFalse(ok)
+        self.assertNotIn("ABC-SECRET", err)
+        self.assertIn("***9876", err)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -79,5 +79,7 @@ def send_telegram_message(bot_token, chat_id, text, transport=None):
             resp.raise_for_status()
         return True, None
     except Exception as exc:
-        logging.getLogger(__name__).warning("Telegram send failed: %s", exc)
-        return False, str(exc)
+        # Never log or return the bot token (it is part of the request URL).
+        err = str(exc).replace(str(bot_token), mask_telegram_token(bot_token))
+        logging.getLogger(__name__).warning("Telegram send failed: %s", err)
+        return False, err

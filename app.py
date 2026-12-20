@@ -484,6 +484,26 @@ def create_app(db_path=None, market=None, start_live=True,
 
         threading.Thread(target=_post, daemon=True).start()
 
+    def _send_telegram(user_id, text):
+        raw = store.get_setting(user_id, "telegram_creds")
+        if not raw:
+            return
+        try:
+            from alerts import send_telegram_message
+            from brokerdata import decrypt_secret
+            creds = json.loads(decrypt_secret(raw, app.secret_key))
+        except Exception:
+            return
+        if not creds.get("bot_token") or not creds.get("chat_id"):
+            return
+        transport = app.config.get("TELEGRAM_TRANSPORT")
+
+        def _send():
+            send_telegram_message(creds["bot_token"], creds["chat_id"],
+                                  text, transport=transport)
+
+        threading.Thread(target=_send, daemon=True).start()
+
     def notify_user(user_id, kind, title, body="", link=""):
         """Deliver by the user's digest_frequency setting: immediate ->
         notification now (+ webhook); daily -> pending queue (flushed
@@ -505,6 +525,9 @@ def create_app(db_path=None, market=None, start_live=True,
             _send_web_push(user_id, {
                 "kind": kind, "title": title, "body": body, "link": link,
             })
+            _send_telegram(user_id, f"{title}\n{body}".strip())
+
+    app.config["NOTIFY_USER"] = notify_user
 
     def flush_pending(user_id):
         rows = store.pending(user_id)
