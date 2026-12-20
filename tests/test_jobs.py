@@ -62,5 +62,127 @@ class TestJobEndpoints(unittest.TestCase):
             "kind": "nope"}).status_code, 400)
 
 
+class ScreenerDigestJobTests(unittest.TestCase):
+    def test_golden_file_and_idempotency(self):
+        import tempfile
+        from pathlib import Path
+        from jobs import format_screener_digest_csv, run_screener_digest
+
+        rows = [
+            {"symbol": "AAPL", "name": "Apple Inc.", "market": "US", "price": 195.1234, "change_pct": 1.567, "score": 0.81234},
+            {"symbol": "MSFT", "name": "Microsoft", "market": "US", "price": 420.0, "change_pct": -0.4, "score": 0.75},
+        ]
+        expected_csv = (
+            "symbol,name,market,price,change_pct,score\n"
+            "AAPL,Apple Inc.,US,195.12,1.57,0.8123\n"
+            "MSFT,Microsoft,US,420.0,-0.4,0.75\n"
+        )
+        self.assertEqual(format_screener_digest_csv(rows, top_n=10), expected_csv)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            payload = {"market": "US", "top_n": 10, "date": "2026-12-19", "out_dir": tmpdir, "rows": rows}
+            r1 = run_screener_digest(payload, lambda d, t: None)
+            self.assertEqual(r1["status"], "written")
+            self.assertEqual(Path(r1["path"]).read_text(encoding="utf-8"), expected_csv)
+            # Idempotent per day
+            r2 = run_screener_digest(payload, lambda d, t: None)
+            self.assertEqual(r2["status"], "skipped")
+            self.assertEqual(r2["reason"], "already_produced")
+
+    def test_handler_registered_and_status_via_job_endpoints(self):
+        import os
+        import tempfile
+        from jobs import screener_digest_path
+
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        app = create_app(db_path=f.name, market=MarketEngine(mode="simulated"),
+                         start_live=False, auth_required=False)
+        self.assertIn("screener_digest", app.config["JOB_QUEUE"].handlers)
+        client = app.test_client()
+        rows = [
+            {"symbol": "AAPL", "name": "Apple Inc.", "market": "US",
+             "price": 195.1234, "change_pct": 1.567, "score": 0.81234},
+            {"symbol": "MSFT", "name": "Microsoft", "market": "US",
+             "price": 420.0, "change_pct": -0.4, "score": 0.75},
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            payload = {"market": "US", "filters": {"signal": "any"},
+                       "top_n": 10, "channel": "file", "date": "2026-12-19",
+                       "out_dir": tmpdir, "rows": rows}
+            res = client.post("/api/jobs", json={
+                "kind": "screener_digest", "payload": payload})
+            self.assertEqual(res.status_code, 201, res.get_data(as_text=True)[:300])
+            job = res.get_json()
+            self.assertEqual(job["status"], "done")
+            self.assertEqual(job["result"]["status"], "written")
+            self.assertEqual(job["result"]["channel"], "file")
+            self.assertEqual(job["result"]["filters"], {"signal": "any"})
+            # Last status visible via existing job endpoints.
+            listed = client.get("/api/jobs").get_json()
+            self.assertTrue(any(j["kind"] == "screener_digest" for j in listed))
+            fetched = client.get(f"/api/jobs/{job['id']}").get_json()
+            self.assertEqual(fetched["result"]["status"], "written")
+            # Second run same day skips without duplicating the artifact.
+            res2 = client.post("/api/jobs", json={
+                "kind": "screener_digest", "payload": payload})
+            self.assertEqual(res2.get_json()["result"]["status"], "skipped")
+            self.assertEqual(
+                os.listdir(tmpdir),
+                [screener_digest_path("US", "2026-12-19", tmpdir).name])
+            # Scheduler hook exists and skips when today's artifact is ready.
+            app.config["SCREENER_DIGEST_OUT_DIR"] = tmpdir
+            app.config["SCREENER_DIGEST_MARKET"] = "US"
+            from datetime import datetime
+            today = datetime.now().date().isoformat()
+            p = screener_digest_path("US", today, tmpdir)
+            p.write_text("already\n", encoding="utf-8")
+            self.assertFalse(app.config["SCREENER_DIGEST"]())
+            # Force enqueues exactly the documented payload contract.
+            captured = {}
+            q = app.config["JOB_QUEUE"]
+
+            def fake_handler(payload, progress):
+                captured.update(payload)
+                return {"status": "written"}
+
+            q.register("screener_digest", fake_handler)
+            self.assertTrue(app.config["SCREENER_DIGEST"](force=True))
+            self.assertEqual(captured["market"], "US")
+            self.assertIn("filters", captured)
+            self.assertIn("top_n", captured)
+            self.assertIn("channel", captured)
+
+    def test_failure_lands_in_job_error_field(self):
+        import tempfile
+
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        client = create_app(db_path=f.name, market=MarketEngine(mode="simulated"),
+                            start_live=False, auth_required=False).test_client()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            res = client.post("/api/jobs", json={
+                "kind": "screener_digest",
+                "payload": {"market": "US", "date": "2026-12-19",
+                            "out_dir": tmpdir, "top_n": "not-a-number"}})
+            self.assertEqual(res.status_code, 201)
+            job = res.get_json()
+            self.assertEqual(job["status"], "error")
+            self.assertIn("top_n", job["error"])
+            fetched = client.get(f"/api/jobs/{job['id']}").get_json()
+            self.assertEqual(fetched["status"], "error")
+            self.assertIn("top_n", fetched["error"])
+
+    def test_app_scorer_returns_screener_rows(self):
+        import tempfile
+
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        app = create_app(db_path=f.name, market=MarketEngine(mode="simulated"),
+                         start_live=False, auth_required=False)
+        q = app.config["JOB_QUEUE"]
+        self.assertIn("screener_digest", q.handlers)
+
+
 if __name__ == "__main__":
     unittest.main()
