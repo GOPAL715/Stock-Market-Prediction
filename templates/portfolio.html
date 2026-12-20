@@ -145,5 +145,10 @@
 <p><label>Broker CSV/Excel <input type="file" id="brokerCsvFile" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label>
 <button type="button" id="brokerImportBtn">Import broker file</button>
 <span id="brokerMsg" class="muted"></span></p>
+<h2>Share links</h2>
+<p class="muted">Create a read-only, expiring link to a snapshot of your paper portfolio.</p>
+<p><button type="button" id="shareCreateBtn">Create share link</button>
+<span id="shareMsg" class="muted"></span></p>
+<ul id="shareList" class="muted"></ul>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='js/portfolio.js') }}"></script>{% endblock %}
