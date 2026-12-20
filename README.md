@@ -15,6 +15,12 @@ Claim an issue by commenting "I am working on this"; the `claim` workflow
 assigns you. Every model change requires an A/B experiment with a recorded
 verdict before it ships. Coding agents must read [AGENTS.md](AGENTS.md) first.
 
+## Release v1.56
+
+OHLC backtest realism: margin requirement per position (with entries blocked
+when free margin is insufficient), annual borrow cost on short positions, and
+gap-through stop/take-profit fills, all exposed in the backtest toolbar.
+
 ## Release v1.55
 
 v1.55 adds parameterised custom strategies: shorthand indicators with defaults

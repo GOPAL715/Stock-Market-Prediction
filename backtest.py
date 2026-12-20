@@ -186,7 +186,8 @@ def _simulate_ohlc(dated_ohlc, signal_at, start=1, fee_pct=0.1, initial=100.0,
                    max_points=500, insufficient="Insufficient history",
                    slippage_pct=0.0, allow_short=False, pyramiding=False,
                    stop_loss_pct=0.0, take_profit_pct=0.0, trailing_pct=0.0,
-                   limit_entry_pct=0.0, commission_per_share=0.0):
+                   limit_entry_pct=0.0, commission_per_share=0.0,
+                   margin_pct=100.0, borrow_rate_annual_pct=0.0):
     """OHLC-precision variant: signals at close i execute at the OPEN of
     bar i+1. Optional stop-loss / take-profit / trailing-stop exits are
     checked intrabar against high/low; if SL and TP both trigger on the
@@ -207,6 +208,10 @@ def _simulate_ohlc(dated_ohlc, signal_at, start=1, fee_pct=0.1, initial=100.0,
         raise ValueError("slippage_pct must be >= 0")
     if commission_per_share < 0:
         raise ValueError("commission_per_share must be >= 0")
+    if not 0 < margin_pct <= 100:
+        raise ValueError("margin_pct must be in (0, 100]")
+    if borrow_rate_annual_pct < 0:
+        raise ValueError("borrow_rate_annual_pct must be >= 0")
     dates = [r[0] for r in dated_ohlc]
     opens = [float(r[1]) for r in dated_ohlc]
     highs = [float(r[2]) for r in dated_ohlc]
@@ -223,25 +228,35 @@ def _simulate_ohlc(dated_ohlc, signal_at, start=1, fee_pct=0.1, initial=100.0,
     entry_cost = 0.0
     peak = None  # highest high (long) / lowest low (short) since entry
     bh_base = closes[start]
+    peak_margin_used = 0.0
+    margin_blocked = 0
+    oco_cancellations = 0
+    borrow_cost_total = 0.0
 
     def _close_long(fill, reason):
-        nonlocal cash, shares, entry_cost, peak
+        nonlocal cash, shares, entry_cost, peak, oco_cancellations
         adj = fill * (1 - slippage_pct / 100)
         cash += shares * adj * (1 - fee_pct / 100) - shares * commission_per_share
         trades.append({"date": dates[i], "action": "sell",
                        "price": round(adj, 2), "reason": reason})
+        if reason in ("stop_loss", "trailing_stop", "take_profit") and (
+                (stop_loss_pct > 0 or trailing_pct > 0) and take_profit_pct > 0):
+            oco_cancellations += 1
         if entry_cost > 0:
             closed_pnls.append((cash / entry_cost - 1) * 100)
         shares, entry_cost, peak = 0.0, 0.0, None
 
     def _cover_short(fill, reason):
-        nonlocal cash, shares, entry_cost, peak
+        nonlocal cash, shares, entry_cost, peak, oco_cancellations
         adj = fill * (1 + slippage_pct / 100)
         cost = ((-shares) * adj / max(1e-9, 1 - fee_pct / 100)
                 + (-shares) * commission_per_share)
         cash = entry_cost - cost
         trades.append({"date": dates[i], "action": "buy",
                        "price": round(adj, 2), "reason": reason})
+        if reason in ("stop_loss", "trailing_stop", "take_profit") and (
+                (stop_loss_pct > 0 or trailing_pct > 0) and take_profit_pct > 0):
+            oco_cancellations += 1
         if entry_cost > 0:
             closed_pnls.append((cash / entry_cost - 1) * 100)
         shares, entry_cost, peak = 0.0, 0.0, None
@@ -258,7 +273,9 @@ def _simulate_ohlc(dated_ohlc, signal_at, start=1, fee_pct=0.1, initial=100.0,
                 if fill is not None:
                     exec_price = fill * (1 + slippage_pct / 100)
                     invest = cash * 0.5 if pyramiding else cash
-                    if invest > 0:
+                    req_margin = invest * (margin_pct / 100.0)
+                    free_margin = max(0.0, cash)
+                    if invest > 0 and req_margin <= free_margin + 1e-9:
                         shares += (invest * (1 - fee_pct / 100)
                                    / (exec_price + commission_per_share))
                         entry_cost += invest
@@ -268,6 +285,8 @@ def _simulate_ohlc(dated_ohlc, signal_at, start=1, fee_pct=0.1, initial=100.0,
                                        "reason": "signal"})
                         if peak is None:
                             peak = exec_price
+                    elif invest <= 0 or req_margin > free_margin + 1e-9:
+                        margin_blocked += 1
         elif pending == "sell":
             if shares > 0:
                 _close_long(o, "signal")
@@ -327,14 +346,28 @@ def _simulate_ohlc(dated_ohlc, signal_at, start=1, fee_pct=0.1, initial=100.0,
                 pending_limit = c * (1 + limit_entry_pct / 100)
         if shares != 0:
             exposed_bars += 1
+        if shares < 0 and borrow_rate_annual_pct > 0:
+            b_cost = (-shares) * c * (borrow_rate_annual_pct / 100.0 / 252.0)
+            borrow_cost_total += b_cost
+            cash -= b_cost
+        cur_margin = abs(shares) * c * (margin_pct / 100.0)
+        if cur_margin > peak_margin_used:
+            peak_margin_used = cur_margin
         equity.append({
             "date": dates[i],
             "value": round(cash + shares * c + (entry_cost if shares < 0 else 0.0), 2),
             "buyhold": round(initial * c / bh_base, 2),
         })
-    return _finalize(equity, closed_pnls, exposed_bars, trades, dates,
-                     closes, bh_base, start, fee_pct, slippage_pct,
-                     initial, max_points)
+    res = _finalize(equity, closed_pnls, exposed_bars, trades, dates,
+                    closes, bh_base, start, fee_pct, slippage_pct,
+                    initial, max_points)
+    res.update({
+        "margin_used": round(peak_margin_used, 2),
+        "margin_blocked": margin_blocked,
+        "oco_cancellations": oco_cancellations,
+        "borrow_cost": round(borrow_cost_total, 2),
+    })
+    return res
 
 
 def sma_crossover(dated_closes, fast=20, slow=50, fee_pct=0.1, initial=100.0,
@@ -998,7 +1031,8 @@ def custom_strategy_ohlc(dated_ohlc, entry_expr, exit_expr="", fee_pct=0.1,
                          allow_short=False, pyramiding=False,
                          stop_loss_pct=0.0, take_profit_pct=0.0,
                          trailing_pct=0.0, limit_entry_pct=0.0,
-                         commission_per_share=0.0, params=None):
+                         commission_per_share=0.0, params=None,
+                         margin_pct=100.0, borrow_rate_annual_pct=0.0):
     """Custom DSL strategy on real OHLC bars: signals at close execute at
     the next bar's open; optional intrabar SL/TP/trailing exits. Fields
     open/high/low/close/volume(=close in tuple input) are true fields."""
@@ -1021,7 +1055,9 @@ def custom_strategy_ohlc(dated_ohlc, entry_expr, exit_expr="", fee_pct=0.1,
         pyramiding=pyramiding, stop_loss_pct=stop_loss_pct,
         take_profit_pct=take_profit_pct, trailing_pct=trailing_pct,
         limit_entry_pct=limit_entry_pct,
-        commission_per_share=commission_per_share)
+        commission_per_share=commission_per_share,
+        margin_pct=margin_pct,
+        borrow_rate_annual_pct=borrow_rate_annual_pct)
     return {"strategy": "custom", "entry": entry_expr, "exit": exit_expr or "",
             "execution": "next_open", "allow_short": allow_short,
             "pyramiding": pyramiding, "stop_loss_pct": stop_loss_pct,
