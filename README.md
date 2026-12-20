@@ -17,10 +17,13 @@ verdict before it ships. Coding agents must read [AGENTS.md](AGENTS.md) first.
 
 ## Release v1.56
 
-Plans and sandbox billing: additive `plans`/`subscriptions` tables, server-side
-plan gates on alert and API-key creation (402 with a machine-readable code),
-sandbox checkout sessions that never charge, and a Stripe webhook verified
-with HMAC signatures plus a 5-minute timestamp tolerance.
+Shareable strategy JSON: the stock-page backtest toolbar can export a custom
+strategy (DSL, params, config) as a versioned `strategy-v1` document and import
+one back into the form; unknown schema versions are rejected.
+
+OHLC backtest realism: margin requirement per position (with entries blocked
+when free margin is insufficient), annual borrow cost on short positions, and
+gap-through stop/take-profit fills, all exposed in the backtest toolbar.
 
 ## Release v1.55
 
@@ -243,8 +246,6 @@ price history/forecasts/backfill are shared. Passwords use PBKDF2-HMAC.
 |---|---|
 | `STOCK_SECRET_KEY` | Session signing key — **set a long random value in production** |
 | `STOCK_MARKET_MODE` | `simulated` \| `auto` \| `real` (script default: `auto`) |
-| `STRIPE_WEBHOOK_SECRET` | HMAC secret for `/api/billing/webhook` (never commit a live key) |
-| `STRIPE_SECRET_KEY` | Optional Stripe sandbox key; checkout works without it in sandbox mode |
 
 Security headers (CSP `default-src 'self'`, `nosniff`, `DENY` framing,
 same-origin referrer) are sent on every response.

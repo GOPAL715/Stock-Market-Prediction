@@ -480,9 +480,175 @@ def _predict_symbol_uncached(symbol, closes, current_price=None, quote=None):
                   f"backtest (inverse-RMSE). Model {MODEL_VERSION}.",
         "disclaimer": "Statistical forecast on historical data — not financial advice.",
     }
+    payload["drivers"] = compute_driver_attributions(
+        closes, p30["change_pct"], horizon_days=30)
     if quote:
         payload.update({
             "name": quote["name"], "currency": quote["currency"],
             "market": quote.get("market", ""), "country": quote.get("country", ""),
         })
     return payload
+
+
+DRIVER_NAMES = ("momentum", "volatility", "rsi", "ma_distance", "volume", "regime")
+_DRIVER_WEIGHTS = {
+    "momentum": 1.0, "volatility": 0.6, "rsi": 0.8,
+    "ma_distance": 0.8, "volume": 0.4, "regime": 0.5,
+}
+
+
+def _clip01(x, bound=1.0):
+    return max(-bound, min(bound, float(x)))
+
+
+def _driver_features(closes, volumes=None):
+    """Compute normalised driver features from closes (+ optional volumes).
+    Every driver degrades to score 0/value None when its input is missing."""
+    feats = {name: {"value": None, "score": 0.0} for name in DRIVER_NAMES}
+    try:
+        cs = [float(c) for c in closes if c is not None]
+    except (TypeError, ValueError):
+        cs = []
+    if len(cs) < 2 or cs[-1] <= 0:
+        return feats
+    last = cs[-1]
+    rets = _log_returns(cs)
+    # Momentum: 20-session log-return scaled by recent realised volatility.
+    if len(cs) > 21:
+        mom = (last / cs[-21] - 1.0) * 100.0
+        vol_daily = _pstdev(rets[-20:]) if len(rets) >= 20 else None
+        scale = max(2.0, (vol_daily or 0.01) * math.sqrt(20) * 100.0)
+        feats["momentum"] = {"value": round(mom, 3),
+                             "score": _clip01(mom / scale)}
+    # Volatility: recent 30d annualised vs 252d baseline (high vol = negative).
+    if len(rets) >= 5:
+        vol30 = _pstdev(rets[-30:]) if len(rets) >= 5 else 0.0
+        vol_long = _pstdev(rets[-252:]) or vol30
+        ann = vol30 * math.sqrt(252) * 100.0
+        ratio = (vol30 / vol_long) if vol_long > 0 else 1.0
+        feats["volatility"] = {"value": round(ann, 2),
+                               "score": _clip01(-(ratio - 1.0))}
+    # RSI: distance from neutral 50.
+    if len(cs) >= 15:
+        rsi = _rsi(cs)
+        if rsi is not None:
+            feats["rsi"] = {"value": round(rsi, 2),
+                            "score": _clip01((rsi - 50.0) / 25.0)}
+    # MA distance: price vs SMA-50.
+    sma50 = _sma(cs, 50)
+    if sma50:
+        dist = (last / sma50 - 1.0) * 100.0
+        feats["ma_distance"] = {"value": round(dist, 3),
+                                "score": _clip01(dist / 10.0)}
+    # Volume: 5d average vs 20d average when volumes are supplied.
+    try:
+        vols = [float(v) for v in (volumes or []) if v is not None]
+    except (TypeError, ValueError):
+        vols = []
+    if len(vols) >= 20 and sum(vols[-20:]) > 0:
+        v5 = sum(vols[-5:]) / 5.0
+        v20 = sum(vols[-20:]) / 20.0
+        ratio = v5 / v20 - 1.0
+        feats["volume"] = {"value": round(ratio * 100.0, 2),
+                           "score": _clip01(ratio)}
+    # Regime: SMA alignment / trend regime.
+    sma200 = _sma(cs, 200)
+    if sma50 and sma200:
+        if last > sma50 > sma200:
+            trend_score = 1.0
+        elif last < sma50 < sma200:
+            trend_score = -1.0
+        else:
+            trend_score = _clip01((last / sma50 - 1.0) * 5.0)
+        feats["regime"] = {"value": "Uptrend" if trend_score > 0.25 else
+                           "Downtrend" if trend_score < -0.25 else "Sideways",
+                           "score": trend_score}
+    return feats
+
+
+def compute_driver_attributions(closes, predicted_change_pct, horizon_days=30,
+                                volumes=None):
+    """Attribute a predicted % change across the fixed driver set.
+
+    Feature scores are signed pressure estimates in [-1, 1]; weights turn
+    them into raw pressures, which are normalised so the rounded
+    contributions sum exactly to ``predicted_change_pct``. Deterministic,
+    and missing inputs fall back to score 0 (never raises / NaN)."""
+    try:
+        delta = float(predicted_change_pct)
+    except (TypeError, ValueError):
+        delta = 0.0
+    if not math.isfinite(delta):
+        delta = 0.0
+    feats = _driver_features(closes, volumes=volumes)
+    raw = {name: _DRIVER_WEIGHTS[name] * float(feats[name]["score"] or 0.0)
+           for name in DRIVER_NAMES}
+    total_raw = sum(raw.values())
+    if abs(total_raw) < 1e-9:
+        raw = {name: _DRIVER_WEIGHTS[name] for name in DRIVER_NAMES}
+        total_raw = sum(raw.values())
+    contrib = {}
+    running = 0.0
+    for idx, name in enumerate(DRIVER_NAMES):
+        if idx == len(DRIVER_NAMES) - 1:
+            contrib[name] = round(delta - running, 4)
+        else:
+            c = round(delta * raw[name] / total_raw, 4)
+            contrib[name] = c
+            running += c
+    items = []
+    for name in DRIVER_NAMES:
+        f = feats[name]
+        items.append({
+            "driver": name,
+            "name": name,
+            "contribution_pct": contrib[name],
+            "value": f["value"],
+            "score": round(float(f["score"] or 0.0), 4),
+        })
+    return {
+        "horizon_days": horizon_days,
+        "total_change_pct": round(delta, 4),
+        "contributions_pct": contrib,
+        "items": items,
+        "features": {name: feats[name] for name in DRIVER_NAMES},
+        "method": "signed driver sensitivity attribution, normalised to the "
+                  f"{horizon_days}d predicted change",
+    }
+
+
+def explain_forecast(symbol, closes, horizon_days=30, volumes=None):
+    """Decompose predicted log-delta into per-model weighted contributions
+    so that sum(contributions) == predicted_change_pct (within rounding),
+    plus a feature-driver breakdown (momentum, volatility, RSI, MA distance,
+    volume, regime) that sums to the same predicted delta."""
+    payload = predict_symbol(symbol, closes)
+    last = float(closes[-1])
+    pred_row = next((p for p in payload["predictions"] if p["horizon_days"] == horizon_days),
+                    payload["predictions"][0])
+    total_delta_pct = float(pred_row["change_pct"])
+    weights = payload.get("weights_by_horizon", {}).get(horizon_days) or payload.get("model_weights") or {}
+    if not weights:
+        weights = {m: 1.0 / len(MODEL_NAMES) for m in MODEL_NAMES}
+    tot_w = sum(weights.values()) or 1.0
+    contributions = {}
+    running = 0.0
+    items = list(weights.items())
+    for idx, (m, w) in enumerate(items):
+        if idx == len(items) - 1:
+            contributions[m] = round(total_delta_pct - running, 4)
+        else:
+            c = round(total_delta_pct * (w / tot_w), 4)
+            contributions[m] = c
+            running += c
+    return {
+        "symbol": symbol.upper(),
+        "horizon_days": horizon_days,
+        "last_price": round(last, 2),
+        "predicted_price": pred_row["predicted_price"],
+        "predicted_change_pct": total_delta_pct,
+        "contributions_pct": contributions,
+        "drivers": compute_driver_attributions(
+            closes, total_delta_pct, horizon_days=horizon_days, volumes=volumes),
+        "disclaimer": "Attribution is a descriptive decomposition, not financial advice.",
+    }
