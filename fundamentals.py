@@ -1442,3 +1442,125 @@ def iv_rank(current_iv, iv_history):
     if hi <= lo:
         return None
     return round(max(0.0, min(100.0, (float(current_iv) - lo) / (hi - lo) * 100.0)), 2)
+
+
+def iv_percentile(current_iv, iv_history):
+    """Percent of historical IV observations at or below ``current_iv``."""
+    vals = [float(v) for v in (iv_history or []) if v is not None]
+    if not vals:
+        return None
+    return round(sum(1 for v in vals if v <= float(current_iv)) / len(vals) * 100.0, 2)
+
+
+def implied_volatility(price, S, K, T, r, kind="call", tol=1e-6, max_iter=100):
+    """Solve Black-Scholes IV by bounded bisection on [1e-4, 5.0].
+
+    Returns None (never NaN) when the price has no time value, violates
+    arbitrage bounds, or the solver does not converge.
+    """
+    import math
+    price, S, K, T, r = (float(price), float(S), float(K), float(T), float(r))
+    if not all(math.isfinite(v) for v in (price, S, K, T, r)):
+        return None
+    if price <= 0 or S <= 0 or K <= 0 or T <= 0:
+        return None
+    disc = math.exp(-r * T)
+    intrinsic = max(0.0, S - K * disc) if kind == "call" else max(0.0, K * disc - S)
+    if price <= intrinsic + 1e-12:
+        return None
+
+    def diff(sigma):
+        return black_scholes_greeks(S, K, T, r, sigma, kind)["price"] - price
+
+    lo, hi = 1e-4, 5.0
+    d_lo, d_hi = diff(lo), diff(hi)
+    if d_lo * d_hi > 0:
+        return None
+    mid = (lo + hi) / 2.0
+    for _ in range(int(max_iter)):
+        mid = (lo + hi) / 2.0
+        d_mid = diff(mid)
+        if abs(d_mid) < tol:
+            return mid
+        if d_lo * d_mid <= 0:
+            hi, d_hi = mid, d_mid
+        else:
+            lo, d_lo = mid, d_mid
+    return mid if abs(diff(mid)) < 1e-4 else None
+
+
+def _finite_or_none(value):
+    import math
+    try:
+        f = float(value)
+    except (TypeError, ValueError):
+        return None
+    return f if math.isfinite(f) else None
+
+
+def option_mid_price(row):
+    """Bid/ask midpoint when both sides are quoted, else last price, else None."""
+    bid = _finite_or_none(row.get("bid"))
+    ask = _finite_or_none(row.get("ask"))
+    if bid and ask and bid > 0 and ask > 0:
+        return round((bid + ask) / 2.0, 4)
+    return _finite_or_none(row.get("last_price"))
+
+
+def options_analytics(rows, spot, T, r=0.0, kind="call", iv_history=None):
+    """Per-strike IV/Greeks plus ATM IV, skew and IV rank/percentile.
+
+    Illiquid strikes (no usable price or no IV convergence) keep None fields
+    and are excluded from ATM/skew; nothing is ever NaN.
+    """
+    import math
+    spot = _finite_or_none(spot) or 0.0
+    out = []
+    for row in rows or []:
+        strike = _finite_or_none(row.get("strike"))
+        price = option_mid_price(row)
+        iv = (implied_volatility(price, spot, strike, T, r, kind)
+              if strike and price else None)
+        greeks = (black_scholes_greeks(spot, strike, T, r, iv, kind)
+                  if iv is not None else None)
+        clean = lambda v, nd=4: (round(v, nd) if v is not None and math.isfinite(v) else None)
+        out.append({
+            "strike": strike,
+            "mid_price": price,
+            "iv_pct": clean(iv * 100.0, 2) if iv is not None else None,
+            "delta": clean(greeks["delta"]) if greeks else None,
+            "gamma": clean(greeks["gamma"], 6) if greeks else None,
+            "theta": clean(greeks["theta"]) if greeks else None,
+            "vega": clean(greeks["vega"]) if greeks else None,
+        })
+    valid = [o for o in out if o["iv_pct"] is not None]
+    atm_iv = None
+    if valid and spot:
+        atm = min(valid, key=lambda o: abs(o["strike"] - spot))
+        atm_iv = atm["iv_pct"]
+    skew = None
+    if len(valid) >= 2 and spot:
+        xs = [math.log(o["strike"] / spot) for o in valid]
+        ys = [o["iv_pct"] for o in valid]
+        mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
+        var = sum((x - mx) ** 2 for x in xs)
+        if var:
+            # IV percentage-point change per 10% higher strike.
+            skew = round(sum((x - mx) * (y - my) for x, y in zip(xs, ys))
+                         / var * math.log(1.1), 2)
+    history = [h.get("iv_pct") if isinstance(h, dict) else h
+               for h in (iv_history or [])]
+    history = [float(v) for v in history if v is not None]
+    return {
+        "spot": round(spot, 4),
+        "days_to_expiry": round(float(T) * 365.0, 1) if T else None,
+        "kind": kind,
+        "rows": out,
+        "liquid_strikes": len(valid),
+        "atm_iv_pct": atm_iv,
+        "skew_10pct": skew,
+        "iv_rank": iv_rank(atm_iv, history) if atm_iv is not None else None,
+        "iv_percentile": (iv_percentile(atm_iv, history)
+                          if atm_iv is not None else None),
+        "iv_history_count": len(history),
+    }

@@ -84,6 +84,12 @@
   <span id="optMsg" class="muted"></span>
 </div>
 <div id="optionsPanel"><p class="muted">Loading chain…</p></div>
+<h3>Greeks &amp; IV analytics</h3>
+<div class="toolbar">
+  <select id="gaKind" aria-label="Option type"><option value="call">Calls</option><option value="put">Puts</option></select>
+  <span id="gaSummary" class="muted"></span>
+</div>
+<div id="greeksPanel"><p class="muted">Loading analytics…</p></div>
 <div id="ivHistoryWrap" hidden>
   <h3>ATM IV history (vs realized vol)</h3>
   <canvas id="ivChart" width="1000" height="180" role="img" aria-label="Implied volatility history chart"></canvas>

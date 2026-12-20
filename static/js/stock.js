@@ -1184,6 +1184,26 @@ function drawIvSkew(chain) {
   ctx.fillStyle = "#f85149"; ctx.fillText("put IV", 70, 20);
 }
 
+async function loadGreeksAnalytics(expiry) {
+  const panel = document.querySelector("#greeksPanel");
+  if (!panel) return;
+  try {
+    const kind = document.querySelector("#gaKind")?.value || "call";
+    const q = new URLSearchParams({ kind });
+    if (expiry) q.set("expiry", expiry);
+    const d = await (await fetch(`/api/stocks/${symbol}/options/analytics?${q}`)).json();
+    if (d.error) { panel.innerHTML = `<p class="muted">${d.error}</p>`; return; }
+    const num = (v) => (v == null ? "&mdash;" : v);
+    document.querySelector("#gaSummary").textContent =
+      `ATM IV ${num(d.atm_iv_pct)}% - skew/10% ${num(d.skew_10pct)} - IV rank ${num(d.iv_rank)} - percentile ${num(d.iv_percentile)} (${d.iv_history_count} obs) - ${d.liquid_strikes}/${(d.rows || []).length} liquid strikes`;
+    panel.innerHTML = `<table class="stocks"><thead><tr><th>Strike</th><th>Mid</th><th>IV %</th><th>Delta</th><th>Gamma</th><th>Theta</th><th>Vega</th></tr></thead><tbody>${
+      (d.rows || []).map((r) => `<tr><td><strong>${r.strike}</strong></td><td>${num(r.mid_price)}</td><td>${num(r.iv_pct)}</td><td>${num(r.delta)}</td><td>${num(r.gamma)}</td><td>${num(r.theta)}</td><td>${num(r.vega)}</td></tr>`).join("")
+    }</tbody></table>`;
+  } catch { panel.innerHTML = `<p class="muted">Analytics unavailable.</p>`; }
+}
+document.querySelector("#gaKind")?.addEventListener("change", () =>
+  loadGreeksAnalytics(document.querySelector("#optExpiry")?.value));
+
 async function loadOptionsChain(expiry) {
   const panel = document.querySelector("#optionsPanel");
   try {
@@ -1431,5 +1451,5 @@ async function loadEarnEvents() {
   } catch { /* best-effort */ }
 }
 
-Promise.all([loadQuote(), loadPrediction()]).then(() => Promise.all([loadChart(), loadFundamentals(), loadBacktest(), loadNews(), loadPeers(), loadPredHistory(), loadSavedBacktests(), loadOptionsChain(), loadEarnEvents(), loadModelAcc(), loadIvHistory(), loadFinancials(), loadCorpActions(), loadInsiderHolders(), loadBrokerQuote()]));
+Promise.all([loadQuote(), loadPrediction()]).then(() => Promise.all([loadChart(), loadFundamentals(), loadBacktest(), loadNews(), loadPeers(), loadPredHistory(), loadSavedBacktests(), loadOptionsChain(), loadGreeksAnalytics(), loadEarnEvents(), loadModelAcc(), loadIvHistory(), loadFinancials(), loadCorpActions(), loadInsiderHolders(), loadBrokerQuote()]));
 setInterval(loadQuote, 5000);

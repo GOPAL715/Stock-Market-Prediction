@@ -15,6 +15,13 @@ Claim an issue by commenting "I am working on this"; the `claim` workflow
 assigns you. Every model change requires an A/B experiment with a recorded
 verdict before it ships. Coding agents must read [AGENTS.md](AGENTS.md) first.
 
+## Release v1.56
+
+Options analytics: a bounded-bisection IV solver, Black-Scholes Greeks per
+strike, ATM IV, 10%-skew, and IV rank/percentile from snapshot history, exposed
+at `/api/stocks/<symbol>/options/analytics` and in a new table on the stock
+options panel.
+
 ## Release v1.55
 
 v1.55 adds parameterised custom strategies: shorthand indicators with defaults
