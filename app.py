@@ -3843,6 +3843,8 @@ def create_app(db_path=None, market=None, start_live=True,
 
             try:
                 if str(get("exec") or "").lower() == "open":
+                    margin_pct = _pct_param("margin") or 100.0
+                    borrow_rate = _pct_param("borrow")
                     return custom_strategy_ohlc(
                         dated_ohlc if dated_ohlc is not None
                         else market.dated_ohlcv(sym_upper),
@@ -3854,7 +3856,9 @@ def create_app(db_path=None, market=None, start_live=True,
                         take_profit_pct=_pct_param("tp"),
                         trailing_pct=_pct_param("trail"),
                         limit_entry_pct=_pct_param("limit"),
-                        commission_per_share=_pct_param("cps")), None
+                        commission_per_share=_pct_param("cps"),
+                        margin_pct=margin_pct,
+                        borrow_rate_annual_pct=borrow_rate), None
                 return custom_strategy(
                     dated, entry_expr, exit_expr, fee_pct=c_fee,
                     slippage_pct=slip, allow_short=_flag(get("short")),
