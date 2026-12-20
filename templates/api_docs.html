@@ -9,5 +9,22 @@
   <span id="count" class="muted"></span>
 </div>
 <div id="docs"><p class="muted">Loading…</p></div>
+
+<h2>API keys, quotas and rotation</h2>
+<p>Create a key on the <a href="/account">Account page</a> (or
+<code>POST /api/account/api-keys</code>). The plaintext key is returned
+<strong>once</strong>; only its SHA-256 hash and a short prefix are stored.</p>
+<pre style="overflow-x:auto; padding:1rem; border-radius:8px;"><code>curl -H "X-API-Key: stk_..." http://localhost:5000/api/v1/health
+
+# rotate: the old key stops working immediately
+curl -X POST -H "X-API-Key: stk_..." \
+  http://localhost:5000/api/account/api-keys/1/rotate</code></pre>
+<p>Each key has a daily request quota (<code>STOCK_API_QUOTA_DAILY</code>,
+default 1000). Responses carry <code>X-RateLimit-Limit</code> /
+<code>X-RateLimit-Remaining</code>; when the quota is exhausted the API returns
+<code>429</code> with
+<code>{"error": "API quota exceeded", "code": "quota_exceeded", "limit": ..., "used": ..., "retry_after_seconds": ...}</code>
+and a <code>Retry-After</code> header. The counter resets at UTC midnight as the
+server's local date changes.</p>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='js/api_docs.js') }}"></script>{% endblock %}
