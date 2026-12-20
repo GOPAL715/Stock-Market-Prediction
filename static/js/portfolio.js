@@ -407,6 +407,27 @@ document.querySelector("#brokerImportBtn").addEventListener("click", async () =>
   if (res.ok) { load(); loadForecast(); loadDrift(); loadSectorAllocation(); loadPortBacktest(); }
 });
 
+async function loadPaperRisk() {
+  try {
+    const d = await (await fetch("/api/paper-trades/risk?confidence=0.95")).json();
+    const card = (k, v) => `<div class="card"><h3>${k}</h3><div class="value">${v}</div></div>`;
+    const pct = (v) => (v == null ? "—" : `${v}%`);
+    const cards = [
+      card("Paper 1d VaR (hist)", pct(d.var_1d_hist_pct)),
+      card("Paper 10d VaR (hist)", pct(d.var_10d_hist_pct)),
+      card("Paper 1d VaR (param)", pct(d.var_1d_param_pct)),
+      card("VaR coverage", pct(d.var_coverage_pct)),
+    ];
+    const warns = (d.concentration_warnings || [])
+      .map((w) => `${w.symbol} ${w.weight_pct}%`).join(", ");
+    if (warns) cards.push(card("Concentration warnings", warns));
+    const betas = Object.entries(d.betas || {})
+      .map(([s, b]) => `${s} ${b}`).join(", ");
+    if (betas) cards.push(card("Beta vs benchmark", betas));
+    document.querySelector("#paperRisk").innerHTML = cards.join("");
+  } catch { /* risk panel is best-effort */ }
+}
+
 async function loadPaper() {
   try {
     const d = await (await fetch("/api/paper-trades")).json();
@@ -469,6 +490,7 @@ document.querySelector("#paperRows").addEventListener("click", async (e) => {
 });
 
 loadPaper();
+loadPaperRisk();
 loadRisk();
 loadTax();
 loadDividendIncome();
@@ -482,3 +504,61 @@ setInterval(load, 5000);
 setInterval(loadForecast, 60000);
 setInterval(loadDrift, 60000);
 setInterval(loadSectorAllocation, 60000);
+
+async function loadStress() {
+  const panel = document.querySelector("#stressPanel");
+  if (!panel) return;
+  try {
+    const d = await (await fetch("/api/paper-trades/stress")).json();
+    const rows = Object.entries(d.scenarios || {}).map(([key, s]) => {
+      const worst = s.worst_position
+        ? `${s.worst_position.symbol} (${s.worst_position.pnl})` : "&mdash;";
+      return `<tr><td><strong>${s.scenario?.label || key}</strong><br>
+        <small class="muted">${s.scenario?.rationale || ""}</small></td>
+        <td class="${s.portfolio_impact_pct >= 0 ? "up" : "down"}">${s.portfolio_impact_pct}%</td>
+        <td>${s.total_pnl}</td><td>${worst}</td></tr>`;
+    }).join("");
+    panel.innerHTML = `<table class="stocks"><thead><tr><th>Scenario</th>
+      <th>Portfolio impact</th><th>P&amp;L</th><th>Worst position</th></tr></thead>
+      <tbody>${rows || `<tr><td colspan="4" class="muted">Add paper trades to run a stress test.</td></tr>`}</tbody></table>`;
+  } catch { panel.innerHTML = `<p class="muted">Stress test unavailable.</p>`; }
+}
+loadStress();
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g,
+  (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+async function loadShares() {
+  const el = document.querySelector("#shareList");
+  if (!el) return;
+  try {
+    const d = await (await fetch("/api/share")).json();
+    const items = (d.links || []).map((l) =>
+      `<li>${esc(l.kind)} - created ${esc(l.created_at)} - expires ${esc(l.expires_at)} ${l.revoked
+        ? "(revoked)" : `<button type="button" data-revoke="${esc(l.token_id)}">Revoke</button>`}</li>`);
+    el.innerHTML = items.join("") || "<li>No share links yet.</li>";
+  } catch { el.innerHTML = "<li>Share links unavailable.</li>"; }
+}
+
+document.querySelector("#shareCreateBtn")?.addEventListener("click", async () => {
+  const msg = document.querySelector("#shareMsg");
+  msg.textContent = "Creating...";
+  try {
+    const snapshot = await (await fetch("/api/paper-trades")).json();
+    const res = await fetch("/api/share", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: "paper-portfolio", payload: { portfolio: snapshot }, ttl_hours: 24 }),
+    });
+    const d = await res.json();
+    msg.textContent = res.ok ? `Created: ${location.origin}${d.url}` : (d.error || "Could not create link");
+    if (res.ok) loadShares();
+  } catch { msg.textContent = "Could not create link"; }
+});
+
+document.querySelector("#shareList")?.addEventListener("click", async (e) => {
+  const id = e.target?.dataset?.revoke;
+  if (!id) return;
+  await fetch(`/api/share/${encodeURIComponent(id)}`, { method: "DELETE" });
+  loadShares();
+});
+
+loadShares();

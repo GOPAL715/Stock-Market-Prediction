@@ -275,6 +275,42 @@ class TestFundamentals(unittest.TestCase):
         self.assertEqual(cache.pe_percentile("AAPL", 25.0), 66.7)
         self.assertIsNone(cache.pe_percentile("MSFT", 15.0))  # no history
 
+    def test_oi_history_and_max_pain(self):
+        cache = FundamentalsCache(self.db_path)
+        # 0 snapshots -> clean empty response
+        empty = cache.oi_history("AAPL", days=30)
+        self.assertEqual(empty["snapshots"], [])
+        self.assertIsNone(empty["expiry"])
+
+        # Insert 3 snapshots with distinct timestamps
+        with cache._connect() as conn:
+            rows = [
+                ("AAPL", "2026-01-16", 100.0, "call", 100, "2026-01-01T10:00:00"),
+                ("AAPL", "2026-01-16", 100.0, "put", 200, "2026-01-01T10:00:00"),
+                ("AAPL", "2026-01-16", 110.0, "call", 500, "2026-01-01T10:00:00"),
+                ("AAPL", "2026-01-16", 110.0, "put", 50, "2026-01-01T10:00:00"),
+                ("AAPL", "2026-01-16", 100.0, "call", 150, "2026-01-02T10:00:00"),
+                ("AAPL", "2026-01-16", 100.0, "put", 250, "2026-01-02T10:00:00"),
+                ("AAPL", "2026-01-16", 110.0, "call", 400, "2026-01-02T10:00:00"),
+                ("AAPL", "2026-01-16", 110.0, "put", 100, "2026-01-02T10:00:00"),
+                ("AAPL", "2026-01-16", 100.0, "call", 200, "2026-01-03T10:00:00"),
+                ("AAPL", "2026-01-16", 100.0, "put", 300, "2026-01-03T10:00:00"),
+                ("AAPL", "2026-01-16", 110.0, "call", 300, "2026-01-03T10:00:00"),
+                ("AAPL", "2026-01-16", 110.0, "put", 150, "2026-01-03T10:00:00"),
+            ]
+            conn.executemany(
+                "INSERT INTO oi_snapshots (symbol, expiry, strike, kind, open_interest, fetched_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)", rows)
+        hist = cache.oi_history("AAPL", days=0)
+        self.assertEqual(len(hist["snapshots"]), 3)
+        self.assertEqual(hist["strikes"], [100.0, 110.0])
+        # Snapshot 1: call=600, put=250 -> PCR = 250/600 = 0.417;
+        # Max pain: at 100 -> put_pain=(110-100)*50=500; at 110 -> call_pain=(110-100)*100=1000 -> min is 100.0
+        s0 = hist["snapshots"][0]
+        self.assertEqual((s0["call_oi"], s0["put_oi"]), (600, 250))
+        self.assertAlmostEqual(s0["pcr"], 0.417, places=3)
+        self.assertEqual(s0["max_pain"], 100.0)
+
 
 if __name__ == "__main__":
     unittest.main()
