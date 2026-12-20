@@ -15,6 +15,13 @@ Claim an issue by commenting "I am working on this"; the `claim` workflow
 assigns you. Every model change requires an A/B experiment with a recorded
 verdict before it ships. Coding agents must read [AGENTS.md](AGENTS.md) first.
 
+## Release v1.56
+
+Tax reporting: a FIFO lot engine over paper trades (corporate-action aware),
+India STCG/LTCG by financial year (Apr-Mar, leap-year safe) and a US-style
+annual short/long-term summary with wash-sale flags, exposed at
+`/api/paper-trades/tax` and on the portfolio page with a disclaimer.
+
 ## Release v1.55
 
 v1.55 adds parameterised custom strategies: shorthand indicators with defaults

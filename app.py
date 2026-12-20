@@ -58,6 +58,7 @@ from fundamentals import (FundamentalsCache, fetch_dividends as _fetch_dividends
                           fetch_institutional_holders as _fetch_holders_yahoo,
                           fetch_options_summary as _fetch_options_yahoo)
 from market import MarketEngine
+from tax import tax_report
 from realdata import INDEX_OPTIONS
 import prediction as _prediction_mod
 from planner import required_sip, sip_projection
@@ -4485,6 +4486,7 @@ def create_app(db_path=None, market=None, start_live=True,
     # -- API: self-hosted docs -------------------------------------------------------------
     ENDPOINTS = [
         ("Market", "GET", "/api/health", "Mode, real/simulated/cached symbol counts"),
+        ("Portfolio", "GET", "/api/paper-trades/tax?jurisdiction=", "FIFO realized gains: India STCG/LTCG by FY or US-style annual summary"),
         ("Market", "GET", "/api/stocks?q=&sort=&order=&market=", "All quotes (market=ALL|US|IN)"),
         ("Market", "GET", "/api/stocks/<symbol>", "Single quote incl. data source"),
         ("Market", "GET", "/api/stocks/<symbol>/history?range=&format=&agg=", "Close or OHLC series (agg=week|month)"),
@@ -5718,6 +5720,19 @@ def create_app(db_path=None, market=None, start_live=True,
         summary = paper_summary(trades, _paper_prices({t["symbol"] for t in trades}),
                                 corp_actions=_cas)
         return jsonify(trades=trades, **summary)
+
+    @app.get("/api/paper-trades/tax")
+    def api_paper_tax():
+        jurisdiction = (request.args.get("jurisdiction") or "IN").upper()
+        if jurisdiction not in {"IN", "US"}:
+            return jsonify(error="jurisdiction must be IN or US"), 400
+        trades = store.paper_trades(current_user_id())
+        corp = {}
+        for s in {t["symbol"] for t in trades}:
+            ca = fundamentals_cache.corp_actions(s)
+            if ca:
+                corp[s] = ca
+        return jsonify(**tax_report(trades, jurisdiction, corp_actions=corp))
 
     @app.post("/api/paper-trades")
     def api_paper_trade_add():
