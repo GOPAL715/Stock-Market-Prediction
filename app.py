@@ -65,7 +65,7 @@ from planner import required_sip, sip_projection
 from prediction import HORIZONS, monte_carlo_fan, predict_symbol, widening_factor
 from tracking import backfill as backfill_predictions
 from tracking import evaluate as evaluate_log
-from tracking import (compare_series, compare_snapshots, correlation_matrix,
+from tracking import (compare_series, compare_snapshots, correlation_matrix, paper_portfolio_risk,
                       dividend_income, diversification_benefit, earnings_coverage,
                       surprise_streak, trending_news, earnings_events,
                       earnings_event_stats, iv_stats,
@@ -2242,6 +2242,18 @@ def create_app(db_path=None, market=None, start_live=True,
         summary = portfolio_summary()
         return jsonify(generated_at=datetime.now().isoformat(timespec="seconds"),
                        **portfolio_risk(market, summary["holdings"]))
+
+    @app.get("/api/paper-trades/risk")
+    def api_paper_trades_risk():
+        try:
+            conf = float(request.args.get("confidence", 0.95) or 0.95)
+            thresh = float(request.args.get("threshold", 0.25) or 0.25)
+        except (TypeError, ValueError):
+            return jsonify(error="confidence and threshold must be numbers"), 400
+        if not 0.5 <= conf < 1.0:
+            return jsonify(error="confidence must be in [0.5, 1.0)"), 400
+        return jsonify(paper_portfolio_risk(market, store, user_id=current_user_id(),
+                                            confidence=conf, concentration_threshold=thresh))
 
     @app.get("/api/portfolio/tax-buckets")
     def api_tax_buckets():
@@ -4577,6 +4589,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Reports", "GET", "/api/portfolio/rebalance.csv", "Rebalance order ticket CSV"),
         ("Portfolio", "GET", "/api/portfolio/sector-allocation", "Sector weights per currency (+combined USD)"),
         ("Portfolio", "GET", "/api/portfolio/risk", "Volatility/drawdown/beta + equity curve"),
+        ("Portfolio", "GET", "/api/paper-trades/risk?confidence=&threshold=", "Paper portfolio VaR (hist/param), correlation matrix, beta, concentration warnings"),
         ("Portfolio", "GET", "/api/portfolio/backtest?fast=&slow=&fee=&strategy=", "Strategy backtest (sma/rsi/macd/bollinger/custom) on the whole portfolio"),
         ("Portfolio", "GET", "/api/portfolio/rebalance-backtest?freq=&fee=&slippage=", "Periodic equal-weight rebalance backtest"),
         ("Portfolio", "GET", "/api/portfolio/backtest/optimize?strategy=&sort=", "Split-half grid search on portfolio series; same ranking options"),
