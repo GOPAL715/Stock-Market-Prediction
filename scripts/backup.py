@@ -1,13 +1,16 @@
 """Backup / restore the SQLite database.
 
 Usage:
-  python scripts/backup.py [--db stock.db] [--outdir backups]
-  python scripts/backup.py --restore backups/stock-20261212-120000.db [--db stock.db]
+  python scripts/backup.py [--db stock.db] [--outdir backups] [--encrypt]
+  python scripts/backup.py --restore backups/stock-20261212-120000.db [--db stock.db] [--overwrite]
+  python scripts/backup.py --restore backups/stock-20261212-120000.db.enc --encrypt [--overwrite]
 
 Backups use SQLite's online-backup API (safe while the server runs).
-Restore overwrites the target DB — stop the server first.
+Restore overwrites the target DB only with --overwrite — stop the server first.
+--encrypt uses STOCK_SECRET_KEY (Fernet) and writes a .sha256 checksum sidecar.
 """
 import argparse
+import os
 import shutil
 import sqlite3
 import sys
@@ -31,7 +34,10 @@ def backup(db_path, outdir):
     return dest
 
 
-def restore(db_path, source):
+def restore(db_path, source, overwrite=False):
+    if Path(db_path).exists() and not overwrite:
+        raise SystemExit(f"Refusing to overwrite existing database {db_path} "
+                         "(pass --overwrite to replace it)")
     conn = sqlite3.connect(f"file:{source}?mode=ro", uri=True)
     try:
         ok = conn.execute("PRAGMA integrity_check").fetchone()[0]
@@ -41,28 +47,6 @@ def restore(db_path, source):
         raise SystemExit(f"Backup integrity check failed ({ok}): {source}")
     shutil.copyfile(source, db_path)
     print(f"Restored {source} -> {db_path} (stop the server before restoring)")
-
-
-def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--db", default="stock.db")
-    ap.add_argument("--outdir", default="backups")
-    ap.add_argument("--restore", metavar="FILE",
-                    help="restore this backup file instead of creating one")
-    args = ap.parse_args(argv)
-    if args.restore:
-        if not Path(args.restore).exists():
-            raise SystemExit(f"No such backup file: {args.restore}")
-        restore(Path(args.db), Path(args.restore))
-    else:
-        if not Path(args.db).exists():
-            raise SystemExit(f"Database not found: {args.db}")
-        backup(Path(args.db), Path(args.outdir))
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())
 
 
 def _fernet_for(secret):
@@ -93,3 +77,54 @@ def restore_backup(enc_path, dst_path, secret, expected_sha256=None):
         raise ValueError(f"Checksum mismatch: expected {expected_sha256}, got {sha}")
     Path(dst_path).write_bytes(raw)
     return sha
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--db", default="stock.db")
+    ap.add_argument("--outdir", default="backups")
+    ap.add_argument("--restore", metavar="FILE",
+                    help="restore this backup file instead of creating one")
+    ap.add_argument("--encrypt", action="store_true",
+                    help="encrypt/decrypt with STOCK_SECRET_KEY (Fernet)")
+    ap.add_argument("--overwrite", action="store_true",
+                    help="allow --restore to replace an existing database")
+    args = ap.parse_args(argv)
+    secret = os.environ.get("STOCK_SECRET_KEY", "")
+    if args.restore:
+        src = Path(args.restore)
+        if not src.exists():
+            raise SystemExit(f"No such backup file: {src}")
+        if args.encrypt:
+            if not secret:
+                raise SystemExit("STOCK_SECRET_KEY is required with --encrypt")
+            sha_file = src.with_suffix(src.suffix + ".sha256")
+            expected = sha_file.read_text(encoding="utf-8").strip() if sha_file.exists() else None
+            import tempfile
+            fd, tmp_name = tempfile.mkstemp(suffix=".db")
+            os.close(fd)
+            tmp = Path(tmp_name)
+            try:
+                restore_backup(src, tmp, secret, expected_sha256=expected)
+                restore(Path(args.db), tmp, overwrite=args.overwrite)
+            finally:
+                tmp.unlink(missing_ok=True)
+        else:
+            restore(Path(args.db), src, overwrite=args.overwrite)
+    else:
+        if not Path(args.db).exists():
+            raise SystemExit(f"Database not found: {args.db}")
+        dest = backup(Path(args.db), Path(args.outdir))
+        if args.encrypt:
+            if not secret:
+                raise SystemExit("STOCK_SECRET_KEY is required with --encrypt")
+            enc = dest.with_suffix(dest.suffix + ".enc")
+            sha = encrypt_backup(dest, enc, secret)
+            enc.with_suffix(enc.suffix + ".sha256").write_text(sha + "\n", encoding="utf-8")
+            dest.unlink()
+            print(f"Encrypted backup written: {enc} (sha256 {sha})")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

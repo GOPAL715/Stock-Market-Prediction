@@ -5,6 +5,52 @@ from pathlib import Path
 from scripts.backup import encrypt_backup, restore_backup
 
 
+class BackupCliTests(unittest.TestCase):
+    def test_cli_entry_defined_after_main_guard_is_importable(self):
+        from scripts.backup import main
+        self.assertTrue(callable(main))
+
+    def test_restore_refuses_to_overwrite_without_flag(self):
+        from scripts.backup import restore
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / "stock.db"
+            db.write_bytes(b"existing")
+            src = Path(td) / "src.db"
+            src.write_bytes(b"new")
+            with self.assertRaises(SystemExit):
+                restore(db, src)
+            self.assertEqual(db.read_bytes(), b"existing")
+
+    def test_main_encrypt_roundtrip(self):
+        import os
+        import sqlite3
+        from unittest import mock
+
+        from scripts import backup as B
+
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / "stock.db"
+            conn = sqlite3.connect(db)
+            conn.execute("CREATE TABLE t (x INTEGER)")
+            conn.execute("INSERT INTO t VALUES (7)")
+            conn.commit()
+            conn.close()
+            out = Path(td) / "out"
+            with mock.patch.dict(os.environ, {"STOCK_SECRET_KEY": "s3cret"}):
+                self.assertEqual(B.main(["--db", str(db), "--outdir", str(out), "--encrypt"]), 0)
+                enc = list(out.glob("*.db.enc"))
+                self.assertEqual(len(enc), 1)
+                self.assertTrue(enc[0].with_suffix(enc[0].suffix + ".sha256").exists())
+                self.assertEqual(list(out.glob("*.db")), [])
+                restored = Path(td) / "restored.db"
+                self.assertEqual(B.main(["--db", str(restored), "--restore", str(enc[0]), "--encrypt"]), 0)
+            conn = sqlite3.connect(restored)
+            try:
+                self.assertEqual(conn.execute("SELECT x FROM t").fetchone()[0], 7)
+            finally:
+                conn.close()
+
+
 class EncryptedBackupTests(unittest.TestCase):
     def test_encrypt_restore_and_checksum_verification(self):
         with tempfile.TemporaryDirectory() as td:
