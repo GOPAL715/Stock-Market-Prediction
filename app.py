@@ -89,7 +89,8 @@ from tracking import (compare_series, compare_snapshots, correlation_matrix, pap
                       portfolio_risk,
                       prediction_history_rows,
                       relative_accuracy,
-                      relative_bucket_accuracy, rows_from_payload)
+                      relative_bucket_accuracy, rows_from_payload,
+                      STRESS_SCENARIOS, beta_vs_benchmark, stress_test_portfolio)
 
 
 def _nth_weekday(year, month, weekday, n):
@@ -4927,6 +4928,7 @@ def create_app(db_path=None, market=None, start_live=True,
     # -- API: self-hosted docs -------------------------------------------------------------
     ENDPOINTS = [
         ("Market", "GET", "/api/health", "Mode, real/simulated/cached symbol counts"),
+        ("Portfolio", "GET", "/api/paper-trades/stress?scenario=", "Beta/sector stress scenarios for the paper portfolio"),
         ("Market", "GET", "/api/stocks?q=&sort=&order=&market=", "All quotes (market=ALL|US|IN)"),
         ("Market", "GET", "/api/stocks/<symbol>", "Single quote incl. data source"),
         ("Predictions", "GET", "/api/stocks/<symbol>/narrative?horizon=", "Grounded forecast narrative (local LLM opt-in, template fallback)"),
@@ -6227,6 +6229,30 @@ def create_app(db_path=None, market=None, start_live=True,
         summary = paper_summary(trades, _paper_prices({t["symbol"] for t in trades}),
                                 corp_actions=_cas)
         return jsonify(trades=trades, **summary)
+
+    @app.get("/api/paper-trades/stress")
+    def api_paper_stress():
+        scenario = request.args.get("scenario")
+        if scenario is not None and scenario not in STRESS_SCENARIOS:
+            return jsonify(error=f"scenario must be one of {sorted(STRESS_SCENARIOS)}"), 400
+        trades = store.paper_trades(current_user_id())
+        summary = paper_summary(trades, _paper_prices({t["symbol"] for t in trades}))
+        positions = []
+        for p in summary.get("positions") or []:
+            qty = float(p.get("qty") or 0.0)
+            px = float(p.get("current_price") or 0.0)
+            if abs(qty) * px <= 0:
+                continue
+            positions.append({
+                "symbol": p["symbol"], "market_value": abs(qty) * px,
+                "sector": (market.get(p["symbol"]) or {}).get("sector"),
+            })
+        betas = {p["symbol"]: beta_vs_benchmark(market, p["symbol"])
+                 for p in positions}
+        keys = [scenario] if scenario else list(STRESS_SCENARIOS)
+        return jsonify(betas=betas,
+                       scenarios={k: stress_test_portfolio(
+                           positions, betas=betas, scenario=k) for k in keys})
 
     @app.post("/api/paper-trades")
     def api_paper_trade_add():
