@@ -50,7 +50,6 @@ class TestNotificationCenter(unittest.TestCase):
     def test_pagination_total_and_indexes(self):
         import sqlite3
 
-        from db import Store
 
         self.fire_alert()
         self.fire_alert()

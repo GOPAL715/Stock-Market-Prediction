@@ -3,8 +3,13 @@ import tempfile
 import unittest
 from unittest import mock
 
-from narratives import (build_facts, generate_narrative_result, is_llm_enabled,
-                        template_narrative, validate_grounded_narrative)
+from narratives import (
+    build_facts,
+    generate_narrative_result,
+    is_llm_enabled,
+    template_narrative,
+    validate_grounded_narrative,
+)
 
 FACTS_PAYLOAD = {
     "symbol": "AAPL",

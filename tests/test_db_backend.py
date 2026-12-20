@@ -2,8 +2,14 @@ import os
 import tempfile
 import unittest
 
-from db import (SCHEMA, PostgresStore, Store, adapt_sql_for_postgres,
-                get_store, is_postgres_url, schema_statements)
+from db import (
+    PostgresStore,
+    Store,
+    adapt_sql_for_postgres,
+    get_store,
+    is_postgres_url,
+    schema_statements,
+)
 
 PG_URL = os.environ.get("STOCK_TEST_DATABASE_URL", "")
 

@@ -2,12 +2,22 @@ import tempfile
 import unittest
 from datetime import date, timedelta
 
+import backtest
 from app import create_app
-from backtest import (bollinger_breakout, custom_strategy,
-                      custom_strategy_ohlc, eval_strategy_expr, macd_strategy,
-                      optimize_bollinger, optimize_macd, optimize_rsi,
-                      optimize_sma, rsi_mean_reversion, sma_crossover,
-                      walk_forward_sma)
+from backtest import (
+    bollinger_breakout,
+    custom_strategy,
+    custom_strategy_ohlc,
+    eval_strategy_expr,
+    macd_strategy,
+    optimize_bollinger,
+    optimize_macd,
+    optimize_rsi,
+    optimize_sma,
+    rsi_mean_reversion,
+    sma_crossover,
+    walk_forward_sma,
+)
 from market import MarketEngine
 
 
@@ -811,9 +821,6 @@ class TestPortfolioOptimize(unittest.TestCase):
             "symbol": "NOPE", "strategy": "sma"}).status_code, 404)
 
 
-import backtest
-
-
 class ParameterisedStrategyTests(unittest.TestCase):
     def setUp(self):
         self.dated = [(f"2024-01-{i+1:02d}", 100.0 + (i % 15) * 1.5 + i * 0.2)
@@ -955,7 +962,8 @@ class ExecutionRealismTests(unittest.TestCase):
             ("2024-01-03", 80.0, 82.0, 79.0, 80.0),
             ("2024-01-04", 80.0, 81.0, 79.0, 80.0),
         ]
-        sig = lambda i, in_pos: "buy" if i == 0 else None
+        def sig(i, in_pos):
+            return "buy" if i == 0 else None
         res = backtest._simulate_ohlc(
             ohlc, sig, start=0, fee_pct=0.0, initial=100.0, stop_loss_pct=5.0
         )
@@ -970,7 +978,8 @@ class ExecutionRealismTests(unittest.TestCase):
             ("2024-01-03", 100.0, 112.0, 99.0, 110.0),
             ("2024-01-04", 110.0, 110.0, 110.0, 110.0),
         ]
-        sig = lambda i, in_pos: "buy" if i == 0 else None
+        def sig(i, in_pos):
+            return "buy" if i == 0 else None
         res = backtest._simulate_ohlc(
             ohlc, sig, start=0, fee_pct=0.0, initial=100.0,
             stop_loss_pct=5.0, take_profit_pct=10.0,
@@ -983,7 +992,8 @@ class ExecutionRealismTests(unittest.TestCase):
         # Short 1 share at 100 on bar 1, hold for 10 bars at 100 with 25.2% annual borrow
         # Daily borrow = 100 * (0.252 / 252) = 0.10 per bar -> 10 bars = 1.00
         ohlc = [(f"2024-01-{i+1:02d}", 100.0, 100.0, 100.0, 100.0) for i in range(11)]
-        sig = lambda i, in_pos: "sell" if i == 0 else None
+        def sig(i, in_pos):
+            return "sell" if i == 0 else None
         res = backtest._simulate_ohlc(
             ohlc, sig, start=0, fee_pct=0.0, initial=100.0,
             allow_short=True, borrow_rate_annual_pct=25.2,
@@ -992,7 +1002,8 @@ class ExecutionRealismTests(unittest.TestCase):
 
     def test_margin_used_and_blocked(self):
         ohlc = [(f"2024-01-{i+1:02d}", 100.0, 100.0, 100.0, 100.0) for i in range(4)]
-        sig = lambda i, in_pos: "buy" if i == 0 else None
+        def sig(i, in_pos):
+            return "buy" if i == 0 else None
         res = backtest._simulate_ohlc(
             ohlc, sig, start=0, fee_pct=0.0, initial=100.0, margin_pct=50.0
         )
