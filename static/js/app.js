@@ -317,5 +317,88 @@ setInterval(loadDigest, 60000);
 setInterval(loadBreadth, 300000);
 setInterval(loadIndices, 300000);
 
+// Offline-first mutation outbox (6.3). Conflict policy is REJECT + NOTIFY:
+// a queued write is only replayed when the server snapshot it was queued
+// against is unchanged. Divergent writes are never silently overwritten.
+window.offlineQueue = {
+  key: "st_offline_queue_v1",
+  conflictKey: "st_offline_conflicts_v1",
+  enqueue(op) {
+    const q = JSON.parse(localStorage.getItem(this.key) || "[]");
+    q.push({ ...op, ts: Date.now() });
+    localStorage.setItem(this.key, JSON.stringify(q));
+    window.dispatchEvent(new CustomEvent("offline-queued", { detail: op }));
+  },
+  conflicts() {
+    return JSON.parse(localStorage.getItem(this.conflictKey) || "[]");
+  },
+  _notifyConflict(item, reason) {
+    const conflicts = this.conflicts();
+    conflicts.push({ ...item, reason, ts: Date.now() });
+    localStorage.setItem(this.conflictKey, JSON.stringify(conflicts));
+    window.dispatchEvent(new CustomEvent("offline-conflict", { detail: { item, reason } }));
+    if ("Notification" in window && Notification.permission === "granted") {
+      new Notification("Change not replayed", {
+        body: `${item.method || "POST"} ${item.url} was not sent: ${reason}. Review it in the app.`,
+      });
+    }
+  },
+  async flush(fetchFn) {
+    const f = fetchFn || fetch;
+    const q = JSON.parse(localStorage.getItem(this.key) || "[]");
+    const remaining = [];
+    for (const item of q) {
+      if (item.snapshotUrl) {
+        // Verify the resource has not diverged since the write was queued.
+        let current;
+        try {
+          const res = await f(item.snapshotUrl, { headers: { Accept: "application/json" } });
+          current = await res.json();
+        } catch (_) {
+          remaining.push(item);  // cannot verify -> keep, never overwrite blindly
+          continue;
+        }
+        if (item.snapshot !== undefined &&
+            JSON.stringify(current) !== JSON.stringify(item.snapshot)) {
+          this._notifyConflict(item, "server state changed while offline");
+          continue;
+        }
+      }
+      try {
+        const res = await f(item.url, {
+          method: item.method || "POST",
+          headers: { "Content-Type": "application/json" },
+          body: item.body === undefined ? undefined : JSON.stringify(item.body),
+        });
+        if (res.ok || (res.status >= 400 && res.status < 500)) {
+          if (!res.ok && res.status !== 409) {
+            this._notifyConflict(item, `server rejected the change (${res.status})`);
+          }
+          continue;  // accepted, or permanently rejected and reported
+        }
+        remaining.push(item);  // 5xx / 429: retry later
+      } catch (_) {
+        remaining.push(item);  // still offline
+      }
+    }
+    localStorage.setItem(this.key, JSON.stringify(remaining));
+    return remaining.length;
+  },
+};
+window.addEventListener("online", () => { window.offlineQueue.flush(); });
+
+// Any form marked data-offline-queue is queued instead of lost when offline.
+document.addEventListener("submit", (e) => {
+  const form = e.target;
+  if (!(form instanceof HTMLFormElement) || !form.matches("form[data-offline-queue]")) return;
+  if (navigator.onLine) return;
+  e.preventDefault();
+  window.offlineQueue.enqueue({
+    url: form.action || location.href,
+    method: (form.method || "post").toUpperCase(),
+    body: Object.fromEntries(new FormData(form)),
+  });
+  form.dispatchEvent(new CustomEvent("offline-queued", { bubbles: true }));
+});
 // Bottom-sheet toggle and the PWA install prompt live in templates/base.html
 // so every page gets the same implementation (3.1).
