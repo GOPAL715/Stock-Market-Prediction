@@ -4638,6 +4638,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Earnings", "GET", "/api/stocks/<symbol>/options", "Options-implied move (cached, US chains)"),
         ("Earnings", "POST", "/api/stocks/<symbol>/options/refresh", "Refresh options summary"),
         ("Earnings", "POST", "/api/options/refresh-all?market=", "Refresh options summaries (+IV snapshots) for all symbols"),
+        ("Earnings", "GET", "/api/options/oi-history?symbol=&days=", "Per-strike OI time-series, PCR trend, and max pain from stored snapshots"),
         ("Earnings", "GET", "/api/stocks/<symbol>/options/iv-history", "ATM IV snapshot history + percentile stats"),
         ("Earnings", "GET", "/api/stocks/<symbol>/options/iv-surface?expiries=", "IV by strike across expiries (surface)"),
         ("Earnings", "GET", "/api/stocks/<symbol>/options/chain?expiry=", "Full options chain (near-ATM)"),
@@ -5350,6 +5351,22 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error="Options data unavailable from provider"), 502
         return jsonify(symbol=symbol.upper(),
                        options=options_data[symbol.upper()], cached=True)
+
+    @app.get("/api/options/oi-history")
+    def api_options_oi_history():
+        sym = (request.args.get("symbol") or "").strip().upper()
+        if not sym:
+            return jsonify(error="symbol is required"), 400
+        if not market.get(sym):
+            return jsonify(error=f"Unknown symbol: {sym}"), 404
+        try:
+            days = int(request.args.get("days", 30) or 30)
+        except (TypeError, ValueError):
+            return jsonify(error="days must be an integer"), 400
+        if not 1 <= days <= 365:
+            return jsonify(error="days must be between 1 and 365"), 400
+        expiry = request.args.get("expiry") or None
+        return jsonify(fundamentals_cache.oi_history(sym, days=days, expiry=expiry))
 
     @app.post("/api/options/refresh-all")
     def api_options_refresh_all():
