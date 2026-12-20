@@ -2,7 +2,7 @@
 /* Offline-first service worker (issue #32).
    Versioned caches are split by route type so shell updates can be rolled
    independently and old versions are cleaned up on activate. */
-const VERSION = "v2";
+const VERSION = "v3";
 const CACHE_PREFIX = "stock-tracker-";
 const SHELL_CACHE = `${CACHE_PREFIX}${VERSION}-shell`;
 const DATA_CACHE = `${CACHE_PREFIX}${VERSION}-data`;
@@ -24,7 +24,7 @@ const SHELL_ASSETS = [
 const DATA_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const DATA_MAX_ENTRIES = 200;
 const IMAGE_MAX_ENTRIES = 80;
-const SENSITIVE_API = /^\/api\/(account|backups|broker-credentials|push|login|logout|register|export)(\/|$)/i;
+const SENSITIVE_API = /^\/api\/(?:v1\/)?(account|backups|broker-credentials|broker-quote|brokers|stream|push|login|logout|register|export)(\/|$)/i;
 const IMAGE_RE = /\.(png|jpe?g|gif|svg|ico|webp|avif)$/i;
 
 self.addEventListener("install", (e) => {
@@ -125,7 +125,7 @@ async function staleWhileRevalidate(request, cacheName, maxEntries) {
 async function networkFirstData(request) {
   try {
     const res = await fetch(request);
-    if (res && res.ok) {
+    if (res && res.ok && !/no-store/i.test(res.headers.get("Cache-Control") || "")) {
       const headers = new Headers(res.headers);
       headers.set("X-SW-Cached-At", String(Date.now()));
       const copy = new Response(await res.clone().blob(), {
@@ -188,6 +188,9 @@ self.addEventListener("fetch", (e) => {
   if (url.origin !== location.origin) return;
   // Never cache mutations; the client outbox queues and replays them.
   if (req.method !== "GET") return;
+
+  // Never store OAuth callbacks, user-specific broker payloads or live SSE.
+  if (SENSITIVE_API.test(url.pathname) || url.searchParams.get("provider") === "upstox") return;
 
   if (req.mode === "navigate") {
     e.respondWith(handleNavigation(req));

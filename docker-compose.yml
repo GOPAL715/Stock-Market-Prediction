@@ -11,6 +11,10 @@ services:
       STOCK_DB_PATH: "/data/stock.db"
       STOCK_WORKER_THREADS: "${STOCK_WORKER_THREADS:-2}"
       STOCK_BACKUP_DIR: "/data/backups"
+      # Optional server-side OAuth configuration (never commit credentials).
+      UPSTOX_CLIENT_ID: "${UPSTOX_CLIENT_ID:-}"
+      UPSTOX_CLIENT_SECRET: "${UPSTOX_CLIENT_SECRET:-}"
+      UPSTOX_REDIRECT_URI: "${UPSTOX_REDIRECT_URI:-}"
     volumes:
       - stock-data:/data
     restart: unless-stopped

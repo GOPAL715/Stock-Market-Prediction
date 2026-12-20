@@ -3,14 +3,14 @@
 {% block content %}
 <h1>Index options</h1>
 <p class="muted">Call/put chains for major indices (NIFTY, BANKNIFTY, FINNIFTY,
-SENSEX, S&amp;P 500, Nasdaq) via Yahoo — best-effort, delayed. Strikes shown
-within ±15% of spot with model Greeks.</p>
+SENSEX, S&amp;P 500, Nasdaq). Yahoo is delayed and best-effort; Upstox uses your connected account for Indian indices and provider Greeks.</p>
 <div class="toolbar">
   <select id="idxSelect" aria-label="Index">
     {% for n in ["NIFTY","BANKNIFTY","FINNIFTY","SENSEX","SPX","NDX","DJI","VIX"] %}
     <option value="{{ n }}" {% if n == selected %}selected{% endif %}>{{ n }}</option>
     {% endfor %}
   </select>
+  <select id="idxProvider" aria-label="Data source"><option value="yahoo">Yahoo Finance</option><option value="upstox">Upstox</option></select>
   <select id="idxExpiry" aria-label="Expiry"></select>
   <button type="button" id="idxRefresh">Refresh chain</button>
   <span id="idxMsg" class="muted"></span>

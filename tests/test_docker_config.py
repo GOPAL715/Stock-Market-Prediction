@@ -29,6 +29,8 @@ class DockerConfigTests(unittest.TestCase):
         self.assertIn("stock-data:/data", dc)
         self.assertIn("STOCK_SECRET_KEY", dc)
         self.assertIn("STOCK_DB_PATH", dc)
+        for var in ("UPSTOX_CLIENT_ID", "UPSTOX_CLIENT_SECRET", "UPSTOX_REDIRECT_URI"):
+            self.assertIn(var, dc)
         self.assertIn("healthcheck", dc)
         self.assertIn("/api/health", dc)
 
