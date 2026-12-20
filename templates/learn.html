@@ -46,6 +46,7 @@
 
 <h2 id="forecasts">Forecasts &amp; accuracy literacy</h2>
 <p>Our ensemble publishes 1/7/30/90-day forecasts with 80% intervals. An 80% interval should contain the actual outcome about 80% of the time — check the <a href="/accuracy">Accuracy page</a> calibration chart before trusting any horizon. Intervals blend the classic volatility band with <em>conformal</em> quantiles (the 80th percentile of past walk-forward log-errors for that symbol/horizon, A/B-validated) — so widenings are earned from measured errors, not assumed. Directional accuracy in the 50s% is normal for daily equity moves; anyone promising 70%+ on direction is fitting noise. Per-model accuracy shows <em>which</em> model earns weight per horizon on this symbol — drift-like models often win at short horizons, trend models at longer ones.</p>
+<p><strong>Forecast drivers:</strong> each forecast includes a descriptive attribution across momentum, volatility, RSI, MA distance, volume and regime, shown as a compact +/− bar list next to the forecast. The contributions are normalised to sum to the predicted change, so they explain the shape of the number rather than forming a separate predictive model.</p>
 <p><strong>Rule:</strong> trade size should shrink as measured accuracy approaches coin-flip, whatever the point forecast says.</p>
 
 <h2 id="options">Options &amp; implied volatility</h2>
