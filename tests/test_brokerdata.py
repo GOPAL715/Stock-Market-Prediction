@@ -3,7 +3,10 @@ import unittest
 
 from app import create_app
 from brokerdata import (BrokerError, decrypt_secret, encrypt_secret, fetch_quote,
-                        mask)
+                        mask, upstox_authorization_url, exchange_upstox_code,
+                        fetch_upstox_profile, fetch_upstox_holdings,
+                        fetch_upstox_positions, fetch_upstox_orders,
+                        fetch_upstox_candles)
 from market import MarketEngine
 
 
@@ -57,6 +60,41 @@ class TestBrokerProviders(unittest.TestCase):
             fetch_quote("zerodha", "RELIANCE", {}, currency="INR",
                         transport=dhan_t)
 
+    def test_upstox_oauth_helpers(self):
+        url = upstox_authorization_url("client", "https://app/callback", "state")
+        self.assertIn("client_id=client", url)
+        self.assertIn("state=state", url)
+
+        def transport(method, url, headers=None, params=None, json_body=None,
+                      form_body=None, timeout=10):
+            self.assertEqual(method, "POST")
+            self.assertEqual(form_body["grant_type"], "authorization_code")
+            return 200, {"access_token": "token", "expires_at": "tomorrow"}
+
+        token = exchange_upstox_code("code", "client", "secret",
+                                     "https://app/callback", transport=transport)
+        self.assertEqual(token["access_token"], "token")
+
+    def test_upstox_read_apis_and_candles(self):
+        calls = []
+
+        def transport(method, url, headers=None, params=None, json_body=None,
+                      form_body=None, timeout=10):
+            calls.append((method, url, params))
+            if url.endswith("historical-candle/NSE_EQ%7CRELIANCE/1minute/2026-01-01"):
+                return 200, {"status": "success", "data": {"candles": []}}
+            return 200, {"status": "success", "data": []}
+
+        creds = {"access_token": "token"}
+        self.assertEqual(fetch_upstox_profile(creds, transport=transport)["status"], "success")
+        self.assertEqual(fetch_upstox_holdings(creds, transport=transport)["status"], "success")
+        self.assertEqual(fetch_upstox_positions(creds, transport=transport)["status"], "success")
+        self.assertEqual(fetch_upstox_orders(creds, transport=transport)["status"], "success")
+        candles = fetch_upstox_candles("NSE_EQ|RELIANCE", "1minute", "2026-01-01",
+                                       access_token="token", transport=transport)
+        self.assertEqual(candles["status"], "success")
+        self.assertTrue(any("historical-candle" in call[1] for call in calls))
+
 
 class TestBrokerEndpoints(unittest.TestCase):
     def setUp(self):
@@ -100,6 +138,11 @@ class TestBrokerEndpoints(unittest.TestCase):
             "/api/broker-credentials/zerodha").status_code, 200)
         self.assertFalse(self.client.get(
             "/api/broker-quote?symbol=AAPL").get_json()["configured"])
+
+    def test_upstox_status_and_missing_configuration(self):
+        status = self.client.get("/api/brokers/upstox/status").get_json()
+        self.assertFalse(status["connected"])
+        self.assertEqual(self.client.get("/api/brokers/upstox/connect").status_code, 503)
 
 
 if __name__ == "__main__":
