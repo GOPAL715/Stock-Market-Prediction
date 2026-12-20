@@ -17,11 +17,13 @@ verdict before it ships. Coding agents must read [AGENTS.md](AGENTS.md) first.
 
 ## Release v1.56
 
-Optional Postgres backend: a psycopg-based adapter with SQLite SQL/DDL
-translation, an ordered idempotent migration runner (`schema_migrations`), a
-`get_store()` factory integrated into the app, and a parity test that runs
-against Postgres only when `STOCK_TEST_DATABASE_URL` is set. SQLite remains
-the default and fully tested backend.
+Shareable strategy JSON: the stock-page backtest toolbar can export a custom
+strategy (DSL, params, config) as a versioned `strategy-v1` document and import
+one back into the form; unknown schema versions are rejected.
+
+OHLC backtest realism: margin requirement per position (with entries blocked
+when free margin is insufficient), annual borrow cost on short positions, and
+gap-through stop/take-profit fills, all exposed in the backtest toolbar.
 
 ## Release v1.55
 
@@ -244,7 +246,6 @@ price history/forecasts/backfill are shared. Passwords use PBKDF2-HMAC.
 |---|---|
 | `STOCK_SECRET_KEY` | Session signing key — **set a long random value in production** |
 | `STOCK_MARKET_MODE` | `simulated` \| `auto` \| `real` (script default: `auto`) |
-| `STOCK_DATABASE_URL` | Optional `postgres://...` URL to use the Postgres backend (requires `psycopg`); SQLite is the default |
 
 Security headers (CSP `default-src 'self'`, `nosniff`, `DENY` framing,
 same-origin referrer) are sent on every response.
