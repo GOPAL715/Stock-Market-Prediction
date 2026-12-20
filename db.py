@@ -1,9 +1,63 @@
 """SQLite persistence for the watchlist and portfolio holdings (stdlib only)."""
 
 import json
+import os
 import sqlite3
+import threading
+import time
 from contextlib import contextmanager
 from datetime import date
+
+_AUDIT_LOCK = threading.Lock()
+
+
+def _content_hash(value):
+    """SHA-256 of a before/after value (dicts serialised canonically)."""
+    import hashlib
+    if value is None:
+        return ""
+    raw = value if isinstance(value, str) else json.dumps(
+        value, sort_keys=True, default=str)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+class _SlowQueryLoggingConnection:
+    """sqlite3 connection proxy that logs slow statements by shape only.
+
+    Enabled only when STOCK_SLOW_QUERY_MS is set; parameter values are never
+    logged (observability.params_shape records Python types only).
+    """
+
+    def __init__(self, conn, threshold_ms):
+        self._conn = conn
+        self._threshold_ms = float(threshold_ms)
+
+    def _timed(self, fn, sql, *args):
+        started = time.perf_counter()
+        try:
+            return fn(sql, *args)
+        finally:
+            duration_ms = (time.perf_counter() - started) * 1000
+            if duration_ms >= self._threshold_ms:
+                try:
+                    from observability import log_slow_query
+                    params = args[0] if args else None
+                    log_slow_query(duration_ms, sql, params,
+                                   threshold_ms=self._threshold_ms)
+                except Exception:
+                    pass  # observability must never break a query
+
+    def execute(self, sql, parameters=()):
+        return self._timed(self._conn.execute, sql, parameters)
+
+    def executemany(self, sql, seq_of_parameters):
+        return self._timed(self._conn.executemany, sql, seq_of_parameters)
+
+    def executescript(self, sql_script):
+        return self._timed(self._conn.executescript, sql_script)
+
+    def __getattr__(self, name):
+        return getattr(self._conn, name)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS watchlist (
@@ -83,6 +137,47 @@ CREATE TABLE IF NOT EXISTS api_key_usage (
     used INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (key_id, day)
 );
+CREATE TABLE IF NOT EXISTS workspaces (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    owner_id INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS workspace_members (
+    workspace_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    role TEXT NOT NULL DEFAULT 'viewer',
+    joined_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (workspace_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_workspace_members_user
+    ON workspace_members (user_id);
+CREATE TABLE IF NOT EXISTS workspace_invites (
+    token TEXT PRIMARY KEY,
+    workspace_id INTEGER NOT NULL,
+    email TEXT NOT NULL DEFAULT '',
+    role TEXT NOT NULL DEFAULT 'viewer',
+    invited_by INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    expires_at TEXT,
+    accepted_at TEXT,
+    accepted_by INTEGER
+);
+CREATE TABLE IF NOT EXISTS plans (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    price_usd REAL NOT NULL DEFAULT 0,
+    max_alerts INTEGER NOT NULL DEFAULT 5,
+    max_api_keys INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS subscriptions (
+    user_id INTEGER PRIMARY KEY,
+    plan_id TEXT NOT NULL DEFAULT 'free',
+    status TEXT NOT NULL DEFAULT 'active',
+    stripe_customer_id TEXT,
+    stripe_subscription_id TEXT,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 CREATE TABLE IF NOT EXISTS watchlist_groups (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL DEFAULT 0,
@@ -114,6 +209,40 @@ CREATE TABLE IF NOT EXISTS audit_log (
     detail TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS audit_chain (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL DEFAULT 0,
+    actor TEXT NOT NULL,
+    action TEXT NOT NULL,
+    target TEXT NOT NULL DEFAULT '',
+    before_hash TEXT NOT NULL DEFAULT '',
+    after_hash TEXT NOT NULL DEFAULT '',
+    payload TEXT NOT NULL DEFAULT '{}',
+    prev_hash TEXT NOT NULL,
+    entry_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_audit_chain_user ON audit_chain (user_id, id);
+CREATE TABLE IF NOT EXISTS webhook_deliveries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL DEFAULT 0,
+    event_id TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    url TEXT NOT NULL,
+    envelope_json TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    max_attempts INTEGER NOT NULL DEFAULT 5,
+    next_attempt_at TEXT,
+    last_status INTEGER,
+    last_error TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT,
+    delivered_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_due
+    ON webhook_deliveries (status, next_attempt_at);
 CREATE TABLE IF NOT EXISTS analyst_target_state (
     user_id INTEGER NOT NULL DEFAULT 0,
     symbol TEXT NOT NULL,
@@ -286,15 +415,73 @@ CREATE TABLE IF NOT EXISTS digest_snapshots (
 );
 CREATE INDEX IF NOT EXISTS idx_digest_snapshots_user
     ON digest_snapshots (user_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_prediction_log_symbol_date
+    ON prediction_log (symbol, as_of_date, horizon_days);
+CREATE INDEX IF NOT EXISTS idx_prediction_log_user
+    ON prediction_log (user_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_paper_trades_user
+    ON paper_trades (user_id, id);
+CREATE INDEX IF NOT EXISTS idx_alerts_user_active
+    ON alerts (user_id, active);
+CREATE INDEX IF NOT EXISTS idx_audit_log_user
+    ON audit_log (user_id, id DESC);
+
+CREATE TABLE IF NOT EXISTS share_links (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    token_id TEXT UNIQUE NOT NULL,
+    user_id INTEGER NOT NULL DEFAULT 0,
+    kind TEXT NOT NULL DEFAULT 'snapshot',
+    payload_json TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    revoked INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 """
 
 
 class Store:
+    dialect = "sqlite"
+
     def __init__(self, path="stock.db"):
         self.path = str(path)
         with self._connect() as conn:
-            conn.executescript(SCHEMA)
+            self.migrate(conn)
             self._migrate_user_columns(conn)
+            self._backfill_workspaces(conn)
+
+    @staticmethod
+    def _backfill_workspaces(conn):
+        """Give every existing user (including legacy user 0) a default
+        workspace with an admin membership; idempotent."""
+        ids = [0] + [r[0] for r in conn.execute("SELECT id FROM users").fetchall()
+                     if r[0] != 0]
+        for uid in ids:
+            exists = conn.execute(
+                "SELECT 1 FROM workspace_members WHERE user_id = ?", (uid,)).fetchone()
+            if not exists:
+                cur = conn.execute(
+                    "INSERT INTO workspaces (name, owner_id) VALUES ('Personal', ?)",
+                    (uid,))
+                conn.execute(
+                    "INSERT INTO workspace_members (workspace_id, user_id, role) "
+                    "VALUES (?, ?, 'admin')", (cur.lastrowid, uid))
+
+    def migrate(self, conn):
+        """Apply SCHEMA statements in order exactly once (additive, idempotent).
+
+        ``schema_migrations`` records each applied statement number, so the
+        runner can be verified from an empty database and re-run safely.
+        """
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS schema_migrations ("
+            "version INTEGER PRIMARY KEY, "
+            "applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
+        done = {r[0] for r in conn.execute("SELECT version FROM schema_migrations")}
+        for i, stmt in enumerate(schema_statements(), start=1):
+            if i in done:
+                continue
+            conn.execute(stmt)
+            conn.execute("INSERT INTO schema_migrations (version) VALUES (?)", (i,))
 
     @staticmethod
     def _migrate_user_columns(conn):
@@ -438,7 +625,12 @@ class Store:
         conn = sqlite3.connect(self.path)
         conn.row_factory = sqlite3.Row
         try:
-            yield conn
+            threshold_ms = float(os.environ.get("STOCK_SLOW_QUERY_MS", "0") or 0)
+        except ValueError:
+            threshold_ms = 0.0
+        try:
+            yield (_SlowQueryLoggingConnection(conn, threshold_ms)
+                   if threshold_ms > 0 else conn)
             conn.commit()
         except Exception:
             conn.rollback()
@@ -824,6 +1016,168 @@ class Store:
                 "SELECT used FROM api_key_usage WHERE key_id = ? AND day = ?",
                 (int(key_id), str(day))).fetchone()
         return allowed, (row[0] if row else 0)
+    # -- workspaces & roles ----------------------------------------------------
+    def create_workspace(self, owner_id, name):
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO workspaces (name, owner_id) VALUES (?, ?)",
+                (str(name)[:80], int(owner_id or 0)))
+            ws_id = cur.lastrowid
+            conn.execute(
+                "INSERT INTO workspace_members (workspace_id, user_id, role) "
+                "VALUES (?, ?, 'admin')", (ws_id, int(owner_id or 0)))
+        return self.workspace(ws_id)
+
+    def workspace(self, ws_id):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT id, name, owner_id, created_at FROM workspaces WHERE id = ?",
+                (int(ws_id),)).fetchone()
+        return dict(row) if row else None
+
+    def workspaces_for_user(self, user_id):
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT w.id, w.name, w.owner_id, w.created_at, m.role "
+                "FROM workspaces w JOIN workspace_members m ON m.workspace_id = w.id "
+                "WHERE m.user_id = ? ORDER BY w.id", (int(user_id or 0),)).fetchall()
+        return [dict(r) for r in rows]
+
+    def workspace_member(self, ws_id, user_id):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT workspace_id, user_id, role, joined_at "
+                "FROM workspace_members WHERE workspace_id = ? AND user_id = ?",
+                (int(ws_id), int(user_id or 0))).fetchone()
+        return dict(row) if row else None
+
+    def workspace_members(self, ws_id):
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT m.user_id, u.username, m.role, m.joined_at "
+                "FROM workspace_members m LEFT JOIN users u ON u.id = m.user_id "
+                "WHERE m.workspace_id = ? ORDER BY m.user_id", (int(ws_id),)).fetchall()
+        return [dict(r) for r in rows]
+
+    def add_workspace_member(self, ws_id, user_id, role="viewer"):
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO workspace_members (workspace_id, user_id, role) "
+                "VALUES (?, ?, ?) ON CONFLICT(workspace_id, user_id) "
+                "DO UPDATE SET role = excluded.role",
+                (int(ws_id), int(user_id), str(role)))
+
+    def set_member_role(self, ws_id, user_id, role):
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE workspace_members SET role = ? WHERE workspace_id = ? AND user_id = ?",
+                (str(role), int(ws_id), int(user_id)))
+            return cur.rowcount > 0
+
+    def remove_workspace_member(self, ws_id, user_id):
+        with self._connect() as conn:
+            cur = conn.execute(
+                "DELETE FROM workspace_members WHERE workspace_id = ? AND user_id = ?",
+                (int(ws_id), int(user_id)))
+            return cur.rowcount > 0
+
+    def create_workspace_invite(self, ws_id, role="viewer", email="",
+                                invited_by=0, ttl_hours=72):
+        import secrets
+        from datetime import datetime, timedelta
+        token = secrets.token_urlsafe(24)
+        expires = (datetime.now() + timedelta(hours=int(ttl_hours))).isoformat(timespec="seconds")
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO workspace_invites (token, workspace_id, email, role, "
+                "invited_by, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (token, int(ws_id), str(email or "")[:120], str(role),
+                 int(invited_by or 0), expires))
+        return {"token": token, "workspace_id": int(ws_id), "role": str(role),
+                "email": str(email or ""), "expires_at": expires}
+
+    def workspace_invite(self, token):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT token, workspace_id, email, role, invited_by, created_at, "
+                "expires_at, accepted_at, accepted_by FROM workspace_invites "
+                "WHERE token = ?", (str(token),)).fetchone()
+        return dict(row) if row else None
+
+    def accept_workspace_invite(self, token, user_id):
+        from datetime import datetime
+        inv = self.workspace_invite(token)
+        if inv is None:
+            return None
+        if inv["accepted_at"]:
+            raise ValueError("Invite already accepted")
+        if inv["expires_at"] and inv["expires_at"] < datetime.now().isoformat(timespec="seconds"):
+            raise ValueError("Invite expired")
+        # Never downgrade an existing membership (e.g. an admin accepting an
+        # editor invite): join only if the user is not already a member.
+        existing = self.workspace_member(inv["workspace_id"], user_id)
+        if existing is None:
+            self.add_workspace_member(inv["workspace_id"], user_id, inv["role"])
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE workspace_invites SET accepted_at = ?, accepted_by = ? "
+                "WHERE token = ? AND accepted_at IS NULL",
+                (datetime.now().isoformat(timespec="seconds"), int(user_id or 0), token))
+        return self.workspace_member(inv["workspace_id"], user_id)
+
+    def default_workspace_for(self, user_id):
+        """First workspace for the user, creating a personal one if needed."""
+        rows = self.workspaces_for_user(user_id)
+        if rows:
+            return rows[0]
+        return self.create_workspace(user_id, "Personal")
+    # -- plans & subscriptions -------------------------------------------------
+    def upsert_plan(self, plan_id, name, price_usd, max_alerts, max_api_keys):
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO plans (id, name, price_usd, max_alerts, max_api_keys) "
+                "VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET "
+                "name = excluded.name, price_usd = excluded.price_usd, "
+                "max_alerts = excluded.max_alerts, max_api_keys = excluded.max_api_keys",
+                (str(plan_id), str(name), float(price_usd), int(max_alerts),
+                 int(max_api_keys)))
+
+    def get_plan(self, plan_id):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT id, name, price_usd, max_alerts, max_api_keys FROM plans "
+                "WHERE id = ?", (str(plan_id),)).fetchone()
+        return dict(row) if row else None
+
+    def get_subscription(self, user_id):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT user_id, plan_id, status, stripe_customer_id, "
+                "stripe_subscription_id, updated_at FROM subscriptions "
+                "WHERE user_id = ?", (int(user_id or 0),)).fetchone()
+        return dict(row) if row else None
+
+    def get_subscription_by_stripe(self, stripe_subscription_id):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT user_id, plan_id, status FROM subscriptions "
+                "WHERE stripe_subscription_id = ?",
+                (str(stripe_subscription_id),)).fetchone()
+        return dict(row) if row else None
+
+    def set_subscription(self, user_id, plan_id, status="active",
+                         stripe_customer_id=None, stripe_subscription_id=None):
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO subscriptions (user_id, plan_id, status, "
+                "stripe_customer_id, stripe_subscription_id) VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT(user_id) DO UPDATE SET plan_id = excluded.plan_id, "
+                "status = excluded.status, "
+                "stripe_customer_id = COALESCE(excluded.stripe_customer_id, subscriptions.stripe_customer_id), "
+                "stripe_subscription_id = COALESCE(excluded.stripe_subscription_id, subscriptions.stripe_subscription_id), "
+                "updated_at = CURRENT_TIMESTAMP",
+                (int(user_id or 0), str(plan_id), str(status),
+                 stripe_customer_id, stripe_subscription_id))
 
     def touch_api_key(self, kid):
         with self._connect() as conn:
@@ -989,11 +1343,200 @@ class Store:
                 "INSERT INTO audit_log (user_id, action, detail) VALUES (?, ?, ?)",
                 (user_id, action, detail))
 
+    # -- read-replica routing (optional; default is the primary) --------------
+    def _open_primary(self):
+        return sqlite3.connect(self.path)
+
+    def _open_replica(self, url):
+        return sqlite3.connect(url)
+
+    def configure_read_replica(self, url):
+        """Route read-only queries to ``url`` with failover to the primary."""
+        from scale import ReadReplicaRouter
+        self._read_router = ReadReplicaRouter(
+            self._open_primary, [lambda: self._open_replica(url)])
+        return self._read_router
+
+    @contextmanager
+    def read_connect(self):
+        """Connection for read-only queries (replica when configured)."""
+        router = getattr(self, "_read_router", None)
+        if router is None:
+            with self._connect() as conn:
+                yield conn
+            return
+        conn = router.for_read()
+        try:
+            yield conn
+        finally:
+            conn.close()
+
     def audit_log(self, user_id, limit=100):
-        with self._connect() as conn:
+        with self.read_connect() as conn:
             return [dict(r) for r in conn.execute(
                 "SELECT id, action, detail, created_at FROM audit_log "
                 "WHERE user_id = ? ORDER BY id DESC LIMIT ?", (user_id, limit))]
+
+    # -- hash-chained append-only audit trail ----------------------------------
+    def audit_append(self, user_id, actor, action, target="", before=None,
+                     after=None, payload=None):
+        """Append a tamper-evident entry chained over the previous hash.
+
+        Serialised by a process lock; the chain is global (one row links to
+        the previous entry regardless of user), while reads are user-scoped.
+        """
+        import hashlib
+        entry = {
+            "user_id": int(user_id or 0),
+            "actor": str(actor or "user")[:120],
+            "action": str(action or "")[:120],
+            "target": str(target or "")[:200],
+            "before_hash": _content_hash(before),
+            "after_hash": _content_hash(after),
+            "payload": json.dumps(payload or {}, sort_keys=True, default=str),
+        }
+        with _AUDIT_LOCK:
+            with self._connect() as conn:
+                row = conn.execute(
+                    "SELECT entry_hash FROM audit_chain ORDER BY id DESC LIMIT 1"
+                ).fetchone()
+                prev = row[0] if row else "0" * 64
+                body = "|".join([prev, str(entry["user_id"]), entry["actor"],
+                                 entry["action"], entry["target"],
+                                 entry["before_hash"], entry["after_hash"],
+                                 entry["payload"]])
+                entry_hash = hashlib.sha256(body.encode("utf-8")).hexdigest()
+                cur = conn.execute(
+                    "INSERT INTO audit_chain (user_id, actor, action, target, "
+                    "before_hash, after_hash, payload, prev_hash, entry_hash) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (entry["user_id"], entry["actor"], entry["action"],
+                     entry["target"], entry["before_hash"], entry["after_hash"],
+                     entry["payload"], prev, entry_hash))
+                new_id = cur.lastrowid
+        return {"id": new_id, "entry_hash": entry_hash, "prev_hash": prev}
+
+    def audit_entries(self, user_id, action=None, before_id=None, limit=50):
+        """User-scoped page of audit entries (newest first) + next cursor."""
+        limit = max(1, min(200, int(limit)))
+        sql = ("SELECT id, actor, action, target, before_hash, after_hash, "
+               "payload, prev_hash, entry_hash, created_at FROM audit_chain "
+               "WHERE user_id = ?")
+        params = [int(user_id or 0)]
+        if action:
+            sql += " AND action = ?"
+            params.append(str(action))
+        if before_id:
+            sql += " AND id < ?"
+            params.append(int(before_id))
+        sql += " ORDER BY id DESC LIMIT ?"
+        params.append(limit + 1)
+        with self._connect() as conn:
+            rows = [dict(r) for r in conn.execute(sql, params)]
+        for r in rows:
+            try:
+                r["payload"] = json.loads(r["payload"])
+            except (TypeError, ValueError):
+                pass
+        return {"entries": rows[:limit],
+                "next_before_id": rows[limit - 1]["id"] if len(rows) > limit else None}
+
+    def verify_audit_chain(self):
+        """Verify the whole chain. Returns (ok, first_bad_id_or_None)."""
+        import hashlib
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id, user_id, actor, action, target, before_hash, "
+                "after_hash, payload, prev_hash, entry_hash FROM audit_chain "
+                "ORDER BY id ASC").fetchall()
+        expected_prev = "0" * 64
+        for row in rows:
+            if row["prev_hash"] != expected_prev:
+                return False, row["id"]
+            body = "|".join([row["prev_hash"], str(row["user_id"]), row["actor"],
+                             row["action"], row["target"], row["before_hash"],
+                             row["after_hash"], row["payload"]])
+            if hashlib.sha256(body.encode("utf-8")).hexdigest() != row["entry_hash"]:
+                return False, row["id"]
+            expected_prev = row["entry_hash"]
+        return True, None
+    # -- outbound webhook deliveries -------------------------------------------
+    _WEBHOOK_FIELDS = {"status", "attempts", "max_attempts", "next_attempt_at",
+                       "last_status", "last_error", "updated_at", "delivered_at"}
+
+    def _webhook_row(self, row):
+        out = dict(row)
+        try:
+            out["envelope"] = json.loads(out.pop("envelope_json"))
+        except (TypeError, ValueError):
+            out["envelope"] = {}
+        try:
+            out["payload"] = json.loads(out.pop("payload_json"))
+        except (TypeError, ValueError):
+            out["payload"] = {}
+        return out
+
+    def create_webhook_delivery(self, user_id, event_id, event_type, url,
+                                envelope, payload, max_attempts=5):
+        from datetime import datetime
+        now = datetime.now().isoformat(timespec="seconds")
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO webhook_deliveries (user_id, event_id, event_type, url, "
+                "envelope_json, payload_json, status, attempts, max_attempts, "
+                "next_attempt_at, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?)",
+                (int(user_id or 0), str(event_id), str(event_type), str(url),
+                 json.dumps(envelope), json.dumps(payload), int(max_attempts),
+                 now, now, now))
+            delivery_id = cur.lastrowid
+        return self.webhook_delivery(delivery_id)
+
+    def webhook_delivery(self, delivery_id):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM webhook_deliveries WHERE id = ?",
+                (int(delivery_id),)).fetchone()
+        return self._webhook_row(row) if row else None
+
+    def update_webhook_delivery(self, delivery_id, **fields):
+        allowed = {k: v for k, v in fields.items()
+                   if k in self._WEBHOOK_FIELDS}
+        if not allowed:
+            return False
+        cols = ", ".join(f"{k} = ?" for k in allowed)  # whitelisted names only
+        with self._connect() as conn:
+            cur = conn.execute(
+                f"UPDATE webhook_deliveries SET {cols} WHERE id = ?",
+                (*allowed.values(), int(delivery_id)))
+            return cur.rowcount > 0
+
+    def due_webhook_deliveries(self, now_iso, limit=100):
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM webhook_deliveries WHERE status = 'pending' "
+                "AND (next_attempt_at IS NULL OR next_attempt_at <= ?) "
+                "ORDER BY next_attempt_at, id LIMIT ?",
+                (str(now_iso), int(limit))).fetchall()
+        return [self._webhook_row(r) for r in rows]
+
+    def reset_webhook_delivery(self, delivery_id, next_attempt_at=None):
+        from datetime import datetime
+        now = datetime.now().isoformat(timespec="seconds")
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE webhook_deliveries SET status = 'pending', attempts = 0, "
+                "next_attempt_at = ?, last_error = '', updated_at = ? WHERE id = ?",
+                (next_attempt_at or now, now, int(delivery_id)))
+            return cur.rowcount > 0
+
+    def list_webhook_deliveries(self, user_id, limit=50):
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM webhook_deliveries WHERE user_id = ? "
+                "ORDER BY id DESC LIMIT ?",
+                (int(user_id or 0), int(limit))).fetchall()
+        return [self._webhook_row(r) for r in rows]
 
     # -- alert templates ---------------------------------------------------------
     def templates(self, user_id):
@@ -1547,3 +2090,208 @@ class Store:
             conn.execute(
                 "UPDATE alerts SET active = 1, triggered_at = NULL, "
                 "triggered_price = NULL WHERE id = ?", (alert_id,))
+
+    def create_share_link(self, token_id, user_id, kind, payload, expires_at):
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO share_links (token_id, user_id, kind, payload_json, expires_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (token_id, int(user_id or 0), str(kind or "snapshot"),
+                 json.dumps(payload), str(expires_at)),
+            )
+
+    def get_share_link(self, token_id):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT token_id, kind, payload_json, expires_at, revoked, created_at "
+                "FROM share_links WHERE token_id = ?", (token_id,)
+            ).fetchone()
+        if not row:
+            return None
+        return {
+            "token_id": row[0],
+            "kind": row[1],
+            "payload": json.loads(row[2]),
+            "expires_at": row[3],
+            "revoked": bool(row[4]),
+            "created_at": row[5],
+        }
+
+    def list_share_links(self, user_id, limit=50):
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT token_id, kind, expires_at, revoked, created_at FROM share_links "
+                "WHERE user_id = ? ORDER BY created_at DESC LIMIT ?",
+                (int(user_id or 0), int(limit)),
+            ).fetchall()
+        return [{"token_id": r[0], "kind": r[1], "expires_at": r[2],
+                 "revoked": bool(r[3]), "created_at": r[4]} for r in rows]
+
+    def revoke_share_link(self, token_id, user_id=None):
+        with self._connect() as conn:
+            if user_id is not None:
+                cur = conn.execute(
+                    "UPDATE share_links SET revoked = 1 WHERE token_id = ? AND user_id = ?",
+                    (token_id, int(user_id)),
+                )
+            else:
+                cur = conn.execute(
+                    "UPDATE share_links SET revoked = 1 WHERE token_id = ?",
+                    (token_id,),
+                )
+            return cur.rowcount > 0
+
+_POSTGRES_PREFIXES = ("postgres://", "postgresql://")
+
+
+def is_postgres_url(url):
+    return str(url or "").strip().startswith(_POSTGRES_PREFIXES)
+
+
+def schema_statements(schema=SCHEMA):
+    """Ordered individual DDL statements (used by the migration runner)."""
+    return [s.strip() for s in str(schema).split(";") if s.strip()]
+
+
+def _rewrite_insert_variants(sql):
+    import re
+    m = re.match(r"\s*INSERT\s+OR\s+REPLACE\s+INTO\s+(\w+)\s*\(([^)]+)\)", sql, re.I)
+    if m:
+        table, cols = m.group(1), [c.strip() for c in m.group(2).split(",")]
+        head = f"INSERT INTO {table} ({', '.join(cols)})"
+        rest = sql[m.end():]
+        updates = ", ".join(f"{c} = excluded.{c}" for c in cols[1:])
+        conflict = (f" ON CONFLICT DO UPDATE SET {updates}" if updates
+                    else " ON CONFLICT DO NOTHING")
+        return head + rest + conflict
+    m = re.match(r"\s*INSERT\s+OR\s+IGNORE\s+INTO\s+(\w+)\s*\(([^)]+)\)", sql, re.I)
+    if m:
+        table, cols = m.group(1), [c.strip() for c in m.group(2).split(",")]
+        return (f"INSERT INTO {table} ({', '.join(cols)})" + sql[m.end():]
+                + " ON CONFLICT DO NOTHING")
+    return sql
+
+
+def adapt_sql_for_postgres(sql):
+    """Translate SQLite SQL and qmark placeholders for Postgres/psycopg."""
+    out = _rewrite_insert_variants(str(sql))
+    out = out.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "SERIAL PRIMARY KEY")
+    out = out.replace("AUTOINCREMENT", "")
+    out = out.replace("?", "%s")
+    return out
+
+
+class _PgRow(dict):
+    """sqlite3.Row-like access: supports row[0] and row["name"]."""
+
+    def __init__(self, columns, values):
+        super().__init__(zip(columns, values))
+        self._values = tuple(values)
+
+    def __getitem__(self, key):
+        return self._values[key] if isinstance(key, int) else dict.__getitem__(self, key)
+
+
+class _PgCursor:
+    def __init__(self, cur):
+        self._cur = cur
+        self._columns = [c[0] for c in (getattr(cur, "description", None) or [])]
+
+    def _wrap(self, row):
+        return None if row is None else _PgRow(self._columns, row)
+
+    def fetchone(self):
+        return self._wrap(self._cur.fetchone())
+
+    def fetchall(self):
+        return [self._wrap(r) for r in self._cur.fetchall()]
+
+    def __iter__(self):
+        return (self._wrap(r) for r in self._cur)
+
+    @property
+    def rowcount(self):
+        return self._cur.rowcount
+
+    @property
+    def lastrowid(self):
+        # psycopg has no lastrowid; use INSERT ... RETURNING id in the SQL.
+        return getattr(self._cur, "lastrowid", None)
+
+
+class _PgConnection:
+    """sqlite3.Connection-compatible facade over a psycopg connection."""
+
+    def __init__(self, conn):
+        self._conn = conn
+
+    def execute(self, sql, params=()):
+        cur = self._conn.cursor()
+        cur.execute(adapt_sql_for_postgres(sql), params or ())
+        return _PgCursor(cur)
+
+    def executemany(self, sql, seq):
+        cur = self._conn.cursor()
+        cur.executemany(adapt_sql_for_postgres(sql), seq)
+        return _PgCursor(cur)
+
+    def executescript(self, script):
+        cur = self._conn.cursor()
+        for stmt in schema_statements(script):
+            cur.execute(adapt_sql_for_postgres(stmt))
+        return _PgCursor(cur)
+
+    def commit(self):
+        self._conn.commit()
+
+    def rollback(self):
+        self._conn.rollback()
+
+    def close(self):
+        self._conn.close()
+
+
+class PostgresStore(Store):
+    """Optional Postgres backend (psycopg v3 imported lazily).
+
+    Same public API as Store, with qmark placeholders and SQLite DDL
+    translated on the way in. SQLite remains the default and fully tested
+    backend; enable Postgres with STOCK_DATABASE_URL. psycopg has no
+    ``lastrowid``, so methods relying on it need ``RETURNING id``.
+    """
+    dialect = "postgres"
+
+    def __init__(self, dsn):
+        global psycopg
+        try:
+            import psycopg as _psycopg
+            psycopg = _psycopg
+        except ImportError as exc:
+            raise RuntimeError(
+                "STOCK_DATABASE_URL points at Postgres but 'psycopg' is not "
+                "installed. Install with: pip install 'psycopg[binary]'") from exc
+        self.dsn = str(dsn)
+        self.path = self.dsn
+        with self._connect() as conn:
+            self.migrate(conn)
+
+    @contextmanager
+    def _connect(self):
+        conn = _PgConnection(psycopg.connect(self.dsn))
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+
+def get_store(path=None):
+    """Factory: Postgres when STOCK_DATABASE_URL is a postgres URL, else SQLite."""
+    import os
+    url = os.environ.get("STOCK_DATABASE_URL", "").strip()
+    if is_postgres_url(url):
+        return PostgresStore(url)
+    return Store(path or os.environ.get("STOCK_DB_PATH", "stock.db"))

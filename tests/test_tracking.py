@@ -256,5 +256,46 @@ class TestAccuracyApi(unittest.TestCase):
         self.assertEqual(self.client.get("/accuracy").status_code, 200)
 
 
+from tracking import paper_portfolio_risk
+
+
+class PortfolioRiskTests(unittest.TestCase):
+    def test_empty_portfolio_graceful(self):
+        tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        tmp.close()
+        store = Store(tmp.name)
+        market = MarketEngine(mode="simulated")
+        res = paper_portfolio_risk(market, store)
+        self.assertEqual(res["positions"], [])
+        self.assertIsNone(res["var_1d_hist_pct"])
+        self.assertEqual(res["correlation_matrix"], {})
+
+    def test_var_coverage_correlation_and_self_beta(self):
+        tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        tmp.close()
+        app = create_app(db_path=tmp.name, market=MarketEngine(mode="simulated"),
+                         start_live=False, auth_required=False)
+        client = app.test_client()
+        r1 = client.post("/api/paper-trades", json={"symbol": "SPY", "side": "buy", "qty": 10, "price": 100})
+        self.assertIn(r1.status_code, (200, 201), r1.get_json())
+        r2 = client.post("/api/paper-trades", json={"symbol": "AAPL", "side": "buy", "qty": 5, "price": 100})
+        self.assertIn(r2.status_code, (200, 201), r2.get_json())
+        legacy = client.get("/api/portfolio/risk")
+        self.assertEqual(legacy.status_code, 200, legacy.data[:200])
+        self.assertIn("by_currency", legacy.get_json())
+        resp = client.get("/api/paper-trades/risk?confidence=0.95")
+        self.assertEqual(resp.status_code, 200)
+        res = resp.get_json()
+        self.assertIn("SPY", res["betas"], res)
+        self.assertAlmostEqual(res["betas"]["SPY"], 1.0, places=2)
+        corr = res["correlation_matrix"]
+        self.assertEqual(corr["AAPL"]["AAPL"], 1.0)
+        self.assertEqual(corr["SPY"]["SPY"], 1.0)
+        self.assertEqual(corr["AAPL"]["SPY"], corr["SPY"]["AAPL"])
+        # VaR coverage within 5pts of 95%
+        self.assertIsNotNone(res["var_coverage_pct"])
+        self.assertLessEqual(abs(res["var_coverage_pct"] - 95.0), 5.0)
+
+
 if __name__ == "__main__":
     unittest.main()

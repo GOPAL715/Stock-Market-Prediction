@@ -49,5 +49,22 @@ Keys are shown once at creation — store them safely.</p>
   <thead><tr><th>Action</th><th>Detail</th><th>When</th></tr></thead>
   <tbody id="auditRows"><tr><td colspan="3">Loading…</td></tr></tbody>
 </table>
+
+<h2>Workspaces</h2>
+<p class="muted">Share data with teammates using viewer, editor or admin roles.</p>
+<div class="toolbar">
+  <input id="wsName" placeholder="New workspace name">
+  <button type="button" id="wsCreate">Create</button>
+  <button type="button" id="wsRefresh">Refresh</button>
+  <span id="wsMsg" class="muted"></span>
+</div>
+<table class="stocks">
+  <thead><tr><th>Workspace</th><th>Your role</th><th>Members</th><th></th></tr></thead>
+  <tbody id="wsRows"></tbody>
+</table>
+<div class="toolbar">
+  <input id="wsInviteToken" placeholder="Invite token">
+  <button type="button" id="wsAccept">Accept invite</button>
+</div>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='js/account.js') }}"></script>{% endblock %}
