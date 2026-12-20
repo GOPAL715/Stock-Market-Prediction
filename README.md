@@ -15,6 +15,15 @@ Claim an issue by commenting "I am working on this"; the `claim` workflow
 assigns you. Every model change requires an A/B experiment with a recorded
 verdict before it ships. Coding agents must read [AGENTS.md](AGENTS.md) first.
 
+## Release v1.56
+
+Grounded forecast narratives: `/api/stocks/<symbol>/narrative` explains a
+forecast from a facts payload (forecast, drivers, fundamentals, risk). A local
+LLM is opt-in only (`STOCK_LLM_NARRATIVES=1`, Ollama-style `STOCK_LLM_URL`);
+every numeric token is validated against the facts, and the deterministic
+template is used when the flag is off or validation fails. Off by default, no
+network calls otherwise.
+
 ## Release v1.55
 
 v1.55 adds parameterised custom strategies: shorthand indicators with defaults

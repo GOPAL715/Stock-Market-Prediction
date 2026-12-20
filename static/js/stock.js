@@ -979,6 +979,18 @@ async function loadNews() {
   } catch { panel.innerHTML = `<p class="muted">News unavailable.</p>`; }
 }
 
+async function loadNarrative() {
+  const panel = document.querySelector("#narrativePanel");
+  if (!panel) return;
+  try {
+    const d = await (await fetch(`/api/stocks/${symbol}/narrative`)).json();
+    if (d.error) { panel.innerHTML = `<p class="muted">${d.error}</p>`; return; }
+    const badge = d.llm_enabled ? (d.grounded ? "local LLM (grounded)" : "local LLM (fallback)")
+      : "template (LLM off)";
+    panel.innerHTML = `<p>${d.narrative}</p><p class="muted">Source: ${badge}${d.fallback_reason ? ` &middot; ${d.fallback_reason}` : ""}</p>`;
+  } catch { panel.innerHTML = `<p class="muted">Narrative unavailable.</p>`; }
+}
+
 async function loadPeers() {
   const panel = document.querySelector("#peersPanel");
   try {
@@ -1431,5 +1443,5 @@ async function loadEarnEvents() {
   } catch { /* best-effort */ }
 }
 
-Promise.all([loadQuote(), loadPrediction()]).then(() => Promise.all([loadChart(), loadFundamentals(), loadBacktest(), loadNews(), loadPeers(), loadPredHistory(), loadSavedBacktests(), loadOptionsChain(), loadEarnEvents(), loadModelAcc(), loadIvHistory(), loadFinancials(), loadCorpActions(), loadInsiderHolders(), loadBrokerQuote()]));
+Promise.all([loadQuote(), loadPrediction()]).then(() => Promise.all([loadChart(), loadFundamentals(), loadBacktest(), loadNews(), loadPeers(), loadNarrative(), loadPredHistory(), loadSavedBacktests(), loadOptionsChain(), loadEarnEvents(), loadModelAcc(), loadIvHistory(), loadFinancials(), loadCorpActions(), loadInsiderHolders(), loadBrokerQuote()]));
 setInterval(loadQuote, 5000);
