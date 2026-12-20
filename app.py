@@ -59,7 +59,8 @@ from fundamentals import (FundamentalsCache, fetch_dividends as _fetch_dividends
                           fetch_insider_transactions as _fetch_insider_yahoo,
                           fetch_institutional_holders as _fetch_holders_yahoo,
                           fetch_options_summary as _fetch_options_yahoo,
-                          options_analytics)
+                          options_analytics,
+                          fetch_segments, peer_comparison)
 from narratives import (build_facts, generate_narrative_result,
                         is_llm_enabled, local_model_adapter)
 from market import MarketEngine
@@ -244,6 +245,7 @@ def create_app(db_path=None, market=None, start_live=True,
     fundamentals_cache = FundamentalsCache(db_path)
     fund_data = fundamentals_cache.load_all()
     app.config["FUNDAMENTALS"] = fund_data
+    app.config["SEGMENTS_FETCHER"] = fetch_segments
     app.config["LLM_NARRATIVES_ENABLED"] = is_llm_enabled()
     app.config["NARRATIVE_ADAPTER"] = local_model_adapter
     earnings_data = fundamentals_cache.load_all_earnings()
@@ -4878,6 +4880,50 @@ def create_app(db_path=None, market=None, start_live=True,
         _peer_cache[sym] = (time.time() + 300, payload)
         return jsonify(payload)
 
+    @app.get("/api/stocks/<symbol>/peer-comparison")
+    def api_peer_comparison(symbol):
+        sym = symbol.upper()
+        if not market.has(sym):
+            return jsonify(error="Unknown symbol"), 404
+        try:
+            limit = int(request.args.get("limit", 5))
+        except (TypeError, ValueError):
+            return jsonify(error="limit must be an integer"), 400
+        if not 1 <= limit <= 20:
+            return jsonify(error="limit must be between 1 and 20"), 400
+        meta = {}
+        for s in market.symbols():
+            q = market.get(s) or {}
+            meta[s] = {"sector": q.get("sector"), "country": q.get("country"),
+                       "market_cap": (fund_data.get(s) or {}).get("market_cap")}
+        return jsonify(peer_comparison(sym, meta, fund_data, limit=limit))
+
+    @app.get("/api/stocks/<symbol>/segments")
+    def api_stock_segments(symbol):
+        sym = symbol.upper()
+        quote = market.get(sym)
+        if not quote:
+            return jsonify(error="Unknown symbol"), 404
+        cached = fundamentals_cache.segments(sym)
+        if cached is not None:
+            return jsonify(symbol=sym, **cached, cached=True)
+        if request.args.get("refresh") not in ("1", "true", "yes"):
+            return jsonify(symbol=sym, segments=[], fetched_at=None, cached=False,
+                           message="No cached segment data; pass refresh=1 to fetch.")
+        fetcher = app.config.get("SEGMENTS_FETCHER")
+        if fetcher is None:
+            return jsonify(error="Segment fetching is not configured"), 502
+        try:
+            fetched = fetcher({sym: quote["currency"]})
+        except Exception:
+            return jsonify(error="Segment data unavailable from provider"), 502
+        rows = (fetched or {}).get(sym) or []
+        if not rows:
+            return jsonify(symbol=sym, segments=[], fetched_at=None, cached=False,
+                           message="Provider has no segment breakdown for this symbol.")
+        saved = fundamentals_cache.save_segments(sym, rows)
+        return jsonify(symbol=sym, **saved, cached=False)
+
     # -- API: self-hosted docs -------------------------------------------------------------
     ENDPOINTS = [
         ("Market", "GET", "/api/health", "Mode, real/simulated/cached symbol counts"),
@@ -5052,6 +5098,8 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Screener", "GET/POST", "/api/screener/presets", "List / save named screener presets"),
         ("Screener", "DELETE", "/api/screener/presets/<int:preset_id>", "Delete preset"),
         ("Market", "GET", "/api/stocks/<symbol>/correlated-peers", "Most-correlated peers"),
+        ("Fundamentals", "GET", "/api/stocks/<symbol>/peer-comparison?limit=", "Sector + market-cap-band peer comparison"),
+        ("Fundamentals", "GET", "/api/stocks/<symbol>/segments?refresh=", "Cached segment revenue breakdown (24h TTL)"),
         ("Market", "GET", "/api/docs.json", "This endpoint inventory as JSON"),
         ("Account", "GET", "/api/export", "Download all your data as JSON"),
         ("Account", "POST", "/api/import", "Import exported JSON (invalid entries skipped)"),
