@@ -2071,3 +2071,257 @@ def breadth_advance_decline(market, symbols=None):
         "pct_above_sma50": round(above50 / n_valid * 100.0, 1) if n_valid else 0.0,
         "pct_above_sma200": round(above200 / n_valid * 100.0, 1) if n_valid else 0.0,
     }
+
+
+# Named stress scenarios. Each is deterministic and documented: the market
+# shock is propagated through each position's beta (scaled per scenario) plus a
+# sector tilt. They are illustrative risk exercises, not forecasts.
+STRESS_SCENARIOS = {
+    "index_gap": {
+        "label": "Index gap down (-5%)",
+        "market_shock_pct": -5.0,
+        "beta_scale": 1.0,
+        "sector_tilt": {},
+        "rationale": "A one-day index gap is close to a pure beta move; "
+                     "this is the baseline scenario.",
+    },
+    "rate_shock": {
+        "label": "Rate shock (+100bp)",
+        "market_shock_pct": -4.0,
+        "beta_scale": 1.0,
+        "sector_tilt": {"Finance": -3.0, "Technology": -2.0,
+                        "Real Estate": -4.0, "Consumer": -1.5},
+        "rationale": "Higher discount rates compress multiples; long-duration "
+                     "growth and rate-sensitive sectors fall most.",
+    },
+    "vol_spike": {
+        "label": "Volatility spike (VIX +10)",
+        "market_shock_pct": -6.0,
+        "beta_scale": 1.25,
+        "sector_tilt": {"Technology": -1.0, "Finance": -1.0},
+        "rationale": "Risk-off de-risking hits high-beta names hardest, so "
+                     "betas are amplified and cyclical sectors underperform.",
+    },
+    "sector_rotation": {
+        "label": "Sector rotation (growth to defensives)",
+        "market_shock_pct": 0.0,
+        "beta_scale": 1.0,
+        "sector_tilt": {"Technology": -6.0, "Consumer": 2.0, "Finance": -1.0,
+                        "Energy": 2.0, "Healthcare": 2.0},
+        "rationale": "Money rotates out of high-multiple growth into "
+                     "defensives with the index roughly flat.",
+    },
+}
+
+
+def beta_vs_benchmark(engine, symbol, benchmark=None, lookback=252):
+    """Beta of ``symbol`` vs its country benchmark (SPY / NIFTY) from daily
+    returns; defaults to 1.0 when there is not enough overlapping history."""
+    q = engine.get(symbol)
+    if not q:
+        return 1.0
+    bench = benchmark or ("NIFTY" if q.get("country") == "IN" else "SPY")
+    a = dict((engine.dated_closes(symbol) or [])[-lookback:])
+    b = dict((engine.dated_closes(bench) or [])[-lookback:])
+    common = sorted(set(a) & set(b))
+    if len(common) < 31:
+        return 1.0
+    ra = [a[common[i]] / a[common[i - 1]] - 1 for i in range(1, len(common))]
+    rb = [b[common[i]] / b[common[i - 1]] - 1 for i in range(1, len(common))]
+    mb = sum(rb) / len(rb)
+    var = sum((x - mb) ** 2 for x in rb)
+    if not var:
+        return 1.0
+    ma = sum(ra) / len(ra)
+    return round(sum((x - mb) * (y - ma) for x, y in zip(rb, ra)) / var, 3)
+
+
+def stress_test_portfolio(positions, market_shock_pct=None, betas=None,
+                          scenario=None, scenarios=None):
+    """Reproducible beta/sector stress test over portfolio positions.
+
+    Without ``scenario`` this is the original beta-shock helper. With a
+    scenario key it applies that scenario's market shock, beta amplifier and
+    sector tilt (see STRESS_SCENARIOS). Returns per-position P&L, totals and
+    the worst position; empty portfolios return zeros rather than errors.
+    """
+    betas = betas or {}
+    scenarios = scenarios or STRESS_SCENARIOS
+    if scenario is not None:
+        spec = scenarios.get(scenario)
+        if spec is None:
+            raise ValueError(f"unknown scenario: {scenario}")
+        shock = float(spec.get("market_shock_pct", 0.0))
+        beta_scale = float(spec.get("beta_scale", 1.0))
+        sector_tilt = spec.get("sector_tilt") or {}
+        label, rationale = spec.get("label"), spec.get("rationale")
+    else:
+        shock = float(market_shock_pct or 0.0)
+        beta_scale, sector_tilt = 1.0, {}
+        label = rationale = None
+    total_before = sum(abs(float(p.get("market_value") or 0.0)) for p in positions)
+    stressed = []
+    total_after = 0.0
+    for p in positions:
+        sym = p["symbol"]
+        mv = abs(float(p.get("market_value") or 0.0))
+        beta = float(betas.get(sym, 1.0))
+        tilt = float(sector_tilt.get(p.get("sector") or "", 0.0))
+        impact_pct = round(shock * beta * beta_scale + tilt, 2)
+        after = round(mv * (1.0 + impact_pct / 100.0), 2)
+        total_after += after
+        stressed.append({"symbol": sym, "sector": p.get("sector"),
+                         "beta": round(beta, 3), "impact_pct": impact_pct,
+                         "before_value": round(mv, 2), "after_value": after,
+                         "pnl": round(after - mv, 2)})
+    worst = min(stressed, key=lambda r: r["pnl"]) if stressed else None
+    return {
+        "scenario": ({"key": scenario, "label": label, "rationale": rationale}
+                     if scenario is not None else None),
+        "market_shock_pct": shock,
+        "total_before": round(total_before, 2),
+        "total_after": round(total_after, 2),
+        "total_pnl": round(total_after - total_before, 2),
+        "portfolio_impact_pct": round((total_after / total_before - 1.0) * 100.0, 2) if total_before > 0 else 0.0,
+        "worst_position": worst,
+        "positions": stressed,
+    }
+
+
+def paper_portfolio_risk(market, store, user_id=None, confidence=0.95,
+                         concentration_threshold=0.25):
+    """Compute portfolio VaR (historical & parametric), correlation matrix,
+    beta vs benchmark (SPY / ^NSEI), VaR backtest coverage, and concentration warnings."""
+    import math as _math
+
+    trades = store.list_paper_trades(user_id=user_id) if hasattr(store, "list_paper_trades") else store.paper_trades(user_id=user_id)
+    quotes = {t["symbol"]: market.get(t["symbol"]) for t in trades if market.get(t["symbol"])}
+    summary = paper_summary(trades, quotes)
+    positions = []
+    for p in (summary.get("positions") or []):
+        qty = float(p.get("qty") or 0.0)
+        px = float(p.get("current_price") or 0.0)
+        mv = abs(qty) * px
+        if mv > 0:
+            p = dict(p, market_value=round(mv, 2))
+            positions.append(p)
+    total_mv = sum(float(p["market_value"]) for p in positions)
+    if not positions or total_mv <= 0:
+        return {
+            "confidence": confidence,
+            "positions": [],
+            "var_1d_hist_pct": None,
+            "var_10d_hist_pct": None,
+            "var_1d_param_pct": None,
+            "var_10d_param_pct": None,
+            "var_coverage_pct": None,
+            "correlation_matrix": {},
+            "betas": {},
+            "concentration_warnings": [],
+        }
+
+    weights = {p["symbol"]: float(p["market_value"]) / total_mv for p in positions}
+    warnings = [
+        {"symbol": s, "weight_pct": round(w * 100, 1)}
+        for s, w in weights.items() if w > concentration_threshold
+    ]
+
+    # Build aligned daily log returns
+    ret_by_sym = {}
+    for sym in weights:
+        dated = market.dated_closes(sym) or []
+        if len(dated) >= 2:
+            ret_by_sym[sym] = {
+                dated[i][0]: _math.log(dated[i][1] / dated[i - 1][1])
+                for i in range(1, len(dated)) if dated[i - 1][1] > 0 and dated[i][1] > 0
+            }
+    common_dates = sorted(set.intersection(*(set(d.keys()) for d in ret_by_sym.values()))) if ret_by_sym else []
+    if len(common_dates) < 20:
+        return {
+            "confidence": confidence,
+            "positions": [{"symbol": s, "weight_pct": round(w * 100, 1)} for s, w in weights.items()],
+            "var_1d_hist_pct": None,
+            "var_10d_hist_pct": None,
+            "var_1d_param_pct": None,
+            "var_10d_param_pct": None,
+            "var_coverage_pct": None,
+            "correlation_matrix": {s: {s: 1.0} for s in weights},
+            "betas": {},
+            "concentration_warnings": warnings,
+        }
+
+    syms = sorted(weights.keys())
+    port_rets = [
+        sum(weights[s] * ret_by_sym[s][d] for s in syms)
+        for d in common_dates
+    ]
+    losses = sorted(-r * 100 for r in port_rets)
+    idx = min(len(losses) - 1, max(0, int(_math.ceil(confidence * len(losses))) - 1))
+    var_1d_hist = round(max(0.0, losses[idx]), 2)
+    var_10d_hist = round(var_1d_hist * _math.sqrt(10), 2)
+
+    mu_p = sum(port_rets) / len(port_rets)
+    std_p = _math.sqrt(sum((r - mu_p) ** 2 for r in port_rets) / len(port_rets))
+    z = 2.3263 if confidence >= 0.99 else 1.6449
+    var_1d_param = round(max(0.0, (z * std_p - mu_p) * 100), 2)
+    var_10d_param = round(var_1d_param * _math.sqrt(10), 2)
+
+    covered = sum(1 for r in port_rets if (-r * 100) <= var_1d_hist + 1e-9)
+    coverage_pct = round(covered / len(port_rets) * 100, 1)
+
+    # Correlation matrix
+    corr = {s: {} for s in syms}
+    stats = {}
+    for s in syms:
+        xs = [ret_by_sym[s][d] for d in common_dates]
+        mx = sum(xs) / len(xs)
+        sd = _math.sqrt(sum((x - mx) ** 2 for x in xs) / len(xs))
+        stats[s] = (xs, mx, sd)
+    for s1 in syms:
+        for s2 in syms:
+            if s1 == s2:
+                corr[s1][s2] = 1.0
+            else:
+                x1, m1, sd1 = stats[s1]
+                x2, m2, sd2 = stats[s2]
+                if sd1 > 0 and sd2 > 0:
+                    cov = sum((a - m1) * (b - m2) for a, b in zip(x1, x2)) / len(x1)
+                    corr[s1][s2] = round(max(-1.0, min(1.0, cov / (sd1 * sd2))), 3)
+                else:
+                    corr[s1][s2] = 0.0
+
+    # Beta vs benchmark (SPY / ^NSEI)
+    betas = {}
+    bench_cache = {}
+    for s in syms:
+        meta = market.get(s) or {}
+        b_sym = "^NSEI" if meta.get("country") == "IN" else "SPY"
+        if b_sym not in bench_cache:
+            bd = market.dated_closes(b_sym) or []
+            bench_cache[b_sym] = {
+                bd[i][0]: _math.log(bd[i][1] / bd[i - 1][1])
+                for i in range(1, len(bd)) if bd[i - 1][1] > 0 and bd[i][1] > 0
+            } if len(bd) >= 2 else {}
+        brets = bench_cache[b_sym]
+        bdates = [d for d in common_dates if d in brets]
+        if len(bdates) >= 20:
+            xs = [ret_by_sym[s][d] for d in bdates]
+            ys = [brets[d] for d in bdates]
+            mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
+            vy = sum((y - my) ** 2 for y in ys) / len(ys)
+            if vy > 0:
+                cov = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / len(xs)
+                betas[s] = round(cov / vy, 2)
+
+    return {
+        "confidence": confidence,
+        "positions": [{"symbol": s, "weight_pct": round(weights[s] * 100, 1)} for s in syms],
+        "var_1d_hist_pct": var_1d_hist,
+        "var_10d_hist_pct": var_10d_hist,
+        "var_1d_param_pct": var_1d_param,
+        "var_10d_param_pct": var_10d_param,
+        "var_coverage_pct": coverage_pct,
+        "correlation_matrix": corr,
+        "betas": betas,
+        "concentration_warnings": warnings,
+    }
