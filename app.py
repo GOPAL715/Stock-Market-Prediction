@@ -58,6 +58,7 @@ from fundamentals import (FundamentalsCache, fetch_dividends as _fetch_dividends
                           fetch_institutional_holders as _fetch_holders_yahoo,
                           fetch_options_summary as _fetch_options_yahoo)
 from market import MarketEngine
+from workspaces import ROLES, role_allows
 from realdata import INDEX_OPTIONS
 import prediction as _prediction_mod
 from planner import required_sip, sip_projection
@@ -4186,6 +4187,104 @@ def create_app(db_path=None, market=None, start_live=True,
         audit("api_key_revoked", str(kid))
         return jsonify(id=kid, removed=True)
 
+    # -- API: workspaces & roles (5.5) ---------------------------------------
+    def _workspace_guard(ws_id, action="read"):
+        """(workspace, member, error_response). Non-members get 404, never 403,
+        so workspace existence is not leaked across tenants."""
+        ws = store.workspace(ws_id)
+        if ws is None:
+            return None, None, (jsonify(error="Workspace not found"), 404)
+        member = store.workspace_member(ws_id, current_user_id())
+        if member is None:
+            return ws, None, (jsonify(error="Workspace not found"), 404)
+        if not role_allows(member["role"], action):
+            return ws, member, (jsonify(error="Insufficient workspace role",
+                                        code="forbidden", role=member["role"],
+                                        required=action), 403)
+        return ws, member, None
+
+    @app.get("/api/workspaces")
+    def api_workspaces():
+        return jsonify(workspaces=store.workspaces_for_user(current_user_id()))
+
+    @app.post("/api/workspaces")
+    def api_workspace_create():
+        data = request.get_json(silent=True) or {}
+        name = str(data.get("name") or "").strip()[:80]
+        if not name:
+            return jsonify(error="name is required"), 400
+        ws = store.create_workspace(current_user_id(), name)
+        audit("workspace_created", f"{name} ws={ws['id']}")
+        return jsonify(workspace=ws, role="admin"), 201
+
+    @app.get("/api/workspaces/<int:ws_id>")
+    def api_workspace_detail(ws_id):
+        ws, member, err = _workspace_guard(ws_id)
+        if err:
+            return err
+        return jsonify(workspace=ws, role=member["role"],
+                       members=store.workspace_members(ws_id))
+
+    @app.post("/api/workspaces/<int:ws_id>/invites")
+    def api_workspace_invite(ws_id):
+        ws, member, err = _workspace_guard(ws_id, "invite_member")
+        if err:
+            return err
+        data = request.get_json(silent=True) or {}
+        role = str(data.get("role") or "viewer")
+        if role not in ROLES:
+            return jsonify(error=f"role must be one of {list(ROLES)}"), 400
+        invite = store.create_workspace_invite(
+            ws_id, role=role, email=str(data.get("email") or ""),
+            invited_by=current_user_id())
+        audit("workspace_invite", f"{ws_id} {role}")
+        return jsonify(invite=invite), 201
+
+    @app.post("/api/workspaces/accept")
+    def api_workspace_accept():
+        data = request.get_json(silent=True) or {}
+        token = str(data.get("token") or "").strip()
+        if not token:
+            return jsonify(error="token is required"), 400
+        try:
+            member = store.accept_workspace_invite(token, current_user_id())
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        if member is None:
+            return jsonify(error="Invite not found"), 404
+        audit("workspace_joined", str(member["workspace_id"]))
+        return jsonify(member=member)
+
+    @app.patch("/api/workspaces/<int:ws_id>/members/<int:member_id>")
+    def api_workspace_member_role(ws_id, member_id):
+        ws, member, err = _workspace_guard(ws_id, "change_role")
+        if err:
+            return err
+        data = request.get_json(silent=True) or {}
+        role = str(data.get("role") or "")
+        if role not in ROLES:
+            return jsonify(error=f"role must be one of {list(ROLES)}"), 400
+        target = store.workspace_member(ws_id, member_id)
+        if target is None:
+            return jsonify(error="Workspace member not found"), 404
+        admins = [m for m in store.workspace_members(ws_id) if m["role"] == "admin"]
+        if target["role"] == "admin" and role != "admin" and len(admins) <= 1:
+            return jsonify(error="Cannot demote the last admin"), 400
+        store.set_member_role(ws_id, member_id, role)
+        audit("workspace_role_changed", f"{ws_id}:{member_id}->{role}")
+        return jsonify(member=store.workspace_member(ws_id, member_id))
+
+    @app.delete("/api/workspaces/<int:ws_id>/members/<int:member_id>")
+    def api_workspace_member_remove(ws_id, member_id):
+        ws, member, err = _workspace_guard(ws_id, "remove_member")
+        if err:
+            return err
+        if store.workspace_member(ws_id, member_id) is None:
+            return jsonify(error="Workspace member not found"), 404
+        store.remove_workspace_member(ws_id, member_id)
+        audit("workspace_member_removed", f"{ws_id}:{member_id}")
+        return jsonify(removed=True, member_id=member_id)
+
     @app.get("/api/stocks/<symbol>/backtest/optimize")
     def api_backtest_optimize(symbol):
         if not market.has(sym := symbol.upper()):
@@ -4628,6 +4727,11 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Planner", "GET", "/api/planner/sip", "SIP growth projection"),
         ("Planner", "GET", "/api/planner/goal", "Required monthly SIP for a target"),
         ("Account", "GET", "/api/account/audit-log", "Security audit trail (own actions)"),
+        ("Workspaces", "GET/POST", "/api/workspaces", "List / create workspaces"),
+        ("Workspaces", "GET", "/api/workspaces/<int:ws_id>", "Workspace detail + members"),
+        ("Workspaces", "POST", "/api/workspaces/<int:ws_id>/invites", "Invite a member (admin)"),
+        ("Workspaces", "POST", "/api/workspaces/accept", "Accept a workspace invite"),
+        ("Workspaces", "PATCH/DELETE", "/api/workspaces/<int:ws_id>/members/<int:member_id>", "Change role / remove member (admin)"),
         ("Notifications", "GET", "/api/push/vapid-public-key", "Web-push VAPID public key + configured flag"),
         ("Notifications", "POST", "/api/push/subscribe", "Register a Web Push subscription"),
         ("Notifications", "DELETE", "/api/push/subscribe", "Remove a Web Push subscription"),

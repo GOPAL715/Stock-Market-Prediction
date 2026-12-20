@@ -77,6 +77,32 @@ CREATE TABLE IF NOT EXISTS api_keys (
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     last_used_at TEXT
 );
+CREATE TABLE IF NOT EXISTS workspaces (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    owner_id INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS workspace_members (
+    workspace_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    role TEXT NOT NULL DEFAULT 'viewer',
+    joined_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (workspace_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_workspace_members_user
+    ON workspace_members (user_id);
+CREATE TABLE IF NOT EXISTS workspace_invites (
+    token TEXT PRIMARY KEY,
+    workspace_id INTEGER NOT NULL,
+    email TEXT NOT NULL DEFAULT '',
+    role TEXT NOT NULL DEFAULT 'viewer',
+    invited_by INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    expires_at TEXT,
+    accepted_at TEXT,
+    accepted_by INTEGER
+);
 CREATE TABLE IF NOT EXISTS watchlist_groups (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL DEFAULT 0,
@@ -289,6 +315,24 @@ class Store:
         with self._connect() as conn:
             conn.executescript(SCHEMA)
             self._migrate_user_columns(conn)
+            self._backfill_workspaces(conn)
+
+    @staticmethod
+    def _backfill_workspaces(conn):
+        """Give every existing user (including legacy user 0) a default
+        workspace with an admin membership; idempotent."""
+        ids = [0] + [r[0] for r in conn.execute("SELECT id FROM users").fetchall()
+                     if r[0] != 0]
+        for uid in ids:
+            exists = conn.execute(
+                "SELECT 1 FROM workspace_members WHERE user_id = ?", (uid,)).fetchone()
+            if not exists:
+                cur = conn.execute(
+                    "INSERT INTO workspaces (name, owner_id) VALUES ('Personal', ?)",
+                    (uid,))
+                conn.execute(
+                    "INSERT INTO workspace_members (workspace_id, user_id, role) "
+                    "VALUES (?, ?, 'admin')", (cur.lastrowid, uid))
 
     @staticmethod
     def _migrate_user_columns(conn):
@@ -803,6 +847,122 @@ class Store:
         with self._connect() as conn:
             conn.execute(
                 "DELETE FROM api_keys WHERE id = ? AND user_id = ?", (kid, user_id))
+
+    # -- workspaces & roles ----------------------------------------------------
+    def create_workspace(self, owner_id, name):
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO workspaces (name, owner_id) VALUES (?, ?)",
+                (str(name)[:80], int(owner_id or 0)))
+            ws_id = cur.lastrowid
+            conn.execute(
+                "INSERT INTO workspace_members (workspace_id, user_id, role) "
+                "VALUES (?, ?, 'admin')", (ws_id, int(owner_id or 0)))
+        return self.workspace(ws_id)
+
+    def workspace(self, ws_id):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT id, name, owner_id, created_at FROM workspaces WHERE id = ?",
+                (int(ws_id),)).fetchone()
+        return dict(row) if row else None
+
+    def workspaces_for_user(self, user_id):
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT w.id, w.name, w.owner_id, w.created_at, m.role "
+                "FROM workspaces w JOIN workspace_members m ON m.workspace_id = w.id "
+                "WHERE m.user_id = ? ORDER BY w.id", (int(user_id or 0),)).fetchall()
+        return [dict(r) for r in rows]
+
+    def workspace_member(self, ws_id, user_id):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT workspace_id, user_id, role, joined_at "
+                "FROM workspace_members WHERE workspace_id = ? AND user_id = ?",
+                (int(ws_id), int(user_id or 0))).fetchone()
+        return dict(row) if row else None
+
+    def workspace_members(self, ws_id):
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT m.user_id, u.username, m.role, m.joined_at "
+                "FROM workspace_members m LEFT JOIN users u ON u.id = m.user_id "
+                "WHERE m.workspace_id = ? ORDER BY m.user_id", (int(ws_id),)).fetchall()
+        return [dict(r) for r in rows]
+
+    def add_workspace_member(self, ws_id, user_id, role="viewer"):
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO workspace_members (workspace_id, user_id, role) "
+                "VALUES (?, ?, ?) ON CONFLICT(workspace_id, user_id) "
+                "DO UPDATE SET role = excluded.role",
+                (int(ws_id), int(user_id), str(role)))
+
+    def set_member_role(self, ws_id, user_id, role):
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE workspace_members SET role = ? WHERE workspace_id = ? AND user_id = ?",
+                (str(role), int(ws_id), int(user_id)))
+            return cur.rowcount > 0
+
+    def remove_workspace_member(self, ws_id, user_id):
+        with self._connect() as conn:
+            cur = conn.execute(
+                "DELETE FROM workspace_members WHERE workspace_id = ? AND user_id = ?",
+                (int(ws_id), int(user_id)))
+            return cur.rowcount > 0
+
+    def create_workspace_invite(self, ws_id, role="viewer", email="",
+                                invited_by=0, ttl_hours=72):
+        import secrets
+        from datetime import datetime, timedelta
+        token = secrets.token_urlsafe(24)
+        expires = (datetime.now() + timedelta(hours=int(ttl_hours))).isoformat(timespec="seconds")
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO workspace_invites (token, workspace_id, email, role, "
+                "invited_by, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (token, int(ws_id), str(email or "")[:120], str(role),
+                 int(invited_by or 0), expires))
+        return {"token": token, "workspace_id": int(ws_id), "role": str(role),
+                "email": str(email or ""), "expires_at": expires}
+
+    def workspace_invite(self, token):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT token, workspace_id, email, role, invited_by, created_at, "
+                "expires_at, accepted_at, accepted_by FROM workspace_invites "
+                "WHERE token = ?", (str(token),)).fetchone()
+        return dict(row) if row else None
+
+    def accept_workspace_invite(self, token, user_id):
+        from datetime import datetime
+        inv = self.workspace_invite(token)
+        if inv is None:
+            return None
+        if inv["accepted_at"]:
+            raise ValueError("Invite already accepted")
+        if inv["expires_at"] and inv["expires_at"] < datetime.now().isoformat(timespec="seconds"):
+            raise ValueError("Invite expired")
+        # Never downgrade an existing membership (e.g. an admin accepting an
+        # editor invite): join only if the user is not already a member.
+        existing = self.workspace_member(inv["workspace_id"], user_id)
+        if existing is None:
+            self.add_workspace_member(inv["workspace_id"], user_id, inv["role"])
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE workspace_invites SET accepted_at = ?, accepted_by = ? "
+                "WHERE token = ? AND accepted_at IS NULL",
+                (datetime.now().isoformat(timespec="seconds"), int(user_id or 0), token))
+        return self.workspace_member(inv["workspace_id"], user_id)
+
+    def default_workspace_for(self, user_id):
+        """First workspace for the user, creating a personal one if needed."""
+        rows = self.workspaces_for_user(user_id)
+        if rows:
+            return rows[0]
+        return self.create_workspace(user_id, "Personal")
 
     def touch_api_key(self, kid):
         with self._connect() as conn:

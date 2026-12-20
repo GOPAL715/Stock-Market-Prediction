@@ -1,40 +1,42 @@
-"""Multi-user workspaces and RBAC roles (5.5)."""
-import sqlite3
+"""Multi-user workspace roles and permissions (5.5 / issue #26).
+
+Role matrix (parameterised so tests can cover every combination):
+  viewer  - read scoped data
+  editor  - viewer + write data / create share links
+  admin   - editor + invite, change roles, remove members, delete workspace
+"""
 
 ROLE_RANK = {"viewer": 1, "editor": 2, "admin": 3}
+ROLES = tuple(ROLE_RANK)
+
+PERMISSIONS = {
+    "read": "viewer",
+    "edit_data": "editor",
+    "create_share": "editor",
+    "invite_member": "admin",
+    "change_role": "admin",
+    "remove_member": "admin",
+    "delete_workspace": "admin",
+}
+
+INVITE_TTL_HOURS = 72
 
 
-class WorkspaceStore:
-    def __init__(self, db_path):
-        self.db_path = str(db_path)
-        with sqlite3.connect(self.db_path) as conn:
-            conn.executescript(
-                "CREATE TABLE IF NOT EXISTS workspaces (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL);"
-                "CREATE TABLE IF NOT EXISTS workspace_members (workspace_id INTEGER NOT NULL, user_id INTEGER NOT NULL, "
-                "role TEXT NOT NULL, PRIMARY KEY (workspace_id, user_id));"
-            )
+def role_allows(role, action):
+    """True when ``role`` meets the minimum role for ``action``."""
+    required = PERMISSIONS.get(action)
+    if required is None:
+        return False
+    return ROLE_RANK.get(str(role), 0) >= ROLE_RANK[required]
 
-    def create_workspace(self, name, owner_id):
-        with sqlite3.connect(self.db_path) as conn:
-            cur = conn.execute("INSERT INTO workspaces (name) VALUES (?)", (name,))
-            ws_id = cur.lastrowid
-            conn.execute("INSERT INTO workspace_members (workspace_id, user_id, role) VALUES (?, ?, 'admin')",
-                         (ws_id, int(owner_id)))
-            return ws_id
 
-    def add_member(self, workspace_id, user_id, role="viewer"):
-        if role not in ROLE_RANK:
-            raise ValueError(f"Invalid role: {role}")
-        with sqlite3.connect(self.db_path) as conn:
-            conn.execute("INSERT OR REPLACE INTO workspace_members (workspace_id, user_id, role) VALUES (?, ?, ?)",
-                         (int(workspace_id), int(user_id), role))
+def require_role(role, action):
+    if not role_allows(role, action):
+        raise PermissionError(f"{role or 'none'} cannot {action}")
+    return True
 
-    def check_access(self, workspace_id, user_id, required_role="viewer"):
-        with sqlite3.connect(self.db_path) as conn:
-            row = conn.execute(
-                "SELECT role FROM workspace_members WHERE workspace_id = ? AND user_id = ?",
-                (int(workspace_id), int(user_id)),
-            ).fetchone()
-        if not row:
-            return False
-        return ROLE_RANK.get(row[0], 0) >= ROLE_RANK.get(required_role, 1)
+
+def invite_expires_at(ttl_hours=INVITE_TTL_HOURS, now=None):
+    from datetime import datetime, timedelta
+    base = now or datetime.now()
+    return (base + timedelta(hours=int(ttl_hours))).isoformat(timespec="seconds")

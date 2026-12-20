@@ -15,6 +15,14 @@ Claim an issue by commenting "I am working on this"; the `claim` workflow
 assigns you. Every model change requires an A/B experiment with a recorded
 verdict before it ships. Coding agents must read [AGENTS.md](AGENTS.md) first.
 
+## Release v1.56
+
+Multi-user workspaces and roles: additive `workspaces`, `workspace_members`
+and `workspace_invites` tables with an idempotent personal-workspace backfill,
+a viewer/editor/admin permission matrix, invite/accept flow, role-gated API
+routes (non-members get 404, insufficient roles 403) and member management on
+the account page.
+
 ## Release v1.55
 
 v1.55 adds parameterised custom strategies: shorthand indicators with defaults
