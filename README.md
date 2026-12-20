@@ -15,6 +15,13 @@ Claim an issue by commenting "I am working on this"; the `claim` workflow
 assigns you. Every model change requires an A/B experiment with a recorded
 verdict before it ships. Coding agents must read [AGENTS.md](AGENTS.md) first.
 
+## Release v1.56
+
+Security hardening: sliding-window rate limits with 429/Retry-After, CSRF
+double-submit protection for cookie-authenticated writes (API-key and signed
+webhook exemptions), and verified session rotation on login/privilege change,
+with abuse-case tests and documented production defaults.
+
 ## Release v1.55
 
 v1.55 adds parameterised custom strategies: shorthand indicators with defaults
@@ -236,9 +243,20 @@ price history/forecasts/backfill are shared. Passwords use PBKDF2-HMAC.
 |---|---|
 | `STOCK_SECRET_KEY` | Session signing key — **set a long random value in production** |
 | `STOCK_MARKET_MODE` | `simulated` \| `auto` \| `real` (script default: `auto`) |
+| `STOCK_RATE_LIMIT_PER_MIN` | Requests/minute per IP+endpoint (default `600`) |
+| `STOCK_AUTH_RATE_LIMIT_PER_MIN` | Login/register requests/minute (default `60`) |
+| `STOCK_CSRF` | `1`/`0` to force CSRF on/off (default: on when login is required and `STOCK_SECRET_KEY` is set) |
 
 Security headers (CSP `default-src 'self'`, `nosniff`, `DENY` framing,
 same-origin referrer) are sent on every response.
+
+Request hardening: per-IP/per-route sliding-window rate limits (JSON `429` with
+`Retry-After`), CSRF double-submit tokens for cookie-authenticated state-changing
+requests (`403` when missing/invalid; requests authenticated with `X-API-Key`
+are exempt, as are explicitly whitelisted signed webhooks), and session rotation
+on login plus session-version bumps on password change/revoke-all. The API
+token is header-based, so it is not a CSRF vector; browser clients get the
+token from the page meta tag and the bundled script attaches it to forms/fetch.
 
 Production (Linux/gunicorn, one worker because the live engine is
 in-process; the DB is SQLite — put it on a persistent volume):
