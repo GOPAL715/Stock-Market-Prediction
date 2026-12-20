@@ -145,6 +145,17 @@
 <p><label>Broker CSV/Excel <input type="file" id="brokerCsvFile" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label>
 <button type="button" id="brokerImportBtn">Import broker file</button>
 <span id="brokerMsg" class="muted"></span></p>
+<h2>Realized capital gains</h2>
+<p class="muted">Educational only, not tax advice. FIFO over your paper trades;
+India STCG/LTCG by financial year, or a US-style annual summary with wash-sale flags.</p>
+<div class="toolbar">
+  <select id="taxJurisdiction" aria-label="Tax jurisdiction">
+    <option value="IN">India (STCG/LTCG)</option>
+    <option value="US">US-style summary</option>
+  </select>
+  <span id="taxMsg" class="muted"></span>
+</div>
+<div id="taxReportPanel"><p class="muted">Loading&hellip;</p></div>
 <h2>Stress test</h2>
 <p class="muted">Illustrative scenarios propagated through each position's beta vs its country index plus a sector tilt &mdash; not forecasts.</p>
 <div id="stressPanel" class="cards"><p class="muted">Loading&hellip;</p></div>
