@@ -1104,6 +1104,36 @@ async function loadPeers() {
   } catch { panel.innerHTML = `<p class="muted">Peer data unavailable.</p>`; }
 }
 
+async function loadPeerCompare() {
+  const panel = document.querySelector("#peerComparePanel");
+  if (!panel) return;
+  try {
+    const d = await (await fetch(`/api/stocks/${symbol}/peer-comparison`)).json();
+    if (d.error) { panel.innerHTML = `<p class="muted">${d.error}</p>`; return; }
+    const fields = d.fields || [];
+    const cell = (v) => (v == null ? "&mdash;" : v);
+    panel.innerHTML = `<p class="muted">Sector ${d.sector || "&mdash;"} &middot; market-cap band ${d.market_cap_band}</p>
+      <table class="stocks"><thead><tr><th>Symbol</th>${fields.map((f) => `<th>${f.label}</th>`).join("")}</tr></thead>
+      <tbody>${(d.peers || []).map((r) => `<tr><td>${r.is_target ? `<strong>${r.symbol}</strong>` : `<a href="/stock/${r.symbol}">${r.symbol}</a>`}</td>${fields.map((f) => `<td>${cell(r[f.key])}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+  } catch { panel.innerHTML = `<p class="muted">Peer comparison unavailable.</p>`; }
+}
+
+async function loadSegments() {
+  const panel = document.querySelector("#segmentsPanel");
+  if (!panel) return;
+  try {
+    const d = await (await fetch(`/api/stocks/${symbol}/segments`)).json();
+    if (d.error) { panel.innerHTML = `<p class="muted">${d.error}</p>`; return; }
+    if (!d.segments || !d.segments.length) {
+      panel.innerHTML = `<p class="muted">${d.message || "No segment revenue breakdown available for this symbol."}</p>`;
+      return;
+    }
+    panel.innerHTML = `<table class="stocks"><thead><tr><th>Segment</th><th>Revenue</th><th>Share</th></tr></thead>
+      <tbody>${d.segments.map((s) => `<tr><td>${s.name}</td><td>${s.revenue ?? "&mdash;"}</td><td>${s.share_pct != null ? s.share_pct + "%" : "&mdash;"}</td></tr>`).join("")}</tbody></table>
+      <p class="muted">Cached ${d.fetched_at || "&mdash;"} (24h TTL).</p>`;
+  } catch { panel.innerHTML = `<p class="muted">Segment data unavailable.</p>`; }
+}
+
 function drawPredHistory(canvas, points) {
   const ctx = canvas.getContext("2d"), W = canvas.width, H = canvas.height;
   const vals = points.map((p) => p.change_pct);
@@ -1577,5 +1607,6 @@ async function loadEarnEvents() {
   } catch { /* best-effort */ }
 }
 
+Promise.all([loadQuote(), loadPrediction()]).then(() => Promise.all([loadChart(), loadFundamentals(), loadBacktest(), loadNews(), loadPeers(), loadPeerCompare(), loadSegments(), loadPredHistory(), loadSavedBacktests(), loadOptionsChain(), loadEarnEvents(), loadModelAcc(), loadIvHistory(), loadFinancials(), loadCorpActions(), loadInsiderHolders(), loadBrokerQuote()]));
 Promise.all([loadQuote(), loadPrediction()]).then(() => Promise.all([loadChart(), loadFundamentals(), loadBacktest(), loadNews(), loadPeers(), loadNarrative(), loadPredHistory(), loadSavedBacktests(), loadOptionsChain(), loadGreeksAnalytics(), loadEarnEvents(), loadModelAcc(), loadIvHistory(), loadFinancials(), loadCorpActions(), loadInsiderHolders(), loadBrokerQuote()]));
 setInterval(loadQuote, 5000);
