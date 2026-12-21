@@ -55,6 +55,17 @@ class TestApiDocs(unittest.TestCase):
             self.assertEqual(app.view_functions[endpoint].__module__,
                              "web.portfolio")
 
+    def test_backtest_routes_use_backtests_blueprint(self):
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        app = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                         auth_required=False)
+        for endpoint in ("backtests.api_backtest", "backtests.api_backtest_save",
+                         "backtests.api_backtest_sweep",
+                         "backtests.api_strategies_import"):
+            self.assertEqual(app.view_functions[endpoint].__module__,
+                             "web.backtests")
+
     def test_saved_layouts_crud(self):
         f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
         f.close()
