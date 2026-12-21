@@ -1,7 +1,7 @@
 blank_issues_enabled: true
 contact_links:
   - name: Roadmap and execution order
-    url: https://github.com/GOPAL715/Stock-Market-Prediction/blob/main/ROADMAP.md
+    url: https://github.com/GOPAL715/Stock-Market-Prediction/issues/38
     about: Read the ordered plan before opening or claiming work.
   - name: How to contribute
     url: https://github.com/GOPAL715/Stock-Market-Prediction/blob/main/CONTRIBUTING.md

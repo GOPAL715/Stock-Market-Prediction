@@ -1,7 +1,7 @@
 # Contributing
 
-Thanks for helping. The roadmap lives in [ROADMAP.md](ROADMAP.md) and every item
-is a GitHub issue numbered in execution order (tracker: #38).
+Thanks for helping. Work is tracked as GitHub issues (tracker: #38) and the
+forward plan lives in [docs/ROADMAP-IMPROVEMENTS.md](docs/ROADMAP-IMPROVEMENTS.md).
 
 **Using an AI coding agent?** Point it at [AGENTS.md](AGENTS.md) — it holds the
 repo map, testing tiers (fast CI gate vs nightly full suite), schema rules, the
@@ -81,7 +81,7 @@ Use the PR template. The minimum bar:
   commands you ran.
 - Additive schema only; no destructive migrations.
 - Docs touched when behaviour or configuration changes (`README.md`,
-  `templates/learn.html`, `ROADMAP.md`).
+  `templates/learn.html`, `docs/`).
 - Review from @GOPAL715 before merge; CI `tests` workflow must be green.
 
 Draft PRs are welcome for early feedback — mark them draft until the checklist

@@ -274,7 +274,7 @@ Dockerfile / docker-compose.yml
 ## Contributing
 
 Read [AGENTS.md](AGENTS.md) first, then [CONTRIBUTING.md](CONTRIBUTING.md).
-Work is planned in [ROADMAP.md](ROADMAP.md) and the improvement plan in
+Work is tracked in GitHub issues (tracker #38) and the improvement plan in
 [docs/ROADMAP-IMPROVEMENTS.md](docs/ROADMAP-IMPROVEMENTS.md). One issue, one
 focused PR; the maintainer merges and tags.
 

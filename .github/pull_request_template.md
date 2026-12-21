@@ -21,7 +21,7 @@ python scripts/smoke.py
 - [ ] Targeted tests added/updated and green
 - [ ] `python scripts/smoke.py` passes
 - [ ] Additive schema only (no destructive migrations)
-- [ ] Docs updated (`README.md` / `templates/learn.html` / `ROADMAP.md`) if behaviour or config changed
+- [ ] Docs updated (`README.md` / `templates/learn.html` / `docs/`) if behaviour or config changed
 - [ ] No unrelated files in the diff
 - [ ] One issue → one PR
 
