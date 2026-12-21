@@ -44,6 +44,17 @@ class TestApiDocs(unittest.TestCase):
             self.assertEqual(app.view_functions[endpoint].__module__,
                              "web.brokers")
 
+    def test_portfolio_routes_use_portfolio_blueprint(self):
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        app = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                         auth_required=False)
+        for endpoint in ("portfolio.api_portfolio", "portfolio.api_holding_add",
+                         "portfolio.api_share_create", "portfolio.api_paper_trades",
+                         "portfolio.api_paper_stress"):
+            self.assertEqual(app.view_functions[endpoint].__module__,
+                             "web.portfolio")
+
     def test_saved_layouts_crud(self):
         f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
         f.close()

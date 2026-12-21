@@ -164,6 +164,7 @@ from web.docs import ENDPOINTS, docs_bp
 from web.extensions import get_cache, init_extensions
 from web.helpers import audit, current_user_id, plan_limit
 from web.helpers import paper_prices as _paper_prices
+from web.portfolio import create_portfolio_blueprint
 from workspaces import ROLES, role_allows
 
 
@@ -2465,7 +2466,6 @@ def create_app(db_path=None, market=None, start_live=True,
             "total_value_usd": round(usd_value + inr_value / rate, 2) if rate else None,
         }
 
-    @app.get("/api/portfolio")
     def api_portfolio():
         return jsonify(portfolio_summary())
 
@@ -2537,7 +2537,6 @@ def create_app(db_path=None, market=None, start_live=True,
                 "fx_rate_usdinr": rate, "combined_predicted": combined,
                 "disclaimer": "Statistical forecast — not financial advice."}
 
-    @app.get("/api/portfolio/forecast")
     def api_portfolio_forecast():
         try:
             horizon = int(request.args.get("horizon", 30))
@@ -2572,11 +2571,9 @@ def create_app(db_path=None, market=None, start_live=True,
         return {"by_currency": by_currency,
                 "generated_at": datetime.now().isoformat(timespec="seconds")}
 
-    @app.get("/api/portfolio/drift")
     def api_portfolio_drift():
         return jsonify(drift_result())
 
-    @app.get("/api/portfolio/rebalance.csv")
     def report_rebalance():
         drift = drift_result()
         rows = []
@@ -2595,7 +2592,6 @@ def create_app(db_path=None, market=None, start_live=True,
                              "qty_estimate", "price", "amount", "value",
                              "target_value", "drift_pct", "weight_pct"], rows)
 
-    @app.get("/api/portfolio/sector-allocation")
     def api_sector_allocation():
         summary = portfolio_summary()
         rate = usdinr_rate()
@@ -2624,13 +2620,11 @@ def create_app(db_path=None, market=None, start_live=True,
         return jsonify(by_currency=by_currency, combined_usd=combined_list,
                        fx_rate_usdinr=rate)
 
-    @app.get("/api/portfolio/risk")
     def api_portfolio_risk():
         summary = portfolio_summary()
         return jsonify(generated_at=datetime.now().isoformat(timespec="seconds"),
                        **portfolio_risk(market, summary["holdings"]))
 
-    @app.get("/api/paper-trades/risk")
     def api_paper_trades_risk():
         try:
             conf = float(request.args.get("confidence", 0.95) or 0.95)
@@ -2642,7 +2636,6 @@ def create_app(db_path=None, market=None, start_live=True,
         return jsonify(paper_portfolio_risk(market, store, user_id=current_user_id(),
                                             confidence=conf, concentration_threshold=thresh))
 
-    @app.get("/api/portfolio/tax-buckets")
     def api_tax_buckets():
         """Unrealised gains split ≤365d vs >365d holding period, per currency.
         Holding-period buckets are indicative only — not tax advice."""
@@ -2674,7 +2667,6 @@ def create_app(db_path=None, market=None, start_live=True,
         return jsonify(by_currency=groups, holdings=rows,
                        disclaimer="Holding-period buckets are indicative only — not tax advice.")
 
-    @app.get("/api/portfolio/rebalance-backtest")
     def api_portfolio_rebalance_backtest():
         freq = (request.args.get("freq") or "monthly").lower()
         if freq not in {"monthly", "quarterly", "semiannual", "annual"}:
@@ -2693,7 +2685,6 @@ def create_app(db_path=None, market=None, start_live=True,
             market, summary["holdings"], freq=freq, fee_pct=fee,
             slippage_pct=slip))
 
-    @app.get("/api/portfolio/backtest")
     def api_portfolio_backtest():
         strategy = (request.args.get("strategy") or "sma").lower()
         if strategy not in {"sma", "rsi", "macd", "bollinger", "custom"}:
@@ -2746,22 +2737,18 @@ def create_app(db_path=None, market=None, start_live=True,
         return jsonify(generated_at=datetime.now().isoformat(timespec="seconds"),
                        strategy=strategy, **result)
 
-    @app.get("/api/portfolio/health")
     def api_portfolio_health():
         return jsonify(**portfolio_health(portfolio_summary()["holdings"]))
 
-    @app.get("/api/portfolio/dividend-income")
     def api_dividend_income():
         summary = portfolio_summary()
         return jsonify(generated_at=datetime.now().isoformat(timespec="seconds"),
                        **dividend_income(summary["holdings"], dividends_data, fund_data))
 
-    @app.get("/api/portfolio/diversification")
     def api_portfolio_diversification():
         summary = portfolio_summary()
         return jsonify(**diversification_benefit(market, summary["holdings"]))
 
-    @app.get("/api/portfolio/backtest/optimize")
     def api_portfolio_backtest_optimize():
         try:
             fee = float(request.args.get("fee", 0.1))
@@ -2784,12 +2771,10 @@ def create_app(db_path=None, market=None, start_live=True,
                                             fee_pct=fee, strategy=strategy,
                                             slippage_pct=slip, sort_by=sort_by))
 
-    @app.get("/api/portfolio/optimize")
     def api_portfolio_optimize():
         summary = portfolio_summary()
         return jsonify(**portfolio_mean_variance(market, summary["holdings"]))
 
-    @app.post("/api/portfolio")
     def api_holding_add():
         data = request.get_json(silent=True) or {}
         symbol = str(data.get("symbol", "")).upper()
@@ -2805,7 +2790,6 @@ def create_app(db_path=None, market=None, start_live=True,
         store.holding_add(symbol, qty, buy_price, user_id=current_user_id())
         return jsonify(symbol=symbol, qty=qty, avg_buy_price=buy_price), 201
 
-    @app.delete("/api/portfolio/<symbol>")
     def api_holding_remove(symbol):
         store.holding_remove(symbol.upper(), user_id=current_user_id())
         return jsonify(symbol=symbol.upper(), removed=True)
@@ -4072,7 +4056,6 @@ def create_app(db_path=None, market=None, start_live=True,
         return Response(buf.getvalue(), mimetype="text/csv", headers={
             "Content-Disposition": f'attachment; filename="{filename}"'})
 
-    @app.get("/api/reports/portfolio.csv")
     def report_portfolio():
         rows = [{**h, "country": market.get(h["symbol"])["country"]}
                 for h in portfolio_summary()["holdings"]]
@@ -4522,7 +4505,6 @@ def create_app(db_path=None, market=None, start_live=True,
             return err
         return jsonify(_persist_backtest(sym, result)), 201
 
-    @app.post("/api/share")
     def api_share_create():
         import hmac
         import secrets
@@ -4561,11 +4543,9 @@ def create_app(db_path=None, market=None, start_live=True,
         audit("share_create", f"{kind} {token_id}")
         return jsonify(token=token, token_id=token_id, url=f"/share/{token}", expires_at=expires_at), 201
 
-    @app.get("/api/share")
     def api_share_list():
         return jsonify(links=store.list_share_links(current_user_id()))
 
-    @app.get("/share/<token>")
     def public_share_view(token):
         import hmac
         from datetime import datetime
@@ -4584,7 +4564,6 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(kind=rec["kind"], payload=rec["payload"], expires_at=rec["expires_at"])
         return render_template("share.html", kind=rec["kind"], payload=rec["payload"], expires_at=rec["expires_at"])
 
-    @app.delete("/api/share/<token_id>")
     def api_share_revoke(token_id):
         ok = store.revoke_share_link(token_id, current_user_id())
         if not ok:
@@ -6152,7 +6131,6 @@ def create_app(db_path=None, market=None, start_live=True,
         updated = sum(1 for s in market.symbols() if s in news_data)
         return jsonify(updated_symbols=updated)
 
-    @app.post("/api/portfolio/import-csv")
     def api_portfolio_import_csv():
         csv_text = None
         upload = request.files.get("file") if request.files else None
@@ -6217,7 +6195,6 @@ def create_app(db_path=None, market=None, start_live=True,
         return jsonify(counts)
 
     # -- API: paper trading ------------------------------------------------------------
-    @app.get("/api/paper-trades")
     def api_paper_trades():
         trades = store.paper_trades(current_user_id())
         _cas = {}
@@ -6229,7 +6206,6 @@ def create_app(db_path=None, market=None, start_live=True,
                                 corp_actions=_cas)
         return jsonify(trades=trades, **summary)
 
-    @app.get("/api/paper-trades/tax")
     def api_paper_tax():
         jurisdiction = (request.args.get("jurisdiction") or "IN").upper()
         if jurisdiction not in {"IN", "US"}:
@@ -6242,7 +6218,6 @@ def create_app(db_path=None, market=None, start_live=True,
                 corp[s] = ca
         return jsonify(**tax_report(trades, jurisdiction, corp_actions=corp))
 
-    @app.get("/api/paper-trades/stress")
     def api_paper_stress():
         scenario = request.args.get("scenario")
         if scenario is not None and scenario not in STRESS_SCENARIOS:
@@ -6266,7 +6241,6 @@ def create_app(db_path=None, market=None, start_live=True,
                        scenarios={k: stress_test_portfolio(
                            positions, betas=betas, scenario=k) for k in keys})
 
-    @app.post("/api/paper-trades")
     def api_paper_trade_add():
         data = request.get_json(silent=True) or {}
         sym = str(data.get("symbol", "")).upper()
@@ -6296,7 +6270,6 @@ def create_app(db_path=None, market=None, start_live=True,
         audit("paper_trade", f"{side} {qty} {sym} @{price}")
         return jsonify(row), 201
 
-    @app.post("/api/paper-trades/from-backtest")
     def api_paper_from_backtest():
         data = request.get_json(silent=True) or {}
         sym = str(data.get("symbol", "")).upper()
@@ -6330,13 +6303,44 @@ def create_app(db_path=None, market=None, start_live=True,
         return jsonify(action=action, trade=row, stance_long=want_long,
                        net_qty_before=cur, strategy=result["strategy"])
 
-    @app.delete("/api/paper-trades/<int:tid>")
     def api_paper_trade_delete(tid):
         uid = current_user_id()
         if store.paper_trade(tid, uid) is None:
             return jsonify(error="Unknown paper trade"), 404
         store.paper_trade_delete(tid, uid)
         return jsonify(id=tid, removed=True)
+
+    app.register_blueprint(create_portfolio_blueprint({
+        "api_portfolio": api_portfolio,
+        "api_portfolio_forecast": api_portfolio_forecast,
+        "api_portfolio_drift": api_portfolio_drift,
+        "report_rebalance": report_rebalance,
+        "api_sector_allocation": api_sector_allocation,
+        "api_portfolio_risk": api_portfolio_risk,
+        "api_paper_trades_risk": api_paper_trades_risk,
+        "api_tax_buckets": api_tax_buckets,
+        "api_portfolio_rebalance_backtest": api_portfolio_rebalance_backtest,
+        "api_portfolio_backtest": api_portfolio_backtest,
+        "api_portfolio_health": api_portfolio_health,
+        "api_dividend_income": api_dividend_income,
+        "api_portfolio_diversification": api_portfolio_diversification,
+        "api_portfolio_backtest_optimize": api_portfolio_backtest_optimize,
+        "api_portfolio_optimize": api_portfolio_optimize,
+        "api_holding_add": api_holding_add,
+        "api_holding_remove": api_holding_remove,
+        "report_portfolio": report_portfolio,
+        "api_share_create": api_share_create,
+        "api_share_list": api_share_list,
+        "public_share_view": public_share_view,
+        "api_share_revoke": api_share_revoke,
+        "api_portfolio_import_csv": api_portfolio_import_csv,
+        "api_paper_trades": api_paper_trades,
+        "api_paper_tax": api_paper_tax,
+        "api_paper_stress": api_paper_stress,
+        "api_paper_trade_add": api_paper_trade_add,
+        "api_paper_from_backtest": api_paper_from_backtest,
+        "api_paper_trade_delete": api_paper_trade_delete,
+    }))
 
     # -- API: web-push subscriptions ---------------------------------------------------
     @app.get("/api/push/vapid-public-key")
