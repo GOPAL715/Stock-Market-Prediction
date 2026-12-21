@@ -66,6 +66,18 @@ class TestApiDocs(unittest.TestCase):
             self.assertEqual(app.view_functions[endpoint].__module__,
                              "web.backtests")
 
+    def test_market_and_prediction_routes_use_blueprints(self):
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        app = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                         auth_required=False)
+        for endpoint in ("market.api_stocks", "market.api_fundamentals",
+                         "market.api_options", "predictions.api_prediction",
+                         "predictions.api_digest"):
+            self.assertEqual(app.view_functions[endpoint].__module__,
+                             "web.market" if endpoint.startswith("market.")
+                             else "web.predictions")
+
     def test_saved_layouts_crud(self):
         f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
         f.close()
