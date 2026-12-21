@@ -13,7 +13,9 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # The offline fast suite can take ~15 minutes on GitHub-hosted runners;
+    # leave enough headroom for the simulated smoke test and coverage report.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
