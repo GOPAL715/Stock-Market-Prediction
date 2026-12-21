@@ -210,8 +210,9 @@ class TestApp(unittest.TestCase):
     def test_currency_conversion(self):
         f2 = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
         f2.close()
-        fake_idx = lambda: [{"name": "USD/INR", "symbol": "USDINR=X",
-                             "price": 88.0, "change_pct": 0.0}]
+        def fake_idx():
+            return [{"name": "USD/INR", "symbol": "USDINR=X",
+                     "price": 88.0, "change_pct": 0.0}]
         client = create_app(db_path=f2.name, market=MarketEngine(), start_live=False,
                             auth_required=False, indices_fetcher=fake_idx).test_client()
         client.get("/api/indices")  # warm the FX cache

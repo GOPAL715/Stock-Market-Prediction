@@ -36,7 +36,6 @@ def main():
             base, actual = closes[idx], closes[idx + 90]
             # Undo production shrink (0.5 in log space) to recover raw pred.
             raw_pred = base * math.exp(math.log(e["predicted_price"] / base) / 0.5)
-            raw_change = raw_pred / base - 1
             for f in FACTORS:
                 pred = base * math.exp(math.log(raw_pred / base) * f)
                 res[f].append(((pred >= base) == (actual >= base),

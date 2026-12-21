@@ -2,8 +2,12 @@ import tempfile
 import unittest
 
 from db import Store
-from webhooks_outbox import (WebhookDispatcher, deliver_with_retry,
-                             sign_webhook_payload, verify_webhook_signature)
+from webhooks_outbox import (
+    WebhookDispatcher,
+    deliver_with_retry,
+    sign_webhook_payload,
+    verify_webhook_signature,
+)
 
 
 class OutboundWebhooksTests(unittest.TestCase):

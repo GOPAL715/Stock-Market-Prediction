@@ -1,8 +1,14 @@
 import tempfile
 import unittest
 
-from i18n import (DEFAULT_FX_TO_USD, FXRateCache, catalogue, convert_fx,
-                  format_currency, translate)
+from i18n import (
+    DEFAULT_FX_TO_USD,
+    FXRateCache,
+    catalogue,
+    convert_fx,
+    format_currency,
+    translate,
+)
 
 
 class I18nTests(unittest.TestCase):

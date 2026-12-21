@@ -9,8 +9,12 @@ class TestApiDocs(unittest.TestCase):
     def test_docs_inventory(self):
         f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
         f.close()
-        c = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
-                       auth_required=False).test_client()
+        app = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                         auth_required=False)
+        c = app.test_client()
+        self.assertEqual(app.view_functions["docs.api_docs_json"].__module__,
+                         "web.docs")
+        self.assertIn("store", app.extensions["stock"])
         rows = c.get("/api/docs.json").get_json()
         self.assertGreaterEqual(len(rows), 50)
         paths = {r["path"] for r in rows}

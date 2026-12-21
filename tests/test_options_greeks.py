@@ -1,8 +1,13 @@
 import math
 import unittest
 
-from fundamentals import (black_scholes_greeks, implied_volatility,
-                          iv_percentile, iv_rank, options_analytics)
+from fundamentals import (
+    black_scholes_greeks,
+    implied_volatility,
+    iv_percentile,
+    iv_rank,
+    options_analytics,
+)
 
 
 class OptionsGreeksTests(unittest.TestCase):

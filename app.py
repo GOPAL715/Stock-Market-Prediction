@@ -7,7 +7,6 @@ simulated fallback per symbol).
 """
 
 import csv
-import functools
 import hashlib
 import hmac
 import io
@@ -15,92 +14,158 @@ import json
 import math
 import os
 import queue
-import urllib.request
 import re
 import secrets
-from zoneinfo import ZoneInfo
 import shutil
 import sqlite3
 import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
-from flask import (Flask, Response, g, jsonify, redirect, render_template,
-                   request, session, url_for)
+from flask import (
+    Flask,
+    Response,
+    g,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
 
-from alerts import CONDITIONS, condition_met, enrich as enrich_alert
-from backtest import (bollinger_breakout, custom_strategy,
-                      custom_strategy_ohlc, eval_strategy_expr,
-                      export_strategy_json, validate_strategy_json,
-                      walk_forward_bollinger, walk_forward_custom,
-                      walk_forward_macd, walk_forward_rsi, walk_forward_sma,
-                      macd_strategy,
-                      optimize_bollinger,
-                      optimize_macd, optimize_rsi, optimize_sma,
-                      rsi_mean_reversion, sma_crossover)
-from auth import (LoginThrottle, generate_api_key, generate_vapid_keypair,
-                  hash_api_key, hash_password, verify_password)
-from db import Store, get_store
-from fundamentals import (FundamentalsCache, fetch_dividends as _fetch_dividends_yahoo,
-                          fetch_earnings as _fetch_earnings_yahoo,
-                          fetch_earnings_history as _fetch_earnings_history_yahoo,
-                          fetch_earnings_surprises as _fetch_earnings_surprises_yahoo,
-                          fetch_fii_dii as _fetch_fii_dii_yahoo,
-                          fetch_financials as _fetch_financials_yahoo,
-                          fetch_fundamentals as _fetch_fundamentals_yahoo,
-                          fetch_nse_supplement as _fetch_nse_supplement_yahoo,
-                          fetch_shareholding as _fetch_shareholding_yahoo,
-                          latest_statement_ratios,
-                          fetch_news as _fetch_news_yahoo,
-                          fetch_options_chain as _fetch_options_chain_yahoo,
-                          fetch_index_options_chain as _fetch_index_options_chain_yahoo,
-                          fetch_corporate_actions as _fetch_corp_actions_yahoo,
-                          fetch_quarterly_financials as _fetch_quarterly_yahoo,
-                          fetch_insider_transactions as _fetch_insider_yahoo,
-                          fetch_institutional_holders as _fetch_holders_yahoo,
-                          fetch_options_summary as _fetch_options_yahoo,
-                          options_analytics,
-                          fetch_segments, peer_comparison)
-from narratives import (build_facts, generate_narrative_result,
-                        is_llm_enabled, local_model_adapter)
-from market import MarketEngine
-from workspaces import ROLES, role_allows
-from perf import TTLCache
-from i18n import (SUPPORTED_CURRENCIES, SUPPORTED_LOCALES, catalogue,
-                  convert_fx, format_currency)
-from tax import tax_report
-from security import RateLimiter, new_csrf_token, verify_csrf
-from observability import MetricsRegistry
-from seasonality import analyze_seasonality
-from realdata import INDEX_OPTIONS
 import prediction as _prediction_mod
+from alerts import CONDITIONS, condition_met
+from alerts import enrich as enrich_alert
+from auth import (
+    LoginThrottle,
+    generate_api_key,
+    generate_vapid_keypair,
+    hash_api_key,
+    hash_password,
+    verify_password,
+)
+from backtest import (
+    bollinger_breakout,
+    custom_strategy,
+    custom_strategy_ohlc,
+    eval_strategy_expr,
+    export_strategy_json,
+    macd_strategy,
+    optimize_bollinger,
+    optimize_macd,
+    optimize_rsi,
+    optimize_sma,
+    rsi_mean_reversion,
+    sma_crossover,
+    validate_strategy_json,
+    walk_forward_bollinger,
+    walk_forward_custom,
+    walk_forward_macd,
+    walk_forward_rsi,
+    walk_forward_sma,
+)
+from db import get_store
+from fundamentals import (
+    FundamentalsCache,
+    fetch_segments,
+    latest_statement_ratios,
+    options_analytics,
+    peer_comparison,
+)
+from fundamentals import fetch_corporate_actions as _fetch_corp_actions_yahoo
+from fundamentals import fetch_dividends as _fetch_dividends_yahoo
+from fundamentals import fetch_earnings as _fetch_earnings_yahoo
+from fundamentals import fetch_earnings_history as _fetch_earnings_history_yahoo
+from fundamentals import fetch_earnings_surprises as _fetch_earnings_surprises_yahoo
+from fundamentals import fetch_fii_dii as _fetch_fii_dii_yahoo
+from fundamentals import fetch_financials as _fetch_financials_yahoo
+from fundamentals import fetch_fundamentals as _fetch_fundamentals_yahoo
+from fundamentals import fetch_index_options_chain as _fetch_index_options_chain_yahoo
+from fundamentals import fetch_insider_transactions as _fetch_insider_yahoo
+from fundamentals import fetch_institutional_holders as _fetch_holders_yahoo
+from fundamentals import fetch_news as _fetch_news_yahoo
+from fundamentals import fetch_nse_supplement as _fetch_nse_supplement_yahoo
+from fundamentals import fetch_options_chain as _fetch_options_chain_yahoo
+from fundamentals import fetch_options_summary as _fetch_options_yahoo
+from fundamentals import fetch_quarterly_financials as _fetch_quarterly_yahoo
+from fundamentals import fetch_shareholding as _fetch_shareholding_yahoo
+from i18n import (
+    SUPPORTED_CURRENCIES,
+    SUPPORTED_LOCALES,
+    catalogue,
+    convert_fx,
+    format_currency,
+)
+from market import MarketEngine
+from narratives import (
+    build_facts,
+    generate_narrative_result,
+    is_llm_enabled,
+    local_model_adapter,
+)
+from observability import MetricsRegistry
+from perf import TTLCache
 from planner import required_sip, sip_projection
 from prediction import HORIZONS, monte_carlo_fan, predict_symbol, widening_factor
+from realdata import INDEX_OPTIONS
+from seasonality import analyze_seasonality
+from security import RateLimiter, new_csrf_token, verify_csrf
+from tax import tax_report
+from tracking import (
+    STRESS_SCENARIOS,
+    beta_vs_benchmark,
+    breadth_advance_decline,
+    compare_series,
+    compare_snapshots,
+    correlation_matrix,
+    diversification_benefit,
+    dividend_income,
+    earnings_coverage,
+    earnings_event_stats,
+    earnings_events,
+    earnings_move,
+    earnings_reactions,
+    eval_screener_dsl,
+    interval_calibration,
+    iv_stats,
+    log_live_predictions,
+    market_breadth,
+    maturing_schedule,
+    model_accuracy,
+    momentum_leaderboard,
+    most_correlated_peers,
+    multi_timeframe,
+    paper_portfolio_risk,
+    paper_summary,
+    parse_broker_csv,
+    parse_screener_dsl,
+    portfolio_backtest,
+    portfolio_health,
+    portfolio_mean_variance,
+    portfolio_optimize,
+    portfolio_risk,
+    prediction_history_rows,
+    realized_vol_pct,
+    rebalance_backtest,
+    relative_accuracy,
+    relative_bucket_accuracy,
+    rows_from_payload,
+    sector_rotation,
+    stress_test_portfolio,
+    surprise_streak,
+    target_revision_pct,
+    trending_news,
+)
 from tracking import backfill as backfill_predictions
 from tracking import evaluate as evaluate_log
-from tracking import (compare_series, compare_snapshots, correlation_matrix, paper_portfolio_risk,
-                      dividend_income, diversification_benefit, earnings_coverage,
-                      surprise_streak, trending_news, earnings_events,
-                      earnings_event_stats, iv_stats,
-                      realized_vol_pct, rebalance_backtest, sector_rotation,
-                      target_revision_pct,
-                      earnings_move,
-                      portfolio_optimize,
-                      earnings_reactions,
-                      interval_calibration,
-                      log_live_predictions, market_breadth, breadth_advance_decline,
-                      maturing_schedule,
-                      model_accuracy,
-                      momentum_leaderboard, most_correlated_peers, multi_timeframe,
-                      eval_screener_dsl, paper_summary, parse_broker_csv,
-                      parse_screener_dsl, portfolio_backtest,
-                      portfolio_health, portfolio_mean_variance, portfolio_optimize,
-                      portfolio_risk,
-                      prediction_history_rows,
-                      relative_accuracy,
-                      relative_bucket_accuracy, rows_from_payload,
-                      STRESS_SCENARIOS, beta_vs_benchmark, stress_test_portfolio)
+from web.docs import ENDPOINTS, docs_bp
+from web.extensions import get_cache, init_extensions
+from web.helpers import audit, current_user_id, plan_limit
+from web.helpers import paper_prices as _paper_prices
+from workspaces import ROLES, role_allows
 
 
 def _nth_weekday(year, month, weekday, n):
@@ -212,6 +277,7 @@ def create_app(db_path=None, market=None, start_live=True,
                webpush_sender=None):
     db_path = db_path or os.environ.get("STOCK_DB_PATH", "stock.db")
     app = Flask(__name__)
+    app.register_blueprint(docs_bp)
     # Sessions sign cookies with this — set STOCK_SECRET_KEY in production.
     app.secret_key = os.environ.get("STOCK_SECRET_KEY", "dev-only-change-me-in-production")
     app.config.update(
@@ -290,6 +356,7 @@ def create_app(db_path=None, market=None, start_live=True,
 
     metrics = MetricsRegistry()
     app.config["METRICS"] = metrics
+    init_extensions(app, store=store, market=market, metrics=metrics)
     _started_at = time.time()
 
     @app.before_request
@@ -331,8 +398,12 @@ def create_app(db_path=None, market=None, start_live=True,
             limit=int((payload or {}).get("limit", 100))))
 
     def _warehouse_export_job(payload, progress):
-        from warehouse import (EXPORT_SCHEMAS, cleanup_exports, export_query,
-                               write_manifest)
+        from warehouse import (
+            EXPORT_SCHEMAS,
+            cleanup_exports,
+            export_query,
+            write_manifest,
+        )
         payload = payload or {}
         out_dir = Path(payload.get("out_dir")
                        or app.config.get("WAREHOUSE_DIR")
@@ -511,33 +582,6 @@ def create_app(db_path=None, market=None, start_live=True,
         saved = fundamentals_cache.save(symbol, row)
         fund_data[symbol.upper()] = saved
         return saved
-
-    def current_user_id():
-        return getattr(g, "user_id", None) or session.get("user_id", 0)
-
-    def plan_limit(kind):
-        """Server-side plan gate: over-limit alert/key creation -> 402."""
-        def deco(fn):
-            @functools.wraps(fn)
-            def wrapper(*args, **kwargs):
-                from billing import PLANS, get_user_plan
-                uid = current_user_id()
-                plan = get_user_plan(store, uid)
-                limits = PLANS.get(plan, PLANS["free"])
-                if kind == "alerts":
-                    used, cap = len(store.alerts(user_id=uid)), limits["max_alerts"]
-                elif kind == "api_keys":
-                    used, cap = len(store.api_keys(uid)), limits["max_api_keys"]
-                else:
-                    used, cap = 0, 0
-                if used >= cap:
-                    return jsonify(
-                        error=f"{plan} plan limit reached ({kind}: {cap})",
-                        code="plan_limit", plan=plan, limit=cap, used=used,
-                        upgrade_url="/api/billing/checkout"), 402
-                return fn(*args, **kwargs)
-            return wrapper
-        return deco
 
     @app.before_request
     def rate_limit_request():
@@ -1951,21 +1995,6 @@ def create_app(db_path=None, market=None, start_live=True,
             return target
         return "/"
 
-    def audit(action, detail="", target="", before=None, after=None):
-        try:
-            store.log_action(current_user_id(), action, detail)
-        except Exception:
-            pass
-        try:
-            store.audit_append(current_user_id(),
-                               session.get("username") or "user", action,
-                               target=target, before=before, after=after,
-                               payload={"detail": str(detail)[:500]})
-        except Exception:
-            # Auditing must never block the request it is recording.
-            app.logger.warning("audit chain append failed for %s", action,
-                               exc_info=True)
-
     def _start_session(user):
         session.clear()
         session["user_id"] = user["id"]
@@ -2047,7 +2076,8 @@ def create_app(db_path=None, market=None, start_live=True,
         snap["uptime_seconds"] = round(time.time() - _started_at, 1)
         return jsonify(mode=market.mode, **snap)
 
-    _stocks_cache = TTLCache(maxsize=64, ttl_s=3.0)
+    _stocks_cache = get_cache(
+        app, "stocks", lambda: TTLCache(maxsize=64, ttl_s=3.0))
 
     @app.get("/api/stocks")
     def api_stocks():
@@ -2551,7 +2581,7 @@ def create_app(db_path=None, market=None, start_live=True,
     def report_rebalance():
         drift = drift_result()
         rows = []
-        for cur, group in drift["by_currency"].items():
+        for _cur, group in drift["by_currency"].items():
             for h in group["holdings"]:
                 amt = abs(h["suggested_trade"])
                 rows.append({
@@ -3133,7 +3163,7 @@ def create_app(db_path=None, market=None, start_live=True,
         if days < 0:
             return jsonify(error="days must be >= 0"), 400
         rows = []
-        for sym, row in dividends_data.items():
+        for sym, _row in dividends_data.items():
             p = dividend_payload(sym)
             if p["days_to_ex"] is not None and 0 <= p["days_to_ex"] <= days:
                 q = market.get(sym)
@@ -3185,7 +3215,7 @@ def create_app(db_path=None, market=None, start_live=True,
 
     job_queue.register("warm_forecasts", _warm_handler)
 
-    def screener_digest_scorer(market_filter, filters=[], top_n=10):
+    def screener_digest_scorer(market_filter, filters=None, top_n=10):
         """Score symbols with the same forecast inputs the screener uses.
 
         Keeps the digest deterministic: ranked by predicted change (desc),
@@ -3326,7 +3356,7 @@ def create_app(db_path=None, market=None, start_live=True,
             try:
                 return float(raw)
             except ValueError:
-                raise ValueError(f"{name} must be a number")
+                raise ValueError(f"{name} must be a number") from None
 
         try:
             horizon = int(request.args.get("horizon", 30))
@@ -4495,7 +4525,6 @@ def create_app(db_path=None, market=None, start_live=True,
 
     @app.post("/api/share")
     def api_share_create():
-        import hashlib
         import hmac
         import secrets
         from datetime import datetime, timedelta
@@ -4539,7 +4568,6 @@ def create_app(db_path=None, market=None, start_live=True,
 
     @app.get("/share/<token>")
     def public_share_view(token):
-        import hashlib
         import hmac
         from datetime import datetime
         if "." not in token:
@@ -4584,8 +4612,13 @@ def create_app(db_path=None, market=None, start_live=True,
     @app.post("/api/billing/webhook")
     def api_billing_webhook():
         import os
-        from billing import (PLANS, parse_webhook_event, set_user_plan,
-                             verify_stripe_signature)
+
+        from billing import (
+            PLANS,
+            parse_webhook_event,
+            set_user_plan,
+            verify_stripe_signature,
+        )
         secret = app.config.get("STRIPE_WEBHOOK_SECRET") or os.environ.get("STRIPE_WEBHOOK_SECRET", "")
         raw = request.get_data()
         sig = request.headers.get("Stripe-Signature", "")
@@ -5360,232 +5393,6 @@ def create_app(db_path=None, market=None, start_live=True,
         saved = fundamentals_cache.save_segments(sym, rows)
         return jsonify(symbol=sym, **saved, cached=False)
 
-    # -- API: self-hosted docs -------------------------------------------------------------
-    ENDPOINTS = [
-        ("Market", "GET", "/api/health", "Mode, real/simulated/cached symbol counts"),
-        ("Notifications", "GET", "/api/webhooks/deliveries?limit=", "Outbound webhook delivery log (status, attempts, errors)"),
-        ("Notifications", "POST", "/api/webhooks/deliveries/<int:delivery_id>/replay", "Replay a failed/dead-letter webhook delivery"),
-        ("Portfolio", "GET", "/api/paper-trades/tax?jurisdiction=", "FIFO realized gains: India STCG/LTCG by FY or US-style annual summary"),
-        ("Market", "GET", "/metrics", "Process metrics: HTTP/job counters and timings (JSON)"),
-        ("Market", "GET", "/api/stocks/<symbol>/seasonality?mode=&permutations=", "Significance+stability gated month/weekday seasonality (descriptive)"),
-        ("Portfolio", "GET", "/api/paper-trades/stress?scenario=", "Beta/sector stress scenarios for the paper portfolio"),
-        ("Market", "GET", "/api/stocks?q=&sort=&order=&market=", "All quotes (market=ALL|US|IN)"),
-        ("Market", "GET", "/api/stocks/<symbol>", "Single quote incl. data source"),
-        ("Predictions", "GET", "/api/stocks/<symbol>/narrative?horizon=", "Grounded forecast narrative (local LLM opt-in, template fallback)"),
-        ("Market", "GET", "/api/stocks/<symbol>/history?range=&format=&agg=", "Close or OHLC series (agg=week|month)"),
-        ("Market", "GET", "/api/indices", "Headline indices + USD/INR (cached 5m)"),
-        ("Market", "GET", "/api/market-flows?days=", "FII/DII daily net flows (cached 5m)"),
-        ("Market", "GET", "/api/sector-rotation?market=", "RRG-style sector rotation (RS ratio/momentum vs country basket)"),
-        ("Market", "GET", "/api/market-status", "US/India open-closed status (weekend/holiday-aware)"),
-        ("Market", "GET", "/api/stream", "SSE live stream (tick + notification events)"),
-        ("Market", "GET", "/api/market-breadth?market=", "Breadth stats overall + by sector"),
-        ("Market", "GET", "/api/correlations?market=&lookback=", "Pairwise return correlations"),
-        ("Comparison", "GET", "/api/compare?symbols=&range=", "Normalized multi-symbol series + returns"),
-        ("Market", "GET", "/api/leaderboards?market=", "Top/laggard movers 1/7/30/90d"),
-        ("Predictions", "GET", "/api/stocks/<symbol>/prediction?horizon=", "Full forecast: horizons, sector-relative, earnings, MC fan"),
-        ("Predictions", "GET", "/api/predictions?market=&horizon=", "Forecasts for all stocks"),
-        ("Predictions", "GET", "/api/stocks/<symbol>/prediction-history?horizon=", "Logged forecast history for a symbol"),
-        ("Predictions", "GET", "/api/screener?...", "Filter by signal/RSI/sector/fundamentals/earnings; format=csv downloads CSV; fast=1 quotes-only"),
-        ("Predictions", "POST", "/api/screener/warm?market=", "Start background forecast precomputation"),
-        ("Predictions", "GET", "/api/screener/warm/status", "Forecast warming progress"),
-        ("Jobs", "POST", "/api/jobs", "Enqueue background job (ping, warm_forecasts)"),
-        ("Jobs", "GET", "/api/jobs", "List your background jobs"),
-        ("Jobs", "GET", "/api/jobs/<int:jid>", "Job status/progress/result"),
-        ("Predictions", "GET", "/api/stocks/<symbol>/backtest?fast=&slow=&fee=&strategy=", "SMA / RSI / MACD / Bollinger backtest strategies"),
-        ("Predictions", "GET", "/api/stocks/<symbol>/backtest/intraday?interval=&days=", "Strategy backtest on intraday bars"),
-        ("Predictions", "POST", "/api/stocks/<symbol>/backtest/save", "Run and save a backtest"),
-        ("Predictions", "POST", "/api/share", "Create an expiring HMAC-signed read-only share link"),
-        ("Predictions", "GET", "/api/share", "List your share links (revoked/expiry status)"),
-        ("Predictions", "GET", "/share/<token>", "View a read-only shared snapshot (403 tampered, 410 expired/revoked)"),
-        ("Predictions", "DELETE", "/api/share/<token_id>", "Revoke a share link immediately"),
-        ("Settings", "GET", "/api/billing/plan", "Get current user plan and limits"),
-        ("Settings", "POST", "/api/billing/checkout", "Create a sandbox checkout session for a paid plan"),
-        ("Settings", "POST", "/api/billing/webhook", "Stripe webhook (HMAC verified, timestamp tolerance)"),
-        ("Notifications", "GET", "/api/notifications/telegram", "Get masked Telegram alert config"),
-        ("Notifications", "POST", "/api/notifications/telegram", "Save encrypted Telegram bot token and chat_id"),
-        ("Notifications", "POST", "/api/notifications/telegram/test", "Send a test Telegram alert"),
-        ("Predictions", "GET", "/api/backtests", "List saved backtests"),
-        ("Predictions", "GET", "/api/backtests/<int:bid>/export", "Export a saved backtest's parameters as JSON"),
-        ("Predictions", "POST", "/api/backtests/import", "Import backtest parameters (run + save)"),
-        ("Predictions", "DELETE", "/api/backtests/<int:bid>", "Delete saved backtest"),
-        ("Predictions", "POST", "/api/backtest/<symbol>/sweep", "Parameterised walk-forward sweep for custom strategies (OOS-ranked)"),
-        ("Predictions", "POST", "/api/strategies/export", "Export strategy DSL + params + config as strategy-v1 JSON"),
-        ("Predictions", "POST", "/api/strategies/import", "Validate and import a strategy-v1 JSON payload"),
-        ("Predictions", "GET", "/api/stocks/<symbol>/backtest/optimize?strategy=&sort=", "Split-half parameter search; rank by return/sharpe/sortino/calmar/robust"),
-        ("Predictions", "GET", "/api/stocks/<symbol>/backtest/walkforward?strategy=&windows=", "Expanding-window walk-forward: adaptive + fixed-param out-of-sample ranking"),
-        ("Accuracy", "GET", "/api/prediction-accuracy?market=&source=&horizon=", "Score logged forecasts vs actuals"),
-        ("Accuracy", "GET", "/api/prediction-accuracy/maturing?days=", "Pending live predictions by estimated maturity date"),
-        ("Accuracy", "GET", "/api/model-accuracy?market=", "Per-model accuracy at backfill origins"),
-        ("Accuracy", "GET", "/api/stocks/<symbol>/model-accuracy", "Per-model accuracy for one symbol"),
-        ("Accuracy", "GET", "/api/relative-accuracy?market=", "Sector-relative signal accuracy"),
-        ("Accuracy", "GET", "/api/relative-buckets?market=", "What happened after Out/Neutral/Underperform calls"),
-        ("Accuracy", "GET", "/api/interval-calibration?market=", "80% interval coverage by horizon/confidence"),
-        ("Accuracy", "GET", "/api/stocks/<symbol>/interval-calibration", "80% interval coverage for one symbol"),
-        ("Accuracy", "POST", "/api/prediction-accuracy/backfill?symbol=&force=", "Seed/re-score walk-forward log"),
-        ("Watchlist", "GET/POST", "/api/watchlist", "List / add watched symbols"),
-        ("Watchlist", "POST", "/api/watchlist/import", "Bulk-add symbols from CSV text"),
-        ("Watchlist", "DELETE", "/api/watchlist/<symbol>", "Remove from watchlist"),
-        ("Watchlist", "GET", "/api/watchlist/groups", "Named watchlist groups"),
-        ("Watchlist", "POST", "/api/watchlist/groups", "Create group"),
-        ("Watchlist", "DELETE", "/api/watchlist/groups/<int:group_id>", "Delete group"),
-        ("Watchlist", "POST", "/api/watchlist/groups/<int:group_id>/members", "Add group member"),
-        ("Watchlist", "DELETE", "/api/watchlist/groups/<int:group_id>/members/<symbol>", "Remove group member"),
-        ("Watchlist", "GET", "/api/watchlist/digest", "Watchlist quotes + 30d forecasts + MTF + news sentiment + nearest alerts"),
-        ("Portfolio", "GET", "/api/portfolio", "Holdings, totals, FX-converted combined totals"),
-        ("Portfolio", "POST", "/api/portfolio", "Add/average a holding"),
-        ("Portfolio", "POST", "/api/portfolio/import-csv", "Import holdings from broker CSV"),
-        ("Portfolio", "GET/POST", "/api/paper-trades", "Paper-trading journal + position summary"),
-        ("Portfolio", "POST", "/api/paper-trades/from-backtest", "Open/close paper position following a backtest strategy's current stance"),
-        ("Portfolio", "DELETE", "/api/paper-trades/<int:tid>", "Delete a paper trade"),
-        ("Portfolio", "DELETE", "/api/portfolio/<symbol>", "Remove holding"),
-        ("Portfolio", "GET", "/api/portfolio/forecast?horizon=", "Forecast value per holding + per-currency totals"),
-        ("Portfolio", "GET", "/api/portfolio/drift", "Equal-weight drift + suggested trades"),
-        ("Reports", "GET", "/api/portfolio/rebalance.csv", "Rebalance order ticket CSV"),
-        ("Portfolio", "GET", "/api/portfolio/sector-allocation", "Sector weights per currency (+combined USD)"),
-        ("Portfolio", "GET", "/api/portfolio/risk", "Volatility/drawdown/beta + equity curve"),
-        ("Portfolio", "GET", "/api/paper-trades/risk?confidence=&threshold=", "Paper portfolio VaR (hist/param), correlation matrix, beta, concentration warnings"),
-        ("Portfolio", "GET", "/api/portfolio/backtest?fast=&slow=&fee=&strategy=", "Strategy backtest (sma/rsi/macd/bollinger/custom) on the whole portfolio"),
-        ("Portfolio", "GET", "/api/portfolio/rebalance-backtest?freq=&fee=&slippage=", "Periodic equal-weight rebalance backtest"),
-        ("Portfolio", "GET", "/api/portfolio/backtest/optimize?strategy=&sort=", "Split-half grid search on portfolio series; same ranking options"),
-        ("Portfolio", "GET", "/api/portfolio/optimize", "Mean-variance optimized weights + frontier"),
-        ("Portfolio", "GET", "/api/portfolio/tax-buckets", "≤365d vs >365d unrealised gains"),
-        ("Alerts", "GET/POST", "/api/alerts", "List / create price alerts"),
-        ("Alerts", "PATCH/DELETE", "/api/alerts/<int:alert_id>", "Reactivate/deactivate / delete alert"),
-        ("Alerts", "GET/POST", "/api/alert-templates", "Reusable alert configurations"),
-        ("Alerts", "DELETE", "/api/alert-templates/<int:tpl_id>", "Delete template"),
-        ("Alerts", "POST", "/api/alert-templates/<int:tpl_id>/apply", "Create alert from template"),
-        ("Alerts", "GET/POST", "/api/fundamental-alerts", "Metric crossing alerts: P/E, analyst upside/recommendation, RSI, MTF score, news sentiment, IV percentile"),
-        ("Alerts", "DELETE", "/api/fundamental-alerts/<int:fid>", "Delete fundamental alert"),
-        ("Alerts", "GET/POST", "/api/formula-alerts", "Custom formula-crossing alerts (fires when expression crosses above 0)"),
-        ("Alerts", "DELETE", "/api/formula-alerts/<int:fid>", "Delete formula alert"),
-        ("Alerts", "GET/POST", "/api/strategy-alerts", "Custom-DSL strategy signal alerts (notify on new backtest trade)"),
-        ("Alerts", "DELETE", "/api/strategy-alerts/<int:sid>", "Delete strategy alert"),
-        ("Notifications", "GET", "/api/notifications?unread=&limit=&offset=", "Notification center feed"),
-        ("Notifications", "POST", "/api/notifications/<int:nid>/read", "Mark one read"),
-        ("Notifications", "POST", "/api/notifications/read-all", "Mark all read"),
-        ("Reports", "GET", "/api/reports/portfolio.csv", "Holdings CSV"),
-        ("Reports", "GET", "/api/reports/predictions.csv?market=&horizon=", "Forecasts CSV"),
-        ("Reports", "GET", "/api/reports/alerts.csv", "Alerts CSV"),
-        ("Reports", "GET", "/api/reports/accuracy.csv", "Accuracy by symbol CSV"),
-        ("Reports", "GET", "/api/reports/model-accuracy.csv", "Per-model accuracy CSV"),
-        ("Reports", "GET", "/api/reports/relative-accuracy.csv", "Relative-signal accuracy CSV"),
-        ("Reports", "GET", "/api/reports/earnings-coverage.csv", "Earnings interval coverage CSV"),
-        ("Digest", "GET", "/api/digest?horizon=", "Combined watchlist+forecast+accuracy+leaders"),
-        ("Digest", "POST", "/api/digests/snapshot", "Save a digest snapshot now"),
-        ("Digest", "GET", "/api/digests/snapshots?limit=", "Past snapshots"),
-        ("Digest", "GET", "/api/digests/compare", "Week-over-week deltas between latest snapshots"),
-        ("Fundamentals", "GET", "/api/stocks/<symbol>/fundamentals", "Market cap/P/E/yield/analyst targets (cached)"),
-        ("Fundamentals", "GET", "/api/stocks/<symbol>/financials", "Annual statements history + shareholding + statement ratios"),
-        ("Fundamentals", "POST", "/api/stocks/<symbol>/financials/refresh", "Refresh statements/shareholding from providers"),
-        ("Fundamentals", "GET", "/api/stocks/<symbol>/corporate-actions", "Full dividend + split history (cached)"),
-        ("Fundamentals", "POST", "/api/stocks/<symbol>/corporate-actions/refresh", "Refresh dividend/split history"),
-        ("Layouts", "GET/POST", "/api/layouts", "Saved chart layouts (per user)"),
-        ("Layouts", "DELETE", "/api/layouts/<int:lid>", "Delete saved layout"),
-        ("BrokerData", "GET/PUT", "/api/broker-credentials", "BYOK broker credentials (encrypted, masked in responses)"),
-        ("BrokerData", "DELETE", "/api/broker-credentials/<provider>", "Delete broker credentials"),
-        ("BrokerData", "GET", "/api/broker-quote?symbol=&provider=", "Live quote via user's own broker account"),
-        ("BrokerData", "POST", "/api/broker-credentials/test", "Test broker credentials with a live quote"),
-        ("BrokerData", "GET", "/api/brokers/upstox/connect", "Start Upstox OAuth connection"),
-        ("BrokerData", "GET", "/api/brokers/upstox/callback", "Complete Upstox OAuth connection"),
-        ("BrokerData", "GET", "/api/brokers/upstox/status", "Upstox connection status"),
-        ("BrokerData", "POST", "/api/brokers/upstox/disconnect", "Disconnect Upstox"),
-        ("BrokerData", "GET", "/api/brokers/upstox/profile", "Upstox user profile"),
-        ("BrokerData", "GET", "/api/brokers/upstox/holdings", "Upstox long-term holdings"),
-        ("BrokerData", "GET", "/api/brokers/upstox/positions", "Upstox open positions"),
-        ("BrokerData", "GET", "/api/brokers/upstox/orders", "Upstox order history"),
-        ("BrokerData", "GET", "/api/brokers/upstox/candles", "Upstox historical or intraday candles (intraday=1)"),
-        ("BrokerData", "POST", "/api/brokers/upstox/stream", "Start Upstox live market stream"),
-        ("BrokerData", "GET", "/api/brokers/upstox/stream", "Upstox live stream status"),
-        ("BrokerData", "DELETE", "/api/brokers/upstox/stream", "Stop Upstox live market stream"),
-        ("Data", "POST", "/api/data/bhavcopy", "Import one day of official NSE/BSE bhavcopy EOD bars into the price cache"),
-        ("Fundamentals", "GET", "/api/stocks/<symbol>/quarterly", "Quarterly statements history (cached)"),
-        ("Fundamentals", "POST", "/api/stocks/<symbol>/quarterly/refresh", "Refresh quarterly statements"),
-        ("Fundamentals", "GET", "/api/stocks/<symbol>/insider", "Insider transactions (cached, best-effort)"),
-        ("Fundamentals", "POST", "/api/stocks/<symbol>/insider/refresh", "Refresh insider transactions"),
-        ("Fundamentals", "GET", "/api/stocks/<symbol>/holders", "Top institutional holders (cached, best-effort)"),
-        ("Fundamentals", "POST", "/api/stocks/<symbol>/holders/refresh", "Refresh institutional holders"),
-        ("Fundamentals", "POST", "/api/stocks/<symbol>/fundamentals/refresh", "Refresh from Yahoo"),
-        ("Fundamentals", "POST", "/api/fundamentals/refresh?market=", "Bulk refresh"),
-        ("Earnings", "GET", "/api/stocks/<symbol>/earnings", "Next/last earnings, surprise stats (cached)"),
-        ("Earnings", "POST", "/api/stocks/<symbol>/earnings/refresh", "Refresh earnings for one symbol"),
-        ("Earnings", "POST", "/api/earnings/refresh?market=", "Bulk earnings refresh"),
-        ("Earnings", "GET", "/api/earnings-coverage?market=", "Raw vs widened interval coverage at earnings"),
-        ("Earnings", "GET", "/api/earnings-reactions?market=", "Avg earnings-day moves + 5d drift"),
-        ("Earnings", "GET", "/api/earnings/upcoming?days=", "Next 30d earnings countdown (cached)"),
-        ("Earnings", "GET", "/api/stocks/<symbol>/earnings-events", "Historical earnings-day reactions + 5d drift"),
-        ("Earnings", "GET", "/api/stocks/<symbol>/earnings-surprises", "Historical EPS surprises per earnings date (cached)"),
-        ("Earnings", "GET", "/api/stocks/<symbol>/options", "Options-implied move (cached, US chains)"),
-        ("Earnings", "POST", "/api/stocks/<symbol>/options/refresh", "Refresh options summary"),
-        ("Earnings", "POST", "/api/options/refresh-all?market=", "Refresh options summaries (+IV snapshots) for all symbols"),
-        ("Earnings", "GET", "/api/options/oi-history?symbol=&days=", "Per-strike OI time-series, PCR trend, and max pain from stored snapshots"),
-        ("Earnings", "GET", "/api/stocks/<symbol>/options/iv-history", "ATM IV snapshot history + percentile stats"),
-        ("Earnings", "GET", "/api/stocks/<symbol>/options/analytics?kind=&expiry=&r=", "Per-strike IV solver, Black-Scholes Greeks, ATM IV, skew, IV rank/percentile"),
-        ("Earnings", "GET", "/api/stocks/<symbol>/options/iv-surface?expiries=", "IV by strike across expiries (surface)"),
-        ("Earnings", "GET", "/api/stocks/<symbol>/options/chain?expiry=", "Full options chain (near-ATM)"),
-        ("Earnings", "POST", "/api/stocks/<symbol>/options/chain/refresh", "Refresh options chain"),
-        ("Earnings", "GET", "/api/stocks/<symbol>/options/oi-changes?expiry=", "Open-interest changes between last two chain fetches"),
-        ("Alerts", "GET/POST", "/api/oi-alerts", "Notify when a strike's OI moves >= threshold % between chain fetches"),
-        ("Alerts", "DELETE", "/api/oi-alerts/<int:oid>", "Delete OI alert"),
-        ("Earnings", "GET", "/api/indices/<name>/options/chain?expiry=", "Index options chain (provider=upstox for Indian indices, default Yahoo)"),
-        ("Earnings", "POST", "/api/indices/<name>/options/chain/refresh", "Refresh index options chain"),
-        ("Dividends", "GET", "/api/stocks/<symbol>/dividend", "Next ex-dividend date (cached)"),
-        ("Dividends", "POST", "/api/stocks/<symbol>/dividend/refresh", "Refresh dividend for one symbol"),
-        ("Dividends", "POST", "/api/dividends/refresh?market=", "Bulk dividend refresh"),
-        ("Dividends", "GET", "/api/dividends/upcoming?days=", "Upcoming ex-dates calendar"),
-        ("News", "GET", "/api/stocks/<symbol>/news", "Cached headlines + keyword sentiment"),
-        ("News", "POST", "/api/stocks/<symbol>/news/refresh", "Refresh headlines"),
-        ("News", "GET", "/api/trending-news?days=", "Symbols ranked by recent headline mentions"),
-        ("News", "POST", "/api/news/refresh-all", "Refresh headlines for all symbols"),
-        ("Account", "GET", "/api/account/settings", "User settings"),
-        ("Planner", "GET", "/api/planner/sip", "SIP growth projection"),
-        ("Planner", "GET", "/api/planner/goal", "Required monthly SIP for a target"),
-        ("Account", "GET", "/api/account/audit-log", "Security audit trail (own actions)"),
-        ("Workspaces", "GET/POST", "/api/workspaces", "List / create workspaces"),
-        ("Workspaces", "GET", "/api/workspaces/<int:ws_id>", "Workspace detail + members"),
-        ("Workspaces", "POST", "/api/workspaces/<int:ws_id>/invites", "Invite a member (admin)"),
-        ("Workspaces", "POST", "/api/workspaces/accept", "Accept a workspace invite"),
-        ("Workspaces", "PATCH/DELETE", "/api/workspaces/<int:ws_id>/members/<int:member_id>", "Change role / remove member (admin)"),
-        ("Account", "GET", "/api/account/audit-chain?action=&before_id=&limit=", "Tamper-evident hash-chained audit entries (own entries, paginated)"),
-        ("Account", "GET", "/api/account/audit-chain/verify", "Verify the audit hash chain (reports first bad entry)"),
-        ("Account", "GET", "/api/i18n", "Translation catalogue + display currency for the current user"),
-        ("Notifications", "GET", "/api/push/vapid-public-key", "Web-push VAPID public key + configured flag"),
-        ("Notifications", "POST", "/api/push/subscribe", "Register a Web Push subscription"),
-        ("Notifications", "DELETE", "/api/push/subscribe", "Remove a Web Push subscription"),
-        ("Account", "POST", "/api/account/password", "Change password (revokes other sessions)"),
-        ("Account", "POST", "/api/account/revoke-sessions", "Revoke all browser sessions"),
-        ("Account", "DELETE", "/api/account", "Delete account + all its data (password confirmed)"),
-        ("Account", "PUT", "/api/account/settings", "Update settings (validated)"),
-        ("Account", "GET/POST", "/api/account/api-keys", "List / create API keys (plain key shown once)"),
-        ("Account", "DELETE", "/api/account/api-keys/<int:kid>", "Revoke API key"),
-        ("Account", "POST", "/api/account/api-keys/<int:kid>/rotate", "Rotate API key (old key invalidated immediately, new key shown once)"),
-        ("Screener", "GET/POST", "/api/screener/presets", "List / save named screener presets"),
-        ("Screener", "DELETE", "/api/screener/presets/<int:preset_id>", "Delete preset"),
-        ("Market", "GET", "/api/stocks/<symbol>/correlated-peers", "Most-correlated peers"),
-        ("Fundamentals", "GET", "/api/stocks/<symbol>/peer-comparison?limit=", "Sector + market-cap-band peer comparison"),
-        ("Fundamentals", "GET", "/api/stocks/<symbol>/segments?refresh=", "Cached segment revenue breakdown (24h TTL)"),
-        ("Market", "GET", "/api/docs.json", "This endpoint inventory as JSON"),
-        ("Account", "GET", "/api/export", "Download all your data as JSON"),
-        ("Account", "POST", "/api/import", "Import exported JSON (invalid entries skipped)"),
-        ("Account", "GET", "/api/data-quality", "Per-symbol source/history/cache freshness"),
-        ("Account", "GET", "/api/backups", "List DB backups"),
-        ("Account", "POST", "/api/backups", "Create a backup now"),
-        ("Account", "GET", "/api/backups/<name>", "Download a backup file"),
-        ("Account", "POST", "/api/backups/restore", "Restore a backup (safety snapshot first)"),
-        ("Account", "POST", "/api/backups/restore/upload", "Restore from an uploaded .db file"),
-        ("Portfolio", "GET", "/api/portfolio/health", "Diversification health (HHI, effective positions)"),
-        ("Portfolio", "GET", "/api/portfolio/dividend-income", "Estimated dividend income + upcoming ex-dates"),
-        ("Portfolio", "GET", "/api/portfolio/diversification", "Avg pairwise correlation + diversification benefit"),
-    ]
-
-    @app.get("/api/docs.json")
-    def api_docs_json():
-        return jsonify([{"group": g, "method": m, "path": p, "description": d}
-                        for g, m, p, d in ENDPOINTS])
-
-    @app.get("/api-docs")
-    def api_docs_page():
-        return render_template("api_docs.html")
-
     @app.post("/api/account/password")
     def api_password_change():
         data = request.get_json(silent=True) or {}
@@ -5796,7 +5603,7 @@ def create_app(db_path=None, market=None, start_live=True,
             finally:
                 conn.close()
         except Exception:
-            raise ValueError("Backup file is not a readable SQLite database")
+            raise ValueError("Backup file is not a readable SQLite database") from None
         if ok != "ok":
             raise ValueError("Backup integrity check failed")
         safety = _write_backup_file()  # safety snapshot of pre-restore state
@@ -6126,7 +5933,7 @@ def create_app(db_path=None, market=None, start_live=True,
 
     @app.get("/api/broker-quote")
     def api_broker_quote():
-        from brokerdata import BrokerError, DEFAULT_TEST_SYMBOL, fetch_quote
+        from brokerdata import DEFAULT_TEST_SYMBOL, BrokerError, fetch_quote
 
         provider = (request.args.get("provider") or "").lower()
         symbol = (request.args.get("symbol") or "").upper()
@@ -6153,7 +5960,7 @@ def create_app(db_path=None, market=None, start_live=True,
 
     @app.post("/api/broker-credentials/test")
     def api_broker_credential_test():
-        from brokerdata import BrokerError, DEFAULT_TEST_SYMBOL, fetch_quote
+        from brokerdata import DEFAULT_TEST_SYMBOL, BrokerError, fetch_quote
 
         data = request.get_json(silent=True) or {}
         provider = str(data.get("provider", "")).lower()
@@ -6204,8 +6011,12 @@ def create_app(db_path=None, market=None, start_live=True,
 
     @app.get("/api/brokers/upstox/callback")
     def api_upstox_callback():
-        from brokerdata import (BrokerError, exchange_upstox_code, encrypt_secret,
-                                upstox_token_expiry)
+        from brokerdata import (
+            BrokerError,
+            encrypt_secret,
+            exchange_upstox_code,
+            upstox_token_expiry,
+        )
         state = request.args.get("state")
         saved = session.pop("upstox_oauth_state", None)
         if (not isinstance(saved, dict) or not state
@@ -6253,7 +6064,7 @@ def create_app(db_path=None, market=None, start_live=True,
         return jsonify(provider="upstox", connected=False)
 
     def _upstox_error(exc):
-        from brokerdata import BrokerInputError, BrokerAuthError
+        from brokerdata import BrokerAuthError, BrokerInputError
         status = 400 if isinstance(exc, BrokerInputError) else (
             401 if isinstance(exc, BrokerAuthError) else 502)
         return jsonify(error=str(exc)), status
@@ -6757,7 +6568,7 @@ def create_app(db_path=None, market=None, start_live=True,
         return saved
 
     def _upstox_index_chain(key, spec, expiry):
-        from brokerdata import BrokerError, UPSTOX_INDEX_KEYS, fetch_upstox_option_chain
+        from brokerdata import UPSTOX_INDEX_KEYS, BrokerError, fetch_upstox_option_chain
         if key not in UPSTOX_INDEX_KEYS:
             return jsonify(error="Upstox option chains are supported for Indian indices only"), 400
         try:
@@ -6898,14 +6709,6 @@ def create_app(db_path=None, market=None, start_live=True,
         return jsonify(counts)
 
     # -- API: paper trading ------------------------------------------------------------
-    def _paper_prices(symbols):
-        out = {}
-        for s in symbols:
-            q = market.get(s)
-            if q:
-                out[s] = {"price": q["price"], "currency": q["currency"]}
-        return out
-
     @app.get("/api/paper-trades")
     def api_paper_trades():
         trades = store.paper_trades(current_user_id())

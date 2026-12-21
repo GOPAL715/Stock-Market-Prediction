@@ -512,7 +512,7 @@ class MarketEngine:
 
     # -- real data ---------------------------------------------------------
     def _call_fetcher(self, period):
-        from realdata import PERIOD, fetch_all_daily
+        from realdata import fetch_all_daily
 
         sc = {s: UNIVERSE[s][2] for s in UNIVERSE}
         if self._provider is not None:

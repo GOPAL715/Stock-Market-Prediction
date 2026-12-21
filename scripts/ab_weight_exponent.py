@@ -29,8 +29,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from market import MarketEngine  # noqa: E402
-from prediction import (HORIZONS, MAX_HORIZON, MODEL_NAMES, SHRINK_BY_BUCKET,
-                        _model_paths)  # noqa: E402
+from prediction import (
+    HORIZONS,
+    MAX_HORIZON,
+    MODEL_NAMES,
+    SHRINK_BY_BUCKET,
+    _model_paths,  # noqa: E402
+)
 from realdata import PriceCache  # noqa: E402
 
 EXPONENTS = (0, 1, 2, 4)

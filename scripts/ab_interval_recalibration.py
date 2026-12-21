@@ -72,7 +72,7 @@ def main():
                 h = e["horizon_days"]
                 hw = (e["high"] - e["low"]) / 2
                 origins[h].append((e["predicted_price"], hw, closes[idx + h]))
-    print(f"origins: " + ", ".join(f"{h}d={len(origins[h])}" for h in HORIZONS))
+    print("origins: " + ", ".join(f"{h}d={len(origins[h])}" for h in HORIZONS))
     wins = cur_err_total = new_err_total = 0.0
     for h in HORIZONS:
         recs = sorted(origins[h])
