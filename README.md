@@ -15,7 +15,62 @@ Claim an issue by commenting "I am working on this"; the `claim` workflow
 assigns you. Every model change requires an A/B experiment with a recorded
 verdict before it ships. Coding agents must read [AGENTS.md](AGENTS.md) first.
 
+### Upstox live integration
+
+Upstox is a separate, read-only, bring-your-own-token provider; no broker
+orders are placed. For browser OAuth, register an app in [Upstox Developer
+Apps](https://upstox.com/developer/apps) and set these server environment
+variables (never commit credentials):
+
+- `STOCK_SECRET_KEY`: a stable, strong secret used for session signing and
+  broker credential encryption.
+- `UPSTOX_CLIENT_ID` and `UPSTOX_CLIENT_SECRET`: the registered Upstox app.
+- `UPSTOX_REDIRECT_URI`: the exact registered callback, e.g.
+  `http://127.0.0.1:5000/api/brokers/upstox/callback` for local development.
+  In production use the registered HTTPS URL. If unset, the server uses its
+  external callback URL. Docker Compose passes these variables through.
+
+Open **Settings → Upstox → Connect / reconnect Upstox** and complete the
+broker's official login. Alternatively save a manually generated access token
+in the broker form. Test the saved token using **Test connection** (e.g.
+RELIANCE). Regular OAuth tokens expire at the next 03:30 IST; reconnect rather
+than assuming a refresh token exists. Disconnect removes the local encrypted
+token and stops the stream (it does not revoke the token on Upstox's server).
+
+| Feature | Use |
+|---|---|
+| Quote including depth, OHLC, timestamp and OI | Stock page broker quote or `GET /api/broker-quote?provider=upstox&symbol=NIFTY` |
+| Historical candles | `GET /api/brokers/upstox/candles?symbol=NIFTY&interval=day&from=2025-01-01&to=2025-12-31` |
+| Today's intraday candles | `GET /api/brokers/upstox/candles?symbol=NIFTY&interval=5minute&intraday=1` |
+| Index options, CE/PE, OI/change, IV, PCR, max pain | Index options → choose Upstox (NIFTY, BANKNIFTY, FINNIFTY, SENSEX); `GET /api/indices/NIFTY/options/chain?provider=upstox` |
+| Profile, holdings, positions, order history | `GET /api/brokers/upstox/{profile,holdings,positions,orders}` |
+| Market feed | `POST /api/brokers/upstox/stream` with `{"symbols":["NIFTY","RELIANCE"]}`, then GET status or listen to `/api/stream`; DELETE to stop |
+
+Equities are resolved by an exact match from the official instrument search API;
+explicit instrument keys work for candles and streams. Historical candle
+intervals accept 1–300 minutes, 1–5 hours, day/week/month, subject to Upstox
+history and request limits. A stream uses the optional SDK and is
+process-local: run one app worker for streaming, restart if interrupted.
+Broker payloads are not cached by the browser's offline worker or the shared
+Yahoo option-chain cache. Missing access, unavailable expiries and provider
+errors are surfaced instead of silently substituting other data.
+
+Yahoo/bhavcopy remain the default model inputs. Upstox is a separate source
+for live observation and comparison: integrating it into forecasts requires
+an origins-matched A/B accuracy experiment under AGENTS.md. Live validation
+requires the user's actual Upstox account and a market session.
+
+API references: [instrument search](https://upstox.com/developer/api-documentation/instrument-search/),
+[full quotes](https://upstox.com/developer/api-documentation/get-full-market-quote/),
+[V3 history](https://upstox.com/developer/api-documentation/v3/get-historical-candle-data/),
+[V3 intraday](https://upstox.com/developer/api-documentation/v3/get-intra-day-candle-data/),
+[option chain](https://upstox.com/developer/api-documentation/get-pc-option-chain/).
+
 ## Release v1.56
+
+Shareable strategy JSON: the stock-page backtest toolbar can export a custom
+strategy (DSL, params, config) as a versioned `strategy-v1` document and import
+one back into the form; unknown schema versions are rejected.
 
 OHLC backtest realism: margin requirement per position (with entries blocked
 when free margin is insufficient), annual borrow cost on short positions, and
@@ -255,6 +310,32 @@ STOCK_SECRET_KEY=... STOCK_MARKET_MODE=auto \
   gunicorn --bind 0.0.0.0:5000 --workers 1 --threads 4 app:app
 # or:  docker build -t stock-market . && docker run -p 5000:5000 -e STOCK_SECRET_KEY=... stock-market
 ```
+
+### Docker deployment
+
+The image is multi-stage and runs as the non-root `app` user with gunicorn
+(never the Flask dev server). `docker compose up --build` starts it with a
+named volume for `/data` and a healthcheck on `/api/health`.
+
+Required/optional environment variables:
+
+| Env var | Required | Purpose |
+|---|---|---|
+| `STOCK_SECRET_KEY` | yes | Session signing + BYOK encryption root |
+| `STOCK_MARKET_MODE` | no (`auto`) | `simulated` \| `auto` \| `real` |
+| `STOCK_DB_PATH` | no (`/data/stock.db`) | SQLite file; keep it on the volume |
+| `STOCK_WORKER_THREADS` | no (`2`) | Background job workers |
+| `STOCK_BACKUP_DIR` | no (`/data/backups`) | Backup output directory |
+
+Cold boot from an empty volume: `docker compose up --build` creates
+`/data/stock.db` on first start and the schema migrates itself. Data persists
+across `docker compose down` / `up` because it lives in the `stock-data`
+volume.
+
+Upgrading: `git pull && docker compose up --build -d`. Migrations are additive
+and idempotent, so an existing volume keeps its data. Back up first with
+`docker compose exec stock-tracker python scripts/backup.py --db /data/stock.db --outdir /data/backups`
+(encrypted: add `--encrypt` with `STOCK_SECRET_KEY` set).
 
 ## Test
 

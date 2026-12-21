@@ -439,6 +439,31 @@ async function loadPrediction() {
     ${p.dividend?.ex_date ? `<p class="muted">Ex-dividend ${p.dividend.ex_date} (in ${p.dividend.days_to_ex}d)${p.dividend.dividend_rate != null ? ` · rate ${fmt(p.dividend.dividend_rate, p.currency)}${p.current_price ? ` (~${(p.dividend.dividend_rate / p.current_price * 100).toFixed(2)}% yield)` : ""}` : ""}${p.dividend.payment_date ? ` · pays ${p.dividend.payment_date}` : ""}</p>` : ""}
     ${p.options_implied ? `<p class="muted">Options-implied move ±${p.options_implied.implied_move_pct}% (straddle $${p.options_implied.straddle_mid} @ strike ${p.options_implied.atm_strike}, expiry ${p.options_implied.expiry}${p.options_implied.atm_iv_pct != null ? ", ATM IV " + p.options_implied.atm_iv_pct + "%" : ""}${p.options_implied.iv_rv_ratio != null ? ", vs RV " + p.options_implied.realized_vol_30d_pct + "% (" + p.options_implied.iv_rv_ratio + "×)" : ""}${p.options_implied.iv_percentile_pct != null ? ", IV percentile " + p.options_implied.iv_percentile_pct + "%" : ""}${p.options_implied.put_call_oi_ratio != null ? ", P/C OI " + p.options_implied.put_call_oi_ratio : ""})</p>${p.options_implied.term_structure?.length > 1 ? `<p class="muted">IV term: ${p.options_implied.term_structure.map((t) => `${t.days}d ${t.atm_iv_pct}%`).join(" · ")}</p>` : ""}` : ""}
     <p class="muted">${p.method} ${p.disclaimer}</p>`;
+  renderDriverBars(p.drivers);
+}
+function renderDriverBars(drivers) {
+  const el = document.querySelector("#driverBars");
+  if (!el) return;
+  const items = drivers?.items || [];
+  if (!items.length) { el.innerHTML = ""; return; }
+  const maxAbs = Math.max(...items.map((d) => Math.abs(d.contribution_pct || 0)), 0.01);
+  const rows = items.map((d) => {
+    const v = d.contribution_pct || 0;
+    const pct = Math.min(100, Math.abs(v) / maxAbs * 50);
+    const cls = v >= 0 ? "up" : "down";
+    const val = d.value == null ? "-" : d.value;
+    return `<div style="display:flex;align-items:center;gap:.5rem;font-size:.85rem">
+      <span style="width:6.5rem">${d.name}</span>
+      <span style="flex:1;display:flex;align-items:center">
+        <span style="width:50%;display:flex;justify-content:flex-end"><span style="height:.55rem;width:${v < 0 ? pct : 0}%;background:#f85149;display:inline-block"></span></span>
+        <span style="width:50%"><span style="height:.55rem;width:${v >= 0 ? pct : 0}%;background:#2ea043;display:inline-block"></span></span>
+      </span>
+      <span class="${cls}" style="width:4.5rem;text-align:right">${sign(v)}%</span>
+      <span class="muted" style="width:4rem;text-align:right">${val}</span>
+    </div>`;
+  }).join("");
+  el.innerHTML = `<h3>Forecast drivers (${drivers.horizon_days}d, total ${sign(drivers.total_change_pct)}%)</h3>${rows}
+    <p class="muted">Driver attributions sum to the predicted change; descriptive, not a separate model.</p>`;
 }
 async function loadQuote() {
   quote = await (await fetch(`/api/stocks/${symbol}`)).json();
@@ -659,6 +684,65 @@ document.querySelector("#btImportFile").addEventListener("change", async (e) => 
   } catch {
     msg.textContent = "Could not parse that JSON file.";
   }
+});
+document.querySelector("#stratExportBtn")?.addEventListener("click", async () => {
+  const form = document.querySelector("#backtestForm");
+  const data = Object.fromEntries(new FormData(form));
+  const msg = document.querySelector("#stratMsg");
+  try {
+    const res = await fetch("/api/strategies/export", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: `${symbol}-${data.strategy || "custom"}`,
+        entry: data.entry || "", exit: data.exit || "",
+        params: { fast: Number(data.fast) || undefined, slow: Number(data.slow) || undefined },
+        config: {
+          fee_pct: Number(data.fee) || 0, slippage_pct: Number(data.slippage) || 0,
+          exec: data.exec || "close", allow_short: !!data.short,
+          pyramiding: !!data.pyramid,
+        },
+      }),
+    });
+    const doc = await res.json();
+    if (!res.ok) { msg.textContent = doc.error || "Export failed"; return; }
+    const blob = new Blob([JSON.stringify(doc, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `strategy-${symbol}.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    msg.textContent = "Strategy exported.";
+  } catch { msg.textContent = "Export failed."; }
+});
+document.querySelector("#stratImportBtn")?.addEventListener("click", () =>
+  document.querySelector("#stratImportFile").click());
+document.querySelector("#stratImportFile")?.addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const msg = document.querySelector("#stratMsg");
+  try {
+    const payload = JSON.parse(await file.text());
+    const res = await fetch("/api/strategies/import", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const doc = await res.json();
+    if (!res.ok) { msg.textContent = doc.error || "Import failed"; return; }
+    const form = document.querySelector("#backtestForm");
+    form.elements.strategy.value = "custom";
+    form.elements.entry.value = doc.entry || "";
+    form.elements.exit.value = doc.exit || "";
+    const params = doc.params || {};
+    if (params.fast != null) form.elements.fast.value = params.fast;
+    if (params.slow != null) form.elements.slow.value = params.slow;
+    const cfg = doc.config || {};
+    if (cfg.fee_pct != null) form.elements.fee.value = cfg.fee_pct;
+    if (cfg.slippage_pct != null) form.elements.slippage.value = cfg.slippage_pct;
+    if (cfg.exec) form.elements.exec.value = cfg.exec;
+    form.elements.short.checked = !!cfg.allow_short;
+    form.elements.pyramid.checked = !!cfg.pyramiding;
+    msg.textContent = "Strategy imported into the form.";
+  } catch { msg.textContent = "Could not parse that JSON file."; }
 });
 document.querySelector("#chartPngBtn").addEventListener("click", () => {
   const a = document.createElement("a");
@@ -885,8 +969,12 @@ async function loadBrokerQuote() {
   if (!el) return;
   try {
     const d = await (await fetch(`/api/broker-quote?symbol=${encodeURIComponent(symbol)}`)).json();
-    if (d.configured && d.price != null)
-      el.textContent = `Your broker (${d.provider}): ${fmt(d.price, quote?.currency)}`;
+    if (d.configured && d.price != null) {
+      el.textContent = `Your broker (${d.provider}): ${fmt(d.price, quote?.currency)}`
+        + (d.timestamp ? ` · quote timestamp ${d.timestamp}` : "");
+    } else if (d.error) {
+      el.textContent = "Broker quote unavailable: " + d.error;
+    }
   } catch { /* BYOK is optional */ }
 }
 
@@ -982,6 +1070,18 @@ async function loadNews() {
   } catch { panel.innerHTML = `<p class="muted">News unavailable.</p>`; }
 }
 
+async function loadNarrative() {
+  const panel = document.querySelector("#narrativePanel");
+  if (!panel) return;
+  try {
+    const d = await (await fetch(`/api/stocks/${symbol}/narrative`)).json();
+    if (d.error) { panel.innerHTML = `<p class="muted">${d.error}</p>`; return; }
+    const badge = d.llm_enabled ? (d.grounded ? "local LLM (grounded)" : "local LLM (fallback)")
+      : "template (LLM off)";
+    panel.innerHTML = `<p>${d.narrative}</p><p class="muted">Source: ${badge}${d.fallback_reason ? ` &middot; ${d.fallback_reason}` : ""}</p>`;
+  } catch { panel.innerHTML = `<p class="muted">Narrative unavailable.</p>`; }
+}
+
 async function loadPeers() {
   const panel = document.querySelector("#peersPanel");
   try {
@@ -1006,6 +1106,36 @@ async function loadPeers() {
     }
     panel.appendChild(ul);
   } catch { panel.innerHTML = `<p class="muted">Peer data unavailable.</p>`; }
+}
+
+async function loadPeerCompare() {
+  const panel = document.querySelector("#peerComparePanel");
+  if (!panel) return;
+  try {
+    const d = await (await fetch(`/api/stocks/${symbol}/peer-comparison`)).json();
+    if (d.error) { panel.innerHTML = `<p class="muted">${d.error}</p>`; return; }
+    const fields = d.fields || [];
+    const cell = (v) => (v == null ? "&mdash;" : v);
+    panel.innerHTML = `<p class="muted">Sector ${d.sector || "&mdash;"} &middot; market-cap band ${d.market_cap_band}</p>
+      <table class="stocks"><thead><tr><th>Symbol</th>${fields.map((f) => `<th>${f.label}</th>`).join("")}</tr></thead>
+      <tbody>${(d.peers || []).map((r) => `<tr><td>${r.is_target ? `<strong>${r.symbol}</strong>` : `<a href="/stock/${r.symbol}">${r.symbol}</a>`}</td>${fields.map((f) => `<td>${cell(r[f.key])}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+  } catch { panel.innerHTML = `<p class="muted">Peer comparison unavailable.</p>`; }
+}
+
+async function loadSegments() {
+  const panel = document.querySelector("#segmentsPanel");
+  if (!panel) return;
+  try {
+    const d = await (await fetch(`/api/stocks/${symbol}/segments`)).json();
+    if (d.error) { panel.innerHTML = `<p class="muted">${d.error}</p>`; return; }
+    if (!d.segments || !d.segments.length) {
+      panel.innerHTML = `<p class="muted">${d.message || "No segment revenue breakdown available for this symbol."}</p>`;
+      return;
+    }
+    panel.innerHTML = `<table class="stocks"><thead><tr><th>Segment</th><th>Revenue</th><th>Share</th></tr></thead>
+      <tbody>${d.segments.map((s) => `<tr><td>${s.name}</td><td>${s.revenue ?? "&mdash;"}</td><td>${s.share_pct != null ? s.share_pct + "%" : "&mdash;"}</td></tr>`).join("")}</tbody></table>
+      <p class="muted">Cached ${d.fetched_at || "&mdash;"} (24h TTL).</p>`;
+  } catch { panel.innerHTML = `<p class="muted">Segment data unavailable.</p>`; }
 }
 
 function drawPredHistory(canvas, points) {
@@ -1140,6 +1270,32 @@ function drawIvSurface(canvas, surface) {
   });
 }
 
+async function loadOiHistory(expiry) {
+  const wrap = document.querySelector("#oiHistoryWrap");
+  if (!wrap) return;
+  try {
+    const q = new URLSearchParams({ symbol, days: "90" });
+    if (expiry) q.set("expiry", expiry);
+    const res = await fetch(`/api/options/oi-history?${q.toString()}`);
+    if (!res.ok) { wrap.hidden = true; return; }
+    const d = await res.json();
+    const snaps = d.snapshots || [];
+    if (!snaps.length) { wrap.hidden = true; return; }
+    wrap.hidden = false;
+    const last = snaps[snaps.length - 1];
+    document.querySelector("#oiHistoryMeta").textContent =
+      `${snaps.length} snapshot(s) - expiry ${d.expiry || "?"} - latest PCR ${last.pcr ?? "-"} - max pain ${last.max_pain ?? "-"}`;
+    const strikes = d.strikes || [];
+    const cell = (s, k) => (s.by_strike?.[String(k)]?.[k] ?? 0).toLocaleString();
+    const head = `<thead><tr><th>Strike</th>${snaps.map((s) =>
+      `<th>${String(s.fetched_at || "").slice(0, 16)}<br>P/C ${s.pcr ?? "-"}</th>`).join("")}</tr></thead>`;
+    const rows = strikes.map((k) =>
+      `<tr><td><strong>${k}</strong></td>${snaps.map((s) =>
+        `<td>C ${cell(s, "call")} / P ${cell(s, "put")}</td>`).join("")}</tr>`).join("");
+    document.querySelector("#oiHistoryTable").innerHTML = `${head}<tbody>${rows}</tbody>`;
+  } catch { wrap.hidden = true; }
+}
+
 async function loadIvSurface() {
   try {
     const d = await (await fetch(`/api/stocks/${symbol}/options/iv-surface?expiries=3`)).json();
@@ -1187,6 +1343,26 @@ function drawIvSkew(chain) {
   ctx.fillStyle = "#f85149"; ctx.fillText("put IV", 70, 20);
 }
 
+async function loadGreeksAnalytics(expiry) {
+  const panel = document.querySelector("#greeksPanel");
+  if (!panel) return;
+  try {
+    const kind = document.querySelector("#gaKind")?.value || "call";
+    const q = new URLSearchParams({ kind });
+    if (expiry) q.set("expiry", expiry);
+    const d = await (await fetch(`/api/stocks/${symbol}/options/analytics?${q}`)).json();
+    if (d.error) { panel.innerHTML = `<p class="muted">${d.error}</p>`; return; }
+    const num = (v) => (v == null ? "&mdash;" : v);
+    document.querySelector("#gaSummary").textContent =
+      `ATM IV ${num(d.atm_iv_pct)}% - skew/10% ${num(d.skew_10pct)} - IV rank ${num(d.iv_rank)} - percentile ${num(d.iv_percentile)} (${d.iv_history_count} obs) - ${d.liquid_strikes}/${(d.rows || []).length} liquid strikes`;
+    panel.innerHTML = `<table class="stocks"><thead><tr><th>Strike</th><th>Mid</th><th>IV %</th><th>Delta</th><th>Gamma</th><th>Theta</th><th>Vega</th></tr></thead><tbody>${
+      (d.rows || []).map((r) => `<tr><td><strong>${r.strike}</strong></td><td>${num(r.mid_price)}</td><td>${num(r.iv_pct)}</td><td>${num(r.delta)}</td><td>${num(r.gamma)}</td><td>${num(r.theta)}</td><td>${num(r.vega)}</td></tr>`).join("")
+    }</tbody></table>`;
+  } catch { panel.innerHTML = `<p class="muted">Analytics unavailable.</p>`; }
+}
+document.querySelector("#gaKind")?.addEventListener("change", () =>
+  loadGreeksAnalytics(document.querySelector("#optExpiry")?.value));
+
 async function loadOptionsChain(expiry) {
   const panel = document.querySelector("#optionsPanel");
   try {
@@ -1228,6 +1404,7 @@ async function loadOptionsChain(expiry) {
       <canvas id="ivSkew" width="1000" height="160" role="img" aria-label="IV skew chart" hidden></canvas>`;
     drawIvSkew(chain);
     loadIvSurface();
+    loadOiHistory(chain.expiry);
   } catch { panel.innerHTML = `<p class="muted">Options chain unavailable.</p>`; }
 }
 document.querySelector("#ivRefreshBtn").addEventListener("click", async () => {
@@ -1434,5 +1611,6 @@ async function loadEarnEvents() {
   } catch { /* best-effort */ }
 }
 
-Promise.all([loadQuote(), loadPrediction()]).then(() => Promise.all([loadChart(), loadFundamentals(), loadBacktest(), loadNews(), loadPeers(), loadPredHistory(), loadSavedBacktests(), loadOptionsChain(), loadEarnEvents(), loadModelAcc(), loadIvHistory(), loadFinancials(), loadCorpActions(), loadInsiderHolders(), loadBrokerQuote()]));
+Promise.all([loadQuote(), loadPrediction()]).then(() => Promise.all([loadChart(), loadFundamentals(), loadBacktest(), loadNews(), loadPeers(), loadPeerCompare(), loadSegments(), loadPredHistory(), loadSavedBacktests(), loadOptionsChain(), loadEarnEvents(), loadModelAcc(), loadIvHistory(), loadFinancials(), loadCorpActions(), loadInsiderHolders(), loadBrokerQuote()]));
+Promise.all([loadQuote(), loadPrediction()]).then(() => Promise.all([loadChart(), loadFundamentals(), loadBacktest(), loadNews(), loadPeers(), loadNarrative(), loadPredHistory(), loadSavedBacktests(), loadOptionsChain(), loadGreeksAnalytics(), loadEarnEvents(), loadModelAcc(), loadIvHistory(), loadFinancials(), loadCorpActions(), loadInsiderHolders(), loadBrokerQuote()]));
 setInterval(loadQuote, 5000);

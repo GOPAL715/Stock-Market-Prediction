@@ -1,259 +1,324 @@
-# AGENTS.md — instructions for coding agents
+# AGENTS.md — contributor and coding-agent guide
 
-This file is the contract for any AI coding agent (or new contributor) working in
-this repository. Read it fully before touching code, then read the GitHub issue
-you are implementing.
+This document is the working contract for contributors and AI coding agents.
+Read it before changing code. Then read the GitHub issue, acceptance criteria,
+and relevant tests for the work you are about to do.
 
-**Prime directives**
+## 1. Project mission
 
-1. **Do not break existing behaviour.** This is a running product with real user
-   data. Tests + `scripts/smoke.py` are the proof; nothing ships red.
-2. **Additive schema only.** New tables/columns via `CREATE TABLE IF NOT EXISTS`
-   / `ALTER TABLE ... ADD COLUMN`. Never drop, rename or rewrite user data.
-3. **Model changes are A/B gated.** No weight/interval/feature/model change ships
-   without an origins-matched experiment and a recorded verdict.
-4. **One issue → one PR → one version tag.** No drive-by refactors.
-5. **No secrets or user data in commits.** Never commit `stock.db`, `.env`,
-   `backups/`, credentials, tokens or broker keys.
+This is a local-first stock tracker for US, India, crypto, forex, futures,
+indices, and ETFs. It uses Python 3.12, Flask, SQLite, vanilla JavaScript, and
+no frontend build step. It must run offline in simulated mode.
 
----
+The product combines delayed Yahoo Finance data, official NSE/BSE bhavcopy EOD
+data, and optional BYOK broker data from Zerodha, Upstox, Dhan, and Alpaca.
+Users may have real portfolios and credentials. Preserve their data and treat
+every external integration as untrusted and failure-prone.
 
-## 1. What this project is
+## 2. Non-negotiable rules
 
-A local-first stock tracker (US + India + crypto/forex/futures/indices/ETFs)
-built with Python 3.12 + Flask + SQLite, vanilla JS frontend, no build step.
-It is deliberately dependency-light and runs offline in simulated mode.
+1. Do not break existing behavior. Targeted tests, the fast CI gate, and
+   scripts/smoke.py are the release proof.
+2. Database changes are additive and idempotent only. Add tables with
+   CREATE TABLE IF NOT EXISTS and columns with ALTER TABLE ... ADD COLUMN.
+   Never drop, rename, or rewrite user data.
+3. Model changes require an origins-matched A/B experiment and a recorded SHIP
+   or REJECT verdict before production constants change.
+4. One issue → one focused PR. Do not include drive-by refactors.
+5. Never commit secrets or user data: stock.db, .env, backups/, tokens, broker
+   keys, credentials, generated caches, or private exports.
+6. Never place broker orders from a test, smoke script, or development change.
+   Broker integrations are read-only or paper-trading unless an issue explicitly
+   authorizes a separately reviewed execution feature with hard risk controls.
+7. Do not push directly to main, tag a release, or merge a PR. The maintainer
+   owns merges and releases.
 
-Data sources: Yahoo Finance (delayed), official NSE/BSE bhavcopy EOD files, and
-BYOK broker quotes (Zerodha/Upstox/Dhan/Alpaca) using the user's own keys.
+## 3. Start every task with a plan
 
-## 2. Repository map
+Before editing:
 
-| File | Responsibility |
-|---|---|
-| `app.py` | Flask app factory `create_app(...)`, every route, scheduler hooks, BYOK endpoints, digest/screener, job API. ~5.8k lines — search before adding. |
-| `market.py` | `MarketEngine`, `UNIVERSE` (3,100+ symbols), simulated price generation, lazy caches, `dated_closes` / `dated_ohlcv`, market hours. |
-| `prediction.py` | Ensemble model, walk-forward `_backtest`, `SHRINK_BY_BUCKET`, `INTERVAL_SCALE`, conformal blend, `predict_symbol`, `monte_carlo_fan`, `MODEL_VERSION`. |
-| `backtest.py` | `_simulate` (close-based), `_simulate_ohlc` (limit/SL/TP/trailing/commission), `_finalize`, DSL `eval_strategy_expr` / `eval_strategy_script`, walk-forward + optimisers. |
-| `tracking.py` | Accuracy scoring, calibration, `portfolio_backtest`, `paper_summary` (corp-action aware), broker CSV/XLSX import, `_corp_adjusted_trades`. |
-| `fundamentals.py` | Yahoo fundamentals/financials/quarterly/insider/holders/corp actions, options chains + OI snapshots, SQLite caches. |
-| `realdata.py` | `PriceCache`, Yahoo fetchers, adjusted-close scaling (`_scaled_ohlc`, `_rows_from_frame`), bhavcopy parsers (`parse_bhavcopy_csv`, `parse_bse_bhavcopy_csv`, `import_bhavcopy`). |
-| `brokerdata.py` | BYOK providers, Fernet encryption (key = SHA256 of `app.secret_key`), masking, `BrokerError`. |
-| `jobs.py` | `JobQueue`: durable SQLite job records, in-process workers, inline mode when `workers=0`. Handlers are `fn(payload, progress)`. |
-| `alerts.py` | Alert evaluation helpers (price, formula, strategy, OI). |
-| `auth.py` | Registration/login, session handling, decorators. |
-| `db.py` | `Store`: schema/migrations and all persistence. Add methods here for new tables. |
-| `planner.py` | Financial planner calculations. |
-| `templates/` (26 files) | Server-rendered pages; each page's JS is usually inline or in `static/js`. |
-| `static/js`, `static/css`, `static/sw.js` | Frontend, PWA shell. No bundler — edit files directly. |
-| `scripts/smoke.py` | Offline end-to-end check on a throwaway DB. Must pass before any PR/tag. |
-| `scripts/ab_*.py` | A/B experiments with recorded SHIP/REJECT verdicts in their docstrings. |
-| `tests/test_*.py` | 44 unittest modules. See §4 for fast vs slow. |
+1. Check repository state:
 
-Entry points: `python app.py` (dev), `app:app` (gunicorn), `create_app(...)` for
-tests.
+   ~~~powershell
+   git status --short --branch
+   git log --oneline --decorate -10
+   ~~~
 
-## 3. Environment and commands
+2. Read ROADMAP.md, locate the issue, and confirm its dependencies are merged.
+3. Inspect existing implementations and tests with rg; do not add duplicate
+   routes, schema, helpers, or provider abstractions.
+4. Write a short plan containing:
+   - files to change;
+   - behavior and API contracts affected;
+   - migration or compatibility impact;
+   - targeted tests;
+   - risks and rollback strategy.
+5. If an acceptance criterion is ambiguous, ask in the issue before inventing
+   behavior. Do not silently broaden scope.
 
-Windows development shell is PowerShell. Use the project venv:
+Use a branch from current main with the issue's prescribed name. If no name is
+prescribed, use codex/<short-description>.
 
-```powershell
-python -m venv .venv                    # once
+## 4. Repository map
+
+| Area | Primary files | Contract |
+|---|---|---|
+| Flask app and routes | app.py | App factory, all routes, schedulers, jobs, broker APIs, API docs table |
+| Market data | market.py, realdata.py | MarketEngine, universe, simulated fallback, cached OHLC, bhavcopy |
+| Forecasting | prediction.py | Ensemble, walk-forward backtest, intervals, cache, MODEL_VERSION |
+| Backtesting | backtest.py | Close/OHLC simulation, execution realism, DSL, walk-forward and optimizers |
+| Portfolio/tracking | tracking.py | Accuracy, calibration, paper portfolio, corporate actions, imports |
+| Fundamentals/options | fundamentals.py | Provider fetchers, caches, financials, options and corporate actions |
+| Broker integrations | brokerdata.py | BYOK encryption, masking, quote/provider helpers, broker errors |
+| Persistence | db.py | Schema, migrations, Store methods, user scoping |
+| Background work | jobs.py | Durable jobs, inline test mode, worker handlers and progress |
+| Auth/security | auth.py, app.py | Sessions, API keys, rate limits, CSRF, audit, security headers |
+| Frontend | templates/, static/js/, static/css/ | Server-rendered pages and vanilla JS; no bundler |
+| Verification | tests/, scripts/smoke.py | Unit/API contracts and offline end-to-end proof |
+| Experiments | scripts/ab_*.py | Reproducible model experiments and verdicts |
+
+Search before adding code. app.py is large; find the relevant section and follow
+its existing route and comment conventions.
+
+## 5. Local development
+
+Windows development uses PowerShell. Keep Python and paths portable for Ubuntu
+CI.
+
+~~~powershell
+python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 
-python app.py                           # dev server on :5000
+python app.py
 python -m unittest tests.test_prediction
-python scripts/smoke.py                 # offline, throwaway DB
-```
+python scripts/smoke.py
+~~~
 
-CI runs on Ubuntu (`python 3.12`). Keep commands portable — no PowerShell-only
-syntax in Python files, no POSIX-only paths in code.
+Entry points:
 
-**Environment variables**
+- python app.py — development server on port 5000;
+- app:app — production WSGI entry point;
+- create_app(...) — deterministic test factory.
+
+Important environment variables:
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `STOCK_MARKET_MODE` | `auto` | `simulated` / `auto` / `real` |
-| `STOCK_DB_PATH` | `stock.db` | SQLite file path |
-| `STOCK_SECRET_KEY` | dev value | Session signing + BYOK encryption root. Required in production. |
-| `STOCK_WORKER_THREADS` | `2` when live | Job queue worker count |
-| `STOCK_BACKUP_DIR` | `backups` | Backup output directory |
+| STOCK_MARKET_MODE | auto | simulated, auto, or real |
+| STOCK_DB_PATH | stock.db | SQLite database path |
+| STOCK_SECRET_KEY | development value | Session signing and BYOK encryption; mandatory in production |
+| STOCK_WORKER_THREADS | 2 when live | Job worker count |
+| STOCK_BACKUP_DIR | backups | Backup output directory |
+| UPSTOX_CLIENT_ID | unset | Upstox OAuth client ID |
+| UPSTOX_CLIENT_SECRET | unset | Upstox OAuth client secret; server-only |
+| UPSTOX_REDIRECT_URI | callback URL | Registered Upstox OAuth redirect URI |
 
-**Shell limits:** commands time out around 900s. Split long runs into chunks;
-prefer targeted suites over the full discovery.
+Never print environment variables containing credentials. Keep port 5000 free
+before and after verification.
 
-## 4. Testing policy (read this before running anything)
+## 6. Testing and verification
 
-Two tiers:
+### Fast gate — required for every PR
 
-- **Fast gate** (CI, required): 23 suites listed in
-  `.github/workflows/tests.yml` + `scripts/smoke.py`. ~159 tests, ~2 min
-  locally. Add a suite here only if it runs offline in seconds.
-- **Slow/full** (nightly `full-tests` workflow, pre-release local run):
-  everything else via `python -m unittest discover -s tests`.
+The exact CI list is authoritative in .github/workflows/tests.yml:
 
-Known-slow suites — **do not** put these in the PR gate and do not wait on them
-casually:
+~~~powershell
+python -m unittest tests.test_alerts tests.test_api_docs tests.test_api_keys tests.test_audit tests.test_auth tests.test_backtest tests.test_brokerdata tests.test_compare tests.test_formula_alerts tests.test_import_export tests.test_jobs tests.test_market_status tests.test_notification_prefs tests.test_notifications tests.test_paper_trades tests.test_planner tests.test_prediction tests.test_realdata tests.test_settings tests.test_strategy_alerts tests.test_stream tests.test_webhooks tests.test_webpush
+python scripts/smoke.py
+~~~
 
-| Suite | Rough time | Why |
-|---|---|---|
-| `test_tracking`, `test_infra` | > 200s each | Universe-wide simulations / server lifecycle |
-| `test_app` (digest test), `test_digest_snapshots`, `test_screener` | minutes cold | `/api/digest` and screener forecast all 3,100+ symbols |
-| `test_correlations`, `test_earnings`, `test_dividends`, `test_fundamentals`, `test_options`, `test_reports` | 80–180s | Large fixtures / repeated model fits |
-| `test_news`, `test_prediction_cache`, `test_signal_flips`, `test_watchlist_groups` | 70–95s | Bulk prediction loops |
+Run the module-specific test first, then the fast gate. Paste commands and
+results into the PR. Tests must be offline: inject fetcher, opener,
+bhavcopy_fetcher, or broker transports; never let tests call a real network.
 
-When you touch a module, run its targeted test module first, then the fast gate:
-the 23 suites + smoke. Paste both results in the PR.
+Useful deterministic helpers:
 
-Test helpers: `create_app(db_path=<temp>, market=MarketEngine(),
-start_live=False, auth_required=False)`, `JobQueue(store, workers=0)` (inline,
-deterministic), injected `opener`/`fetcher`/`bhavcopy_fetcher` for network code.
-**Never** let tests hit the network.
+- create_app(db_path=<temp>, market=MarketEngine(), start_live=False,
+  auth_required=False);
+- JobQueue(store, workers=0) for inline jobs;
+- temporary databases, fake transports, and fixed market fixtures.
 
-## 5. Picking up and finishing an issue
+### Slow suites
 
-1. Open `ROADMAP.md` / tracker issue **#38**. Choose an item whose
-   **Depends on** issues are merged.
-2. Comment **"I am working on this"** on the issue (the `claim` workflow assigns
-   you and adds `status:in-progress`).
-3. Branch from latest `main` using the branch name in the issue body.
-4. Implement, tick every acceptance checkbox in the issue, keep the thread
-   updated.
-5. Run targeted tests + `scripts/smoke.py`. Open the PR using the template,
-   with `Closes #<issue>` and the commands you ran.
-6. **Do not** tag releases or push to `main` directly; the maintainer merges and
-   tags. If asked to release, follow §8.
+Do not add these to the PR gate or wait on them casually:
 
-Stanford rule: if an acceptance criterion is ambiguous, ask in the issue before
-inventing behaviour.
+- test_tracking, test_infra — universe-wide simulation/server lifecycle;
+- test_app digest cases, test_digest_snapshots, test_screener — large workloads;
+- test_correlations, test_earnings, test_dividends, test_fundamentals,
+  test_options, test_reports — large fixtures and repeated model fits;
+- test_news, test_prediction_cache, test_signal_flips, test_watchlist_groups —
+  bulk prediction loops.
 
-## 6. Implementation standards
+Use python -m unittest discover -s tests only for a planned full/nightly run.
 
-### Database (`db.py`)
+## 7. Implementation standards
 
-- Add schema in the existing `CREATE TABLE IF NOT EXISTS` block; migrations are
-  additive and idempotent (they run on every start).
-- Expose typed `Store` methods next to related ones (`create_*`, `*_for_user`)
-  and scope every user-owned row by `user_id`.
-- Use `self._connect()` context manager; parameterised SQL only.
-- Serialise JSON columns with `json.dumps`, tolerate bad/legacy values.
+### Database and migrations
 
-### Routes (`app.py`)
+- Put schema in the existing schema statement block in db.py.
+- Make every migration additive, idempotent, and safe on an existing database.
+- Add typed Store methods beside related methods.
+- Scope every user-owned query by user_id; never trust a client-supplied owner.
+- Use self._connect() and parameterized SQL only.
+- Serialize JSON with json.dumps; tolerate malformed legacy JSON.
+- Test both a fresh database and an existing/legacy database.
 
-- Follow the existing section comments and naming (`api_*`).
-- Validate input → return `jsonify(error="..."), 400/404`; provider/network
-  failures → `502`.
-- New routes must be added to the route table used by `/api/docs`
-  (`("Group", "METHOD", "/path", "description")` tuples) — `tests.test_api_docs`
-  fails otherwise.
-- Auth: use the existing decorators; `auth_required=False` is test-only.
-- Heavy work belongs in a job (`job_queue.enqueue`) or a background thread with
-  state for polling — never block a request for minutes.
+### Routes and API contracts
 
-### Model (`prediction.py`)
+- Follow the api_* naming and section layout in app.py.
+- Validate input first and return jsonify(error="..."), 400/404.
+- Return provider/network failures as 502; do not leak tokens, secrets, or
+  upstream credential details.
+- Add every new route to the API docs route table. tests.test_api_docs enforces
+  this.
+- Use existing authentication and CSRF decorators. auth_required=False is for
+  tests only.
+- Put long work in JobQueue or a background thread with observable state.
+- Preserve existing response fields; add fields rather than silently renaming or
+  removing them.
 
-- Keep `MODEL_VERSION` in sync when behaviour changes (currently
-  `v7-conformal-blend-intervals`).
-- Preserve `predict_symbol`'s output contract: `predictions` list with
-  `horizon_days`, `predicted_price`, `change_pct`, `low`, `high`.
-- Never remove the sigma-based floor/ceiling; conformal widths are clamped to
-  `[0.25x, 4x]` of the sigma halfwidth.
-- Cache: `_pred_cache` (900s TTL) + `store.get_cached_prediction`. Invalidate
-  when the model changes.
+### Broker integrations
 
-### Backtest / tracking
+- Encrypt tokens at rest with the existing broker mechanism.
+- Mask credentials in every response and log.
+- Treat expiry, rate limits, stale feeds, malformed payloads, and provider
+  outages as normal states.
+- Keep provider-specific formats inside brokerdata.py or a dedicated provider
+  module; pass normalized data to the rest of the app.
+- Use injected transports in tests; never hit broker APIs from CI.
+- Upstox uses OAuth, instrument_key values, optional SDK WebSocket streaming,
+  and read-only profile/portfolio endpoints. Do not expose order placement by
+  accident.
 
-- Any execution-realism change must be gated by an explicit flag or documented
-  default and covered by a hand-calculated replay test.
-- Corporate actions: reuse `tracking._corp_adjusted_trades` logic; never
-  double-adjust already-adjusted bars.
+### Forecasting and model behavior
+
+- Keep MODEL_VERSION synchronized with behavior changes.
+- Preserve predict_symbol output: a predictions list containing horizon_days,
+  predicted_price, change_pct, low, and high.
+- Do not remove the sigma-based floor/ceiling. Conformal widths remain clamped
+  to [0.25x, 4x] of the sigma halfwidth.
+- Invalidate _pred_cache and stored predictions when model behavior changes.
+- Never claim a forecast is guaranteed or expose a point prediction without its
+  horizon, timestamp, data source, and uncertainty.
+
+### Backtests and tracking
+
+- Any execution-realism change needs an explicit flag or documented default and
+  a hand-calculated replay test.
+- Include commissions, slippage, spread, gaps, and corporate actions where the
+  feature claims live-market realism.
+- Reuse tracking._corp_adjusted_trades; never double-adjust already-adjusted bars.
+- Keep in-sample optimization separate from out-of-sample evaluation.
 
 ### Frontend
 
-- No build step. Edit templates/static directly, keep vanilla JS.
-- Reuse existing CSS variables/classes; check the page on a narrow viewport.
-- Server-rendered data should stay escaped; never inject raw payloads into HTML.
+- Edit templates and static files directly; there is no build step.
+- Reuse CSS variables and existing components.
+- Check narrow viewport behavior for UI changes.
+- Keep server-rendered data escaped; do not inject raw payloads into HTML.
 
-### Background jobs (`jobs.py`)
+### Background jobs
 
-- Register a handler: `job_queue.register("kind", fn)` where
-  `fn(payload, progress)` returns a JSON-serialisable dict.
-- Report progress with `progress(done, total)`; record failures by raising —
-  the queue stores the error.
-- With `workers=0` (tests) jobs run inline; keep handlers idempotent.
+Register handlers with:
 
-## 7. The A/B gate (mandatory for model work)
+~~~python
+job_queue.register("kind", handler)
 
-Any change to weights, intervals, regimes, features, model versions or
-calibration must ship with `scripts/ab_<topic>.py` that:
+def handler(payload, progress):
+    progress(done, total)
+    return {"result": "..."}
+~~~
 
-1. Uses **identical origins** for baseline and candidate (same symbols, same
-   grid, same train/test split — copy the harness from an existing script).
-2. Reports per-horizon metrics (coverage error for intervals, RMSE/directional
-   accuracy for point forecasts).
-3. Records the verdict in the module docstring, including rejections.
-4. Only then changes production constants; otherwise the issue closes with the
-   REJECT verdict and **no code change**.
+Handlers must be idempotent, JSON-serializable, and safe with workers=0. Raise
+on failure so the queue records the error.
 
-Use the existing keep rule as the default bar: win on ≥3 of 4 horizons **and**
-≥2pts aggregate improvement. Never tune on the test half.
+## 8. Mandatory A/B gate for model work
 
-## 8. Release checklist (maintainer only)
+Any change to model weights, intervals, regimes, features, calibration, training
+windows, or model versions must include scripts/ab_<topic>.py.
 
-1. Fast gate green + `scripts/smoke.py` green.
-2. Bump `README.md` heading to `## Release vX.Y` and add one paragraph.
-3. Update the "Verified by …" test count if it changed.
-4. `git tag -a vX.Y -m "..."`, push `main` and the tag.
-5. Confirm `git ls-remote origin refs/tags/vX.Y`, clean tree, port 5000 free.
+The experiment must:
 
-## 9. Known pitfalls
+1. use identical origins, symbols, grids, and train/test splits for baseline and
+   candidate;
+2. report per-horizon RMSE, directional accuracy, and/or interval coverage;
+3. keep tuning out of the test half;
+4. record SHIP or REJECT in the module docstring, including rejected ideas;
+5. change production constants only after a qualifying SHIP.
 
-- **Port 5000** must be free before/after verification runs; stop dev servers.
-- **Full test discovery is slow** (digest/screener forecast the whole universe).
-  Do not "fix" CI by adding it back to the PR gate.
-- **Universe size assumptions**: 3,100+ symbols, currencies include JPY/CHF/SEK/
-  NOK. Never assert "only USD/INR" in filters.
-- **Bhavcopy**: BSE rows resolve by normalised `SC_NAME`; `parse_bse_bhavcopy_csv`
-  alone leaves `date=None` (the fetcher fills it); NSE wins symbol conflicts.
-- **BYOK**: tokens expire (Zerodha/Upstox daily); never log or return unmasked
-  credentials; Dhan needs a per-symbol `security_ids` map.
-- **MCX symbols** (`MCXGOLD`, `MCXSILVER`, `MCXCRUDE`, `MCXNGAS`, `MCXCOPPER`) map
-  to Yahoo `*1.NS` best-effort — always allow the simulated fallback.
-- **Windows encoding**: write files UTF-8; em dashes in PowerShell console may
-  look mangled but the bytes are fine.
-- **Shell sessions die** on long/background jobs; write progress to a file and
-  chunk work (≤900s per command).
-- Git prints CRLF warnings for templates — harmless, do not rewrite line endings.
-- **Partial groundwork already exists**: `Dockerfile` + `docker-compose.yml`
-  (roadmap #25) and `scripts/backup.py` (roadmap #24, no encryption/checksums
-  yet). Verify and extend; do not rebuild from scratch.
+The default keep rule is a win on at least 3 of 4 horizons and at least 2 points
+of aggregate improvement. If the experiment loses, commit the experiment and
+verdict but do not change production behavior.
 
-## 10. Definition of done (PR)
+## 9. Review your own work before opening a PR
 
-- [ ] Linked issue's acceptance checklist fully ticked.
-- [ ] Targeted tests added/updated and green; fast gate + smoke green.
-- [ ] Additive schema only; no unrelated files in the diff.
-- [ ] Docs updated (`README.md`, `templates/learn.html`, `ROADMAP.md`) when
-      behaviour/config changes.
-- [ ] A/B verdict recorded for any model/parameter change.
-- [ ] PR body: `Closes #N`, what changed, verification commands and results.
-- [ ] Review requested from @GOPAL715; CI `tests` green.
+1. Inspect git diff --stat and git diff --check.
+2. Confirm only issue-related files changed.
+3. Search for secrets, debug prints, accidental network calls, and unbounded
+   loops.
+4. Check auth, user scoping, error codes, and response compatibility.
+5. Check fresh and existing database behavior.
+6. Read the targeted tests as a reviewer: do they prove acceptance criteria,
+   failure paths, and no-network behavior?
+7. Run targeted tests, fast gate, and smoke.
+8. Update README, templates/learn.html, and ROADMAP.md when behavior or
+   configuration changes.
+9. Write a PR body with summary, issue link, risks, migration notes, and exact
+   verification results.
+10. Request review from @GOPAL715; do not merge it yourself.
 
-## 11. Quick reference
+## 10. Git, issue, and PR workflow
 
-```powershell
-# targeted work
+For normal issue work:
+
+1. Claim the issue using the repository workflow/comment required by the issue.
+2. Branch from the latest main with the issue branch name.
+3. Keep one issue per branch and one focused commit series per PR.
+4. Commit only source, tests, docs, and approved dependency changes.
+5. Push the feature branch, open a draft PR by default, and include Closes #N.
+6. Keep the issue updated when scope, risks, or test results change.
+7. Wait for CI and review. The maintainer merges and tags.
+
+Before any destructive Git operation—reset, checkout-overwrite, branch delete,
+or history rewrite—stop and obtain explicit approval. Prefer a backup branch or
+revert commit.
+
+## 11. Definition of done
+
+- [ ] Acceptance criteria are implemented and linked to tests.
+- [ ] Targeted tests pass.
+- [ ] Fast CI gate passes.
+- [ ] scripts/smoke.py passes.
+- [ ] Schema changes are additive and idempotent.
+- [ ] User-owned data is scoped and secrets are protected.
+- [ ] API docs and compatibility contracts are updated.
+- [ ] Docs are updated for behavior/configuration changes.
+- [ ] A/B verdict is recorded for model changes.
+- [ ] PR contains issue link, summary, risks, and exact test results.
+- [ ] Review is requested from @GOPAL715.
+
+## 12. Common commands
+
+~~~powershell
+# status and focused inspection
+git status --short --branch
+git diff --check
+rg -n "route|function|table_name" app.py db.py tests
+
+# targeted tests
+python -m unittest tests.test_brokerdata
+python -m unittest tests.test_prediction
 python -m unittest tests.test_backtest
-# fast gate (mirrors CI)
-python -m unittest tests.test_alerts tests.test_api_docs tests.test_api_keys `
-  tests.test_audit tests.test_auth tests.test_backtest tests.test_brokerdata `
-  tests.test_compare tests.test_formula_alerts tests.test_import_export `
-  tests.test_jobs tests.test_market_status tests.test_notification_prefs `
-  tests.test_notifications tests.test_paper_trades tests.test_planner `
-  tests.test_prediction tests.test_realdata tests.test_settings `
-  tests.test_strategy_alerts tests.test_stream tests.test_webhooks tests.test_webpush
+
+# required verification
 python scripts/smoke.py
-# model experiment
+python -m unittest discover -s tests
+
+# model experiment example
 python scripts/ab_weight_exponent.py
-```
+~~~
+
+If a command is slow, split it into bounded chunks and report progress. Never
+hide a failing test or replace a failing test with a weaker one without an
+explicit, documented reason.

@@ -7,6 +7,7 @@ simulated fallback per symbol).
 """
 
 import csv
+import functools
 import hashlib
 import hmac
 import io
@@ -16,6 +17,7 @@ import os
 import queue
 import urllib.request
 import re
+import secrets
 from zoneinfo import ZoneInfo
 import shutil
 import sqlite3
@@ -30,6 +32,7 @@ from flask import (Flask, Response, g, jsonify, redirect, render_template,
 from alerts import CONDITIONS, condition_met, enrich as enrich_alert
 from backtest import (bollinger_breakout, custom_strategy,
                       custom_strategy_ohlc, eval_strategy_expr,
+                      export_strategy_json, validate_strategy_json,
                       walk_forward_bollinger, walk_forward_custom,
                       walk_forward_macd, walk_forward_rsi, walk_forward_sma,
                       macd_strategy,
@@ -38,7 +41,7 @@ from backtest import (bollinger_breakout, custom_strategy,
                       rsi_mean_reversion, sma_crossover)
 from auth import (LoginThrottle, generate_api_key, generate_vapid_keypair,
                   hash_api_key, hash_password, verify_password)
-from db import Store
+from db import Store, get_store
 from fundamentals import (FundamentalsCache, fetch_dividends as _fetch_dividends_yahoo,
                           fetch_earnings as _fetch_earnings_yahoo,
                           fetch_earnings_history as _fetch_earnings_history_yahoo,
@@ -56,15 +59,27 @@ from fundamentals import (FundamentalsCache, fetch_dividends as _fetch_dividends
                           fetch_quarterly_financials as _fetch_quarterly_yahoo,
                           fetch_insider_transactions as _fetch_insider_yahoo,
                           fetch_institutional_holders as _fetch_holders_yahoo,
-                          fetch_options_summary as _fetch_options_yahoo)
+                          fetch_options_summary as _fetch_options_yahoo,
+                          options_analytics,
+                          fetch_segments, peer_comparison)
+from narratives import (build_facts, generate_narrative_result,
+                        is_llm_enabled, local_model_adapter)
 from market import MarketEngine
+from workspaces import ROLES, role_allows
+from perf import TTLCache
+from i18n import (SUPPORTED_CURRENCIES, SUPPORTED_LOCALES, catalogue,
+                  convert_fx, format_currency)
+from tax import tax_report
+from security import RateLimiter, new_csrf_token, verify_csrf
+from observability import MetricsRegistry
+from seasonality import analyze_seasonality
 from realdata import INDEX_OPTIONS
 import prediction as _prediction_mod
 from planner import required_sip, sip_projection
 from prediction import HORIZONS, monte_carlo_fan, predict_symbol, widening_factor
 from tracking import backfill as backfill_predictions
 from tracking import evaluate as evaluate_log
-from tracking import (compare_series, compare_snapshots, correlation_matrix,
+from tracking import (compare_series, compare_snapshots, correlation_matrix, paper_portfolio_risk,
                       dividend_income, diversification_benefit, earnings_coverage,
                       surprise_streak, trending_news, earnings_events,
                       earnings_event_stats, iv_stats,
@@ -74,7 +89,8 @@ from tracking import (compare_series, compare_snapshots, correlation_matrix,
                       portfolio_optimize,
                       earnings_reactions,
                       interval_calibration,
-                      log_live_predictions, market_breadth, maturing_schedule,
+                      log_live_predictions, market_breadth, breadth_advance_decline,
+                      maturing_schedule,
                       model_accuracy,
                       momentum_leaderboard, most_correlated_peers, multi_timeframe,
                       eval_screener_dsl, paper_summary, parse_broker_csv,
@@ -83,7 +99,8 @@ from tracking import (compare_series, compare_snapshots, correlation_matrix,
                       portfolio_risk,
                       prediction_history_rows,
                       relative_accuracy,
-                      relative_bucket_accuracy, rows_from_payload)
+                      relative_bucket_accuracy, rows_from_payload,
+                      STRESS_SCENARIOS, beta_vs_benchmark, stress_test_portfolio)
 
 
 def _nth_weekday(year, month, weekday, n):
@@ -202,27 +219,153 @@ def create_app(db_path=None, market=None, start_live=True,
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
     )
+    try:
+        app.config["API_QUOTA_DAILY"] = max(
+            1, int(os.environ.get("STOCK_API_QUOTA_DAILY", "1000")))
+    except ValueError:
+        app.config["API_QUOTA_DAILY"] = 1000
+
+    def _env_int(name, default):
+        try:
+            return int(os.environ.get(name, default))
+        except (TypeError, ValueError):
+            return default
+
+    # Security hardening (5.2): limits are on by default; CSRF is enforced
+    # whenever login is required (the test/dev app with auth_required=False
+    # keeps it off unless STOCK_CSRF=1 is set explicitly).
+    app.config.setdefault("RATE_LIMIT_PER_MIN",
+                          _env_int("STOCK_RATE_LIMIT_PER_MIN", 600))
+    # CSRF defaults on for production-style apps (login required AND an
+    # explicit STOCK_SECRET_KEY); tests/dev can force it with STOCK_CSRF=1.
+    _csrf_default = "1" if (auth_required and os.environ.get("STOCK_SECRET_KEY")) else "0"
+    app.config.setdefault("CSRF_ENABLED",
+                          str(os.environ.get("STOCK_CSRF", _csrf_default)) != "0")
+    app.config["RATE_LIMITERS"] = {
+        "default": RateLimiter(app.config["RATE_LIMIT_PER_MIN"], 60),
+        "auth": RateLimiter(_env_int("STOCK_AUTH_RATE_LIMIT_PER_MIN", 60), 60),
+    }
+    app.config.setdefault("CSRF_EXEMPT_ENDPOINTS", set())
     cache = None
     if market is None:
+        provider = None
         if market_mode != "simulated":
             from realdata import PriceCache
 
             cache = PriceCache(db_path)  # shares stock.db with the Store
+            provider_name = os.environ.get("STOCK_DATA_PROVIDER", "").strip()
+            if provider_name:
+                try:
+                    from providers import discover_providers
+
+                    provider = discover_providers().get(provider_name)
+                    if provider is None:
+                        app.logger.warning(
+                            "Unknown STOCK_DATA_PROVIDER %r; using default",
+                            provider_name)
+                except Exception as exc:  # plugin discovery must not break startup
+                    app.logger.warning(
+                        "Data-provider discovery failed (%s); using default", exc)
         market = MarketEngine(mode=market_mode, fetcher=fetcher, cache=cache,
-                              intraday_fetcher=intraday_fetcher)
-    store = Store(db_path)
+                              intraday_fetcher=intraday_fetcher,
+                              provider=provider)
+    # SQLite by default; STOCK_DATABASE_URL switches to the optional Postgres
+    # backend (see README) without changing any route code.
+    store = get_store(db_path)
     app.config["MARKET"] = market
     app.config["STORE"] = store
+    _replica_url = os.environ.get("STOCK_REPLICA_URL", "").strip()
+    if _replica_url:
+        try:  # read-only routing with failover; default single-node unchanged
+            store.configure_read_replica(_replica_url)
+        except Exception:
+            pass
+    from billing import PLANS as _BILLING_PLANS
+    for _pid, _plan in _BILLING_PLANS.items():
+        try:
+            store.upsert_plan(_pid, _plan["name"], _plan["price_usd"],
+                              _plan["max_alerts"], _plan["max_api_keys"])
+        except Exception:
+            pass  # plan seeding is best-effort; defaults still apply
 
-    from jobs import JobQueue
+    metrics = MetricsRegistry()
+    app.config["METRICS"] = metrics
+    _started_at = time.time()
+
+    @app.before_request
+    def _metrics_start():
+        g._metrics_started = time.perf_counter()
+
+    @app.after_request
+    def _metrics_record(resp):
+        started = getattr(g, "_metrics_started", None)
+        if started is not None:
+            metrics.observe("http_request_ms",
+                            (time.perf_counter() - started) * 1000)
+            status_class = f"{resp.status_code // 100}xx"
+            metrics.inc(f"http_{status_class}_total")
+            rule = request.url_rule.rule if request.url_rule else "unmatched"
+            metrics.inc(f"http_route_{rule}_{status_class}_total")
+        return resp
+
+    from jobs import JobQueue, run_screener_digest, screener_digest_path
 
     _n_workers = 2 if start_live else 0
     try:
         _n_workers = int(os.environ.get("STOCK_WORKER_THREADS", _n_workers))
     except ValueError:
         pass
-    job_queue = JobQueue(store, workers=_n_workers if start_live else 0)
+    from scale import get_queue_adapter
+    _queue_adapter = get_queue_adapter()
+    job_queue = JobQueue(store, workers=_n_workers if start_live else 0,
+                         metrics=metrics,
+                         queue_adapter=_queue_adapter if _queue_adapter.external else None)
     job_queue.register("ping", lambda payload, progress: {"pong": True, **(payload or {})})
+    from webhooks_outbox import WebhookDispatcher
+    webhook_dispatcher = WebhookDispatcher(
+        store, transport=app.config.get("WEBHOOK_TRANSPORT"))
+    app.config["WEBHOOK_DISPATCHER"] = webhook_dispatcher
+    job_queue.register(
+        "webhook_delivery",
+        lambda payload, progress: webhook_dispatcher.process_due(
+            limit=int((payload or {}).get("limit", 100))))
+
+    def _warehouse_export_job(payload, progress):
+        from warehouse import (EXPORT_SCHEMAS, cleanup_exports, export_query,
+                               write_manifest)
+        payload = payload or {}
+        out_dir = Path(payload.get("out_dir")
+                       or app.config.get("WAREHOUSE_DIR")
+                       or os.environ.get("STOCK_WAREHOUSE_DIR", "backups/warehouse"))
+        sources = {
+            "prices": ("SELECT symbol, date, open, high, low, close, volume "
+                       "FROM price_history ORDER BY symbol, date", ()),
+            "predictions": ("SELECT id, symbol, as_of_date, horizon_days, base_price, "
+                            "predicted_price, signal, confidence, source "
+                            "FROM prediction_log ORDER BY id", ()),
+            "trades": ("SELECT id, symbol, side, qty, price, source, created_at "
+                       "FROM paper_trades ORDER BY id", ()),
+        }
+        kinds = [k for k in (payload.get("kinds") or list(EXPORT_SCHEMAS))
+                 if k in sources]
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        results = {}
+        for i, kind in enumerate(kinds):
+            sql, params = sources[kind]
+            path = Path(out_dir) / f"{kind}-{stamp}.csv"
+            try:
+                with store._connect() as conn:
+                    info = export_query(conn, sql, params, path,
+                                        EXPORT_SCHEMAS[kind])
+                results[kind] = write_manifest(out_dir, kind, info)
+            except Exception as exc:  # one unavailable source never kills the job
+                results[kind] = {"error": str(exc)}
+            progress(i + 1, len(kinds))
+        results["cleanup_removed"] = cleanup_exports(
+            out_dir, keep=int(payload.get("keep", 5)))
+        return results
+
+    job_queue.register("warehouse_export", _warehouse_export_job)
     app.config["JOB_QUEUE"] = job_queue
     if start_live:
         job_queue.start()
@@ -230,6 +373,9 @@ def create_app(db_path=None, market=None, start_live=True,
     fundamentals_cache = FundamentalsCache(db_path)
     fund_data = fundamentals_cache.load_all()
     app.config["FUNDAMENTALS"] = fund_data
+    app.config["SEGMENTS_FETCHER"] = fetch_segments
+    app.config["LLM_NARRATIVES_ENABLED"] = is_llm_enabled()
+    app.config["NARRATIVE_ADAPTER"] = local_model_adapter
     earnings_data = fundamentals_cache.load_all_earnings()
     app.config["EARNINGS"] = earnings_data
     earnings_histories_data = fundamentals_cache.load_all_earnings_history()
@@ -369,6 +515,46 @@ def create_app(db_path=None, market=None, start_live=True,
     def current_user_id():
         return getattr(g, "user_id", None) or session.get("user_id", 0)
 
+    def plan_limit(kind):
+        """Server-side plan gate: over-limit alert/key creation -> 402."""
+        def deco(fn):
+            @functools.wraps(fn)
+            def wrapper(*args, **kwargs):
+                from billing import PLANS, get_user_plan
+                uid = current_user_id()
+                plan = get_user_plan(store, uid)
+                limits = PLANS.get(plan, PLANS["free"])
+                if kind == "alerts":
+                    used, cap = len(store.alerts(user_id=uid)), limits["max_alerts"]
+                elif kind == "api_keys":
+                    used, cap = len(store.api_keys(uid)), limits["max_api_keys"]
+                else:
+                    used, cap = 0, 0
+                if used >= cap:
+                    return jsonify(
+                        error=f"{plan} plan limit reached ({kind}: {cap})",
+                        code="plan_limit", plan=plan, limit=cap, used=used,
+                        upgrade_url="/api/billing/checkout"), 402
+                return fn(*args, **kwargs)
+            return wrapper
+        return deco
+
+    @app.before_request
+    def rate_limit_request():
+        if request.path.startswith("/static/") or request.path in {"/sw.js", "/offline"}:
+            return
+        limiters = app.config["RATE_LIMITERS"]
+        limiter = (limiters["auth"] if request.path in {"/login", "/register"}
+                   else limiters["default"])
+        key = f"{request.remote_addr or '?'}|{request.endpoint or request.path}"
+        if limiter.allow(key):
+            return
+        retry = limiter.retry_after(key)
+        resp = jsonify(error="Rate limit exceeded", code="rate_limited",
+                       retry_after_seconds=retry)
+        resp.headers["Retry-After"] = str(retry)
+        return resp, 429
+
     @app.before_request
     def api_key_auth():
         key = request.headers.get("X-API-Key")
@@ -381,6 +567,21 @@ def create_app(db_path=None, market=None, start_live=True,
             return
         g.user_id = row["user_id"]
         g.api_key_id = row["id"]
+        limit = int(app.config.get("API_QUOTA_DAILY", 1000))
+        now = datetime.now()
+        allowed, used = store.consume_api_quota(
+            row["id"], now.date().isoformat(), limit)
+        g.api_quota = (limit, used)
+        if not allowed:
+            retry = max(1, int((now.replace(hour=23, minute=59, second=59)
+                                - now).total_seconds()) + 1)
+            resp = jsonify(error="API quota exceeded", code="quota_exceeded",
+                           limit=limit, used=used,
+                           retry_after_seconds=retry)
+            resp.headers["Retry-After"] = str(retry)
+            resp.headers["X-RateLimit-Limit"] = str(limit)
+            resp.headers["X-RateLimit-Remaining"] = "0"
+            return resp, 429
         # Throttle last_used writes to hourly.
         stamp = row.get("last_used_at")
         try:
@@ -409,6 +610,31 @@ def create_app(db_path=None, market=None, start_live=True,
                 return jsonify(error="Login required"), 401
             return redirect(url_for("login_page", next=path))
 
+    @app.before_request
+    def csrf_protect():
+        if not app.config.get("CSRF_ENABLED"):
+            return
+        if request.method in {"GET", "HEAD", "OPTIONS", "TRACE"}:
+            return
+        if request.headers.get("X-API-Key"):
+            return  # documented API-token exemption (key auth is header-based)
+        if request.endpoint in app.config.get("CSRF_EXEMPT_ENDPOINTS", set()):
+            return  # e.g. signed provider webhooks
+        submitted = request.headers.get("X-CSRF-Token") or request.form.get("csrf_token")
+        if not submitted and request.is_json:
+            submitted = (request.get_json(silent=True) or {}).get("csrf_token")
+        if not verify_csrf(session.get("csrf_token"), submitted):
+            return jsonify(error="CSRF token missing or invalid",
+                           code="csrf_failed"), 403
+
+    @app.context_processor
+    def csrf_context():
+        token = session.get("csrf_token")
+        if not token:
+            token = new_csrf_token()
+            session["csrf_token"] = token
+        return {"csrf_token": lambda: token}
+
     @app.after_request
     def security_headers(resp):
         resp.headers.setdefault("X-Content-Type-Options", "nosniff")
@@ -418,6 +644,19 @@ def create_app(db_path=None, market=None, start_live=True,
             "Content-Security-Policy",
             "default-src 'self'; script-src 'self'; style-src 'self'; "
             "img-src 'self' data:")
+        api_path = request.path.replace("/api/v1/", "/api/", 1) if request.path.startswith(
+            "/api/v1/") else request.path
+        if (api_path.startswith(("/api/brokers/", "/api/broker-credentials"))
+                or api_path in {"/api/broker-quote", "/api/stream"}
+                or request.args.get("provider") == "upstox"):
+            resp.headers["Cache-Control"] = "no-store"
+            resp.headers["Referrer-Policy"] = "no-referrer"
+        quota = getattr(g, "api_quota", None)
+        if quota is not None:
+            limit, used = quota
+            resp.headers.setdefault("X-RateLimit-Limit", str(limit))
+            resp.headers.setdefault("X-RateLimit-Remaining",
+                                    str(max(0, limit - used)))
         return resp
 
     _stream_subscribers = set()
@@ -467,22 +706,39 @@ def create_app(db_path=None, market=None, start_live=True,
         url = store.get_setting(user_id, "webhook_url", "")
         if not url:
             return
+        try:
+            event_type = payload.get("type") or payload.get("kind") or "notification"
+            delivery = webhook_dispatcher.enqueue(user_id, url, event_type, payload)
+        except Exception:
+            return  # webhook failures never affect delivery
 
-        def _post():
+        def _deliver():
             try:
-                data = json.dumps(payload).encode()
-                headers = {"Content-Type": "application/json"}
-                secret = store.get_setting(user_id, "webhook_secret", "")
-                if secret:
-                    headers["X-Webhook-Signature"] = hmac.new(
-                        secret.encode(), data, hashlib.sha256).hexdigest()
-                req = urllib.request.Request(url, data=data, headers=headers,
-                                             method="POST")
-                urllib.request.urlopen(req, timeout=5).read(1024)
+                webhook_dispatcher.attempt(delivery["id"])
             except Exception:
-                pass  # webhook failures never affect delivery
+                pass  # recorded as pending/dead-letter, never raised
 
-        threading.Thread(target=_post, daemon=True).start()
+        threading.Thread(target=_deliver, daemon=True).start()
+
+    def _send_telegram(user_id, text):
+        raw = store.get_setting(user_id, "telegram_creds")
+        if not raw:
+            return
+        try:
+            from alerts import send_telegram_message
+            from brokerdata import decrypt_secret
+            creds = json.loads(decrypt_secret(raw, app.secret_key))
+        except Exception:
+            return
+        if not creds.get("bot_token") or not creds.get("chat_id"):
+            return
+        transport = app.config.get("TELEGRAM_TRANSPORT")
+
+        def _send():
+            send_telegram_message(creds["bot_token"], creds["chat_id"],
+                                  text, transport=transport)
+
+        threading.Thread(target=_send, daemon=True).start()
 
     def notify_user(user_id, kind, title, body="", link=""):
         """Deliver by the user's digest_frequency setting: immediate ->
@@ -505,6 +761,9 @@ def create_app(db_path=None, market=None, start_live=True,
             _send_web_push(user_id, {
                 "kind": kind, "title": title, "body": body, "link": link,
             })
+            _send_telegram(user_id, f"{title}\n{body}".strip())
+
+    app.config["NOTIFY_USER"] = notify_user
 
     def flush_pending(user_id):
         rows = store.pending(user_id)
@@ -1354,8 +1613,60 @@ def create_app(db_path=None, market=None, start_live=True,
             work()
         return True
 
+    def process_webhook_deliveries(threaded=False):
+        def work():
+            try:
+                webhook_dispatcher.process_due()
+            except Exception:
+                pass  # retries stay pending; never break the scheduler
+
+        if threaded:
+            threading.Thread(target=work, daemon=True).start()
+        else:
+            work()
+    _screener_digest_state = {"date": None, "job_id": None}
+
+    def maybe_screener_digest(force=False, threaded=False):
+        """Once per day: enqueue the deterministic screener digest job.
+
+        Skips enqueueing when today's artifact already exists (or when this
+        process already scheduled today's run). The job itself is also
+        idempotent per day, so duplicate enqueues produce no duplicate file.
+        """
+        today = datetime.now().date().isoformat()
+        if not force and _screener_digest_state.get("date") == today:
+            return False
+        out_dir = app.config.get("SCREENER_DIGEST_OUT_DIR") \
+            or os.environ.get("STOCK_DIGEST_DIR", "backups")
+        mf = str(app.config.get("SCREENER_DIGEST_MARKET")
+                 or os.environ.get("STOCK_DIGEST_MARKET", "ALL")).upper()
+        if mf not in {"ALL", "US", "IN"}:
+            mf = "ALL"
+        if screener_digest_path(mf, today, out_dir).exists() and not force:
+            _screener_digest_state["date"] = today
+            return False
+        try:
+            top_n = int(app.config.get("SCREENER_DIGEST_TOP_N", 10) or 10)
+        except (TypeError, ValueError):
+            top_n = 10
+        filters = app.config.get("SCREENER_DIGEST_FILTERS") or {}
+        payload = {
+            "market": mf,
+            "filters": filters if isinstance(filters, dict) else {},
+            "top_n": top_n,
+            "channel": str(app.config.get("SCREENER_DIGEST_CHANNEL") or "file"),
+            "date": today,
+            "out_dir": out_dir,
+        }
+        row = job_queue.enqueue(0, "screener_digest", payload)
+        _screener_digest_state.update(date=today, job_id=row.get("id"))
+        return True
+
+    app.config["SCREENER_DIGEST"] = maybe_screener_digest
+
     def _on_tick():
         evaluate_alerts_now()
+        process_webhook_deliveries(threaded=True)
         maybe_log_live_predictions()
         maybe_refresh_fundamentals(threaded=True)
         maybe_refresh_earnings(threaded=True)
@@ -1366,6 +1677,7 @@ def create_app(db_path=None, market=None, start_live=True,
         maybe_precompute_relative(threaded=True)
         maybe_check_signal_flips(threaded=True)
         maybe_daily_digest()
+        maybe_screener_digest(threaded=True)
         maybe_check_fundamental_alerts(threaded=True)
         maybe_check_formula_alerts(threaded=True)
         _fn = app.config.get("CHECK_STRATEGY_ALERTS")
@@ -1639,11 +1951,20 @@ def create_app(db_path=None, market=None, start_live=True,
             return target
         return "/"
 
-    def audit(action, detail=""):
+    def audit(action, detail="", target="", before=None, after=None):
         try:
             store.log_action(current_user_id(), action, detail)
         except Exception:
             pass
+        try:
+            store.audit_append(current_user_id(),
+                               session.get("username") or "user", action,
+                               target=target, before=before, after=after,
+                               payload={"detail": str(detail)[:500]})
+        except Exception:
+            # Auditing must never block the request it is recording.
+            app.logger.warning("audit chain append failed for %s", action,
+                               exc_info=True)
 
     def _start_session(user):
         session.clear()
@@ -1707,6 +2028,7 @@ def create_app(db_path=None, market=None, start_live=True,
     @app.get("/logout")
     def logout():
         audit("logout")
+        _stop_upstox_stream(current_user_id())
         session.clear()
         return redirect(url_for("login_page"))
 
@@ -1719,19 +2041,33 @@ def create_app(db_path=None, market=None, start_live=True,
                        cached_symbols=cache.count_symbols() if cache else 0,
                        prediction_logs=store.prediction_log_count())
 
+    @app.get("/metrics")
+    def metrics_endpoint():
+        snap = metrics.snapshot()
+        snap["uptime_seconds"] = round(time.time() - _started_at, 1)
+        return jsonify(mode=market.mode, **snap)
+
+    _stocks_cache = TTLCache(maxsize=64, ttl_s=3.0)
+
     @app.get("/api/stocks")
     def api_stocks():
-        rows = market.list_all(
-            query=request.args.get("q", ""),
-            sort=request.args.get("sort", "change_pct"),
-            order=request.args.get("order", "desc"),
-            market=request.args.get("market", "ALL"),
-        )
+        query = request.args.get("q", "")
+        sort = request.args.get("sort", "change_pct")
+        order = request.args.get("order", "desc")
+        market_filter = request.args.get("market", "ALL")
+        key = (query, sort, order, market_filter)
+        rows = _stocks_cache.get(key)
+        if rows is None:
+            rows = market.list_all(query=query, sort=sort, order=order,
+                                   market=market_filter)
+            _stocks_cache.set(key, rows)
         watched = set(store.watchlist(current_user_id()))
-        for row in rows:
-            row["watched"] = row["symbol"] in watched
-            row["atm_iv_pct"] = (options_data.get(row["symbol"]) or {}).get("atm_iv_pct")
-        return jsonify(rows)
+        # Copy: per-user fields must never leak into the shared cache.
+        return jsonify([{
+            **row,
+            "watched": row["symbol"] in watched,
+            "atm_iv_pct": (options_data.get(row["symbol"]) or {}).get("atm_iv_pct"),
+        } for row in rows])
 
     @app.get("/api/stocks/<symbol>")
     def api_stock(symbol):
@@ -1778,6 +2114,29 @@ def create_app(db_path=None, market=None, start_live=True,
         payload = {**payload, "selected_horizon_days": horizon,
                    "selected_signal": payload["signals"][str(horizon)]}
         return jsonify(payload)
+
+    @app.get("/api/stocks/<symbol>/narrative")
+    def api_stock_narrative(symbol):
+        sym = symbol.upper()
+        if not market.has(sym):
+            return jsonify(error="Unknown symbol"), 404
+        try:
+            horizon = int(request.args.get("horizon", 30))
+        except ValueError:
+            horizon = None
+        if horizon not in HORIZONS:
+            return jsonify(error=f"horizon must be one of {list(HORIZONS)}"), 400
+        try:
+            payload = get_prediction(sym)
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 422
+        facts = build_facts(payload, fundamentals=fund_data.get(sym),
+                            horizon_days=horizon)
+        result = generate_narrative_result(
+            facts,
+            enabled=app.config.get("LLM_NARRATIVES_ENABLED"),
+            adapter=app.config.get("NARRATIVE_ADAPTER"))
+        return jsonify(symbol=sym, horizon_days=horizon, facts=facts, **result)
 
     def parse_market_horizon():
         """(market_filter, horizon, error_response_or_None) from query args."""
@@ -2242,6 +2601,18 @@ def create_app(db_path=None, market=None, start_live=True,
         return jsonify(generated_at=datetime.now().isoformat(timespec="seconds"),
                        **portfolio_risk(market, summary["holdings"]))
 
+    @app.get("/api/paper-trades/risk")
+    def api_paper_trades_risk():
+        try:
+            conf = float(request.args.get("confidence", 0.95) or 0.95)
+            thresh = float(request.args.get("threshold", 0.25) or 0.25)
+        except (TypeError, ValueError):
+            return jsonify(error="confidence and threshold must be numbers"), 400
+        if not 0.5 <= conf < 1.0:
+            return jsonify(error="confidence must be in [0.5, 1.0)"), 400
+        return jsonify(paper_portfolio_risk(market, store, user_id=current_user_id(),
+                                            confidence=conf, concentration_threshold=thresh))
+
     @app.get("/api/portfolio/tax-buckets")
     def api_tax_buckets():
         """Unrealised gains split ≤365d vs >365d holding period, per currency.
@@ -2427,6 +2798,7 @@ def create_app(db_path=None, market=None, start_live=True,
         return jsonify(enriched_alerts())
 
     @app.post("/api/alerts")
+    @plan_limit("alerts")
     def api_alert_add():
         data = request.get_json(silent=True) or {}
         symbol = str(data.get("symbol", "")).upper()
@@ -2456,6 +2828,8 @@ def create_app(db_path=None, market=None, start_live=True,
                 return jsonify(error="target_price must be positive"), 400
             alert = store.alert_add(symbol, condition, target, note,
                                     user_id=current_user_id())
+        audit("alert_created", f"{symbol} {condition}", target=str(alert["id"]),
+              after=alert)
         evaluate_alerts_now()  # fires immediately if the condition already holds
         return jsonify(enrich_alert(store.alert(alert["id"]),
                                     market.get(symbol))), 201
@@ -2478,13 +2852,17 @@ def create_app(db_path=None, market=None, start_live=True,
         else:
             store.alert_deactivate(alert_id)
         alert = store.alert(alert_id)
+        audit("alert_updated", f"active={data['active']}",
+              target=str(alert_id), after=alert)
         return jsonify(enrich_alert(alert, market.get(alert["symbol"])))
 
     @app.delete("/api/alerts/<int:alert_id>")
     def api_alert_remove(alert_id):
-        if owned_alert(alert_id) is None:
+        existing = owned_alert(alert_id)
+        if existing is None:
             return jsonify(error="Unknown alert"), 404
         store.alert_remove(alert_id)
+        audit("alert_deleted", target=str(alert_id), before=existing)
         return jsonify(id=alert_id, removed=True)
 
     # -- API: fundamentals -------------------------------------------------------
@@ -2806,6 +3184,64 @@ def create_app(db_path=None, market=None, start_live=True,
         return {"warmed": len(symbols), "market": mf}
 
     job_queue.register("warm_forecasts", _warm_handler)
+
+    def screener_digest_scorer(market_filter, filters=[], top_n=10):
+        """Score symbols with the same forecast inputs the screener uses.
+
+        Keeps the digest deterministic: ranked by predicted change (desc),
+        ties broken by symbol; only the digest columns are emitted.
+        """
+        filters = filters if isinstance(filters, dict) else {}
+        try:
+            horizon = int(filters.get("horizon", 30) or 30)
+        except (TypeError, ValueError):
+            horizon = 30
+        if horizon not in HORIZONS:
+            horizon = 30
+        signal = str(filters.get("signal") or "any").lower()
+        sector = str(filters.get("sector") or "any").lower()
+        min_change = filters.get("min_change_pct")
+        try:
+            min_change = None if min_change in (None, "") else float(min_change)
+        except (TypeError, ValueError):
+            min_change = None
+        rows = []
+        for quote in market.list_all(market=market_filter):
+            if sector != "any" and str(quote.get("sector", "")).lower() != sector:
+                continue
+            try:
+                p = get_prediction(quote["symbol"])
+            except Exception:
+                continue
+            pred = next((x for x in (p.get("predictions") or [])
+                         if x.get("horizon_days") == horizon), None)
+            if pred is None:
+                continue
+            sig = (p.get("signals") or {}).get(str(horizon))
+            if signal != "any" and str(sig or "").lower() != signal:
+                continue
+            change_pct = pred.get("change_pct")
+            if min_change is not None and (change_pct is None
+                                           or change_pct < min_change):
+                continue
+            rows.append({
+                "symbol": quote.get("symbol", ""),
+                "name": quote.get("name", ""),
+                "market": quote.get("market", ""),
+                "price": quote.get("price", 0.0),
+                "change_pct": change_pct if change_pct is not None else 0.0,
+                "score": round(float(change_pct or 0.0), 4),
+                "signal": sig,
+                "confidence": p.get("confidence"),
+            })
+        rows.sort(key=lambda r: (-float(r.get("score") or 0.0),
+                                 str(r.get("symbol") or "")))
+        return rows[: int(top_n)]
+
+    job_queue.register(
+        "screener_digest",
+        lambda payload, progress: run_screener_digest(
+            payload, progress, scorer=screener_digest_scorer))
 
     @app.post("/api/screener/warm")
     def api_screener_warm():
@@ -3744,6 +4180,55 @@ def create_app(db_path=None, market=None, start_live=True,
         return jsonify(enrich_alert(store.alert(alert["id"]), market.get(symbol))), 201
 
     # -- API: notification center ------------------------------------------------------
+    @app.get("/api/notifications/telegram")
+    def api_telegram_get():
+        from alerts import mask_telegram_token
+        from brokerdata import decrypt_secret
+        uid = current_user_id()
+        raw = store.get_setting(uid, "telegram_creds")
+        if not raw:
+            return jsonify(configured=False, bot_token="", chat_id="")
+        try:
+            creds = json.loads(decrypt_secret(raw, app.secret_key))
+        except Exception:
+            return jsonify(configured=False, bot_token="", chat_id="")
+        return jsonify(
+            configured=True,
+            bot_token=mask_telegram_token(creds.get("bot_token", "")),
+            chat_id=creds.get("chat_id", ""),
+        )
+
+    @app.post("/api/notifications/telegram")
+    def api_telegram_save():
+        from alerts import mask_telegram_token
+        from brokerdata import encrypt_secret
+        body = request.get_json(silent=True) or {}
+        bot_token = (body.get("bot_token") or "").strip()
+        chat_id = str(body.get("chat_id") or "").strip()
+        if not bot_token or not chat_id:
+            return jsonify(error="bot_token and chat_id are required"), 400
+        uid = current_user_id()
+        enc = encrypt_secret(json.dumps({"bot_token": bot_token, "chat_id": chat_id}), app.secret_key)
+        store.set_setting(uid, "telegram_creds", enc)
+        return jsonify(configured=True, bot_token=mask_telegram_token(bot_token), chat_id=chat_id)
+
+    @app.post("/api/notifications/telegram/test")
+    def api_telegram_test():
+        from alerts import send_telegram_message
+        from brokerdata import decrypt_secret
+        uid = current_user_id()
+        raw = store.get_setting(uid, "telegram_creds")
+        if not raw:
+            return jsonify(error="Telegram not configured"), 400
+        creds = json.loads(decrypt_secret(raw, app.secret_key))
+        ok, err = send_telegram_message(
+            creds.get("bot_token"),
+            creds.get("chat_id"),
+            "Test alert from Stock Tracker",
+            transport=app.config.get("TELEGRAM_TRANSPORT"),
+        )
+        return jsonify(ok=ok, error=err)
+
     @app.get("/api/notifications")
     def api_notifications():
         uid = current_user_id()
@@ -4008,6 +4493,150 @@ def create_app(db_path=None, market=None, start_live=True,
             return err
         return jsonify(_persist_backtest(sym, result)), 201
 
+    @app.post("/api/share")
+    def api_share_create():
+        import hashlib
+        import hmac
+        import secrets
+        from datetime import datetime, timedelta
+        body = request.get_json(silent=True) or {}
+        kind = str(body.get("kind") or "snapshot").strip()
+        raw_payload = body.get("payload")
+        if not isinstance(raw_payload, dict):
+            return jsonify(error="payload must be a JSON object"), 400
+        pii_keys = {"user_id", "userid", "email", "password", "password_hash",
+                    "token", "access_token", "refresh_token", "secret", "api_key",
+                    "apikey", "owner", "user", "account", "session", "cookie"}
+
+        def strip_pii(obj):
+            if isinstance(obj, dict):
+                return {k: strip_pii(v) for k, v in obj.items()
+                        if str(k).lower().replace("-", "_") not in pii_keys}
+            if isinstance(obj, list):
+                return [strip_pii(v) for v in obj]
+            return obj
+
+        clean = strip_pii(raw_payload)
+        if not isinstance(clean, dict):
+            clean = {"value": clean}
+        clean["_schema"] = 1
+        try:
+            ttl_hours = int(body.get("ttl_hours", 24) or 24)
+        except (TypeError, ValueError):
+            return jsonify(error="ttl_hours must be an integer"), 400
+        ttl_hours = max(1, min(720, ttl_hours))
+        expires_at = (datetime.now() + timedelta(hours=ttl_hours)).isoformat(timespec="seconds")
+        token_id = secrets.token_urlsafe(12)
+        sig = hmac.new(str(app.secret_key).encode("utf-8"), token_id.encode("utf-8"), hashlib.sha256).hexdigest()[:16]
+        token = f"{token_id}.{sig}"
+        store.create_share_link(token_id, current_user_id(), kind, clean, expires_at)
+        audit("share_create", f"{kind} {token_id}")
+        return jsonify(token=token, token_id=token_id, url=f"/share/{token}", expires_at=expires_at), 201
+
+    @app.get("/api/share")
+    def api_share_list():
+        return jsonify(links=store.list_share_links(current_user_id()))
+
+    @app.get("/share/<token>")
+    def public_share_view(token):
+        import hashlib
+        import hmac
+        from datetime import datetime
+        if "." not in token:
+            return jsonify(error="Invalid share token"), 403
+        token_id, sig = token.rsplit(".", 1)
+        expected = hmac.new(str(app.secret_key).encode("utf-8"), token_id.encode("utf-8"), hashlib.sha256).hexdigest()[:16]
+        if not hmac.compare_digest(sig, expected):
+            return jsonify(error="Tampered share token"), 403
+        rec = store.get_share_link(token_id)
+        if not rec:
+            return jsonify(error="Share link not found"), 404
+        if rec["revoked"] or rec["expires_at"] < datetime.now().isoformat(timespec="seconds"):
+            return jsonify(error="Share link expired or revoked"), 410
+        if "application/json" in (request.headers.get("Accept") or ""):
+            return jsonify(kind=rec["kind"], payload=rec["payload"], expires_at=rec["expires_at"])
+        return render_template("share.html", kind=rec["kind"], payload=rec["payload"], expires_at=rec["expires_at"])
+
+    @app.delete("/api/share/<token_id>")
+    def api_share_revoke(token_id):
+        ok = store.revoke_share_link(token_id, current_user_id())
+        if not ok:
+            return jsonify(error="Share link not found"), 404
+        audit("share_revoke", token_id)
+        return jsonify(revoked=True, token_id=token_id)
+    @app.get("/api/billing/plan")
+    def api_billing_plan():
+        from billing import PLANS, get_user_plan
+        plan = get_user_plan(store, current_user_id())
+        return jsonify(plan=plan, limits=PLANS[plan])
+
+    @app.post("/api/billing/checkout")
+    def api_billing_checkout():
+        from billing import PLANS, create_checkout_session
+        data = request.get_json(silent=True) or {}
+        plan = str(data.get("plan") or "pro")
+        if plan not in PLANS or plan == "free":
+            return jsonify(error=f"plan must be one of {[p for p in PLANS if p != 'free']}"), 400
+        checkout = create_checkout_session(plan, current_user_id(), request.host_url)
+        audit("billing_checkout", f"{plan} {checkout['id']}")
+        return jsonify(session=checkout), 201
+
+    @app.post("/api/billing/webhook")
+    def api_billing_webhook():
+        import os
+        from billing import (PLANS, parse_webhook_event, set_user_plan,
+                             verify_stripe_signature)
+        secret = app.config.get("STRIPE_WEBHOOK_SECRET") or os.environ.get("STRIPE_WEBHOOK_SECRET", "")
+        raw = request.get_data()
+        sig = request.headers.get("Stripe-Signature", "")
+        if not verify_stripe_signature(raw, sig, secret):
+            return jsonify(error="Invalid Stripe signature"), 400
+        ev = parse_webhook_event(raw)
+        if ev is None:
+            return jsonify(error="Invalid webhook payload"), 400
+        obj = ((ev.get("data") or {}).get("object") or {})
+        if ev.get("type") == "checkout.session.completed":
+            meta = obj.get("metadata") or {}
+            try:
+                uid = int(meta.get("user_id") or 0)
+            except (TypeError, ValueError):
+                return jsonify(error="Invalid user_id metadata"), 400
+            plan = meta.get("plan") or "pro"
+            if plan not in PLANS:
+                return jsonify(error="Invalid plan metadata"), 400
+            set_user_plan(store, uid, plan,
+                          stripe_customer_id=obj.get("customer"),
+                          stripe_subscription_id=obj.get("subscription"))
+        elif ev.get("type") == "customer.subscription.deleted":
+            sub = store.get_subscription_by_stripe(obj.get("id"))
+            if sub:
+                set_user_plan(store, sub["user_id"], "free", status="canceled")
+        return jsonify(received=True)
+
+    @app.post("/api/strategies/export")
+    def api_strategies_export():
+        body = request.get_json(silent=True) or {}
+        try:
+            doc = export_strategy_json(
+                body.get("name", "custom"),
+                body.get("entry", ""),
+                body.get("exit", ""),
+                params=body.get("params"),
+                config=body.get("config"),
+            )
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        return jsonify(doc)
+
+    @app.post("/api/strategies/import")
+    def api_strategies_import():
+        body = request.get_json(silent=True)
+        try:
+            doc = validate_strategy_json(body)
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        return jsonify(doc)
+
     @app.get("/api/backtests")
     def api_backtests_list():
         return jsonify(store.backtests(current_user_id()))
@@ -4161,6 +4790,25 @@ def create_app(db_path=None, market=None, start_live=True,
         return jsonify(store.audit_log(current_user_id(),
                                        limit=max(1, min(limit, 500))))
 
+    @app.get("/api/account/audit-chain")
+    def api_audit_chain():
+        try:
+            limit = int(request.args.get("limit", 50))
+        except (TypeError, ValueError):
+            return jsonify(error="limit must be an integer"), 400
+        try:
+            before_id = int(request.args["before_id"]) if request.args.get("before_id") else None
+        except (TypeError, ValueError):
+            return jsonify(error="before_id must be an integer"), 400
+        return jsonify(store.audit_entries(
+            current_user_id(), action=request.args.get("action") or None,
+            before_id=before_id, limit=limit))
+
+    @app.get("/api/account/audit-chain/verify")
+    def api_audit_chain_verify():
+        ok, bad_id = store.verify_audit_chain()
+        return jsonify(ok=ok, first_bad_id=bad_id)
+
     # -- API: API keys (account) -----------------------------------------------------
     @app.get("/account")
     def account_page():
@@ -4171,6 +4819,7 @@ def create_app(db_path=None, market=None, start_live=True,
         return jsonify(store.api_keys(current_user_id()))
 
     @app.post("/api/account/api-keys")
+    @plan_limit("api_keys")
     def api_key_create():
         data = request.get_json(silent=True) or {}
         name = str(data.get("name", "")).strip()[:60] or "unnamed"
@@ -4189,6 +4838,118 @@ def create_app(db_path=None, market=None, start_live=True,
         store.delete_api_key(kid, current_user_id())
         audit("api_key_revoked", str(kid))
         return jsonify(id=kid, removed=True)
+
+    @app.post("/api/account/api-keys/<int:kid>/rotate")
+    def api_key_rotate(kid):
+        old = next((k for k in store.api_keys(current_user_id())
+                    if k["id"] == kid), None)
+        if old is None:
+            return jsonify(error="Unknown API key"), 404
+        plaintext, key_hash, prefix = generate_api_key()
+        row = store.create_api_key(current_user_id(), old["name"], key_hash, prefix)
+        # Revoke the old key immediately; only the new plaintext is ever shown.
+        store.delete_api_key(kid, current_user_id())
+        audit("api_key_rotated", f"{kid}->{row['id']}")
+        return jsonify({**{k: row[k] for k in
+                           ("id", "name", "prefix", "created_at", "last_used_at")},
+                        "key": plaintext, "rotated_from": kid}), 201
+    # -- API: workspaces & roles (5.5) ---------------------------------------
+    def _workspace_guard(ws_id, action="read"):
+        """(workspace, member, error_response). Non-members get 404, never 403,
+        so workspace existence is not leaked across tenants."""
+        ws = store.workspace(ws_id)
+        if ws is None:
+            return None, None, (jsonify(error="Workspace not found"), 404)
+        member = store.workspace_member(ws_id, current_user_id())
+        if member is None:
+            return ws, None, (jsonify(error="Workspace not found"), 404)
+        if not role_allows(member["role"], action):
+            return ws, member, (jsonify(error="Insufficient workspace role",
+                                        code="forbidden", role=member["role"],
+                                        required=action), 403)
+        return ws, member, None
+
+    @app.get("/api/workspaces")
+    def api_workspaces():
+        return jsonify(workspaces=store.workspaces_for_user(current_user_id()))
+
+    @app.post("/api/workspaces")
+    def api_workspace_create():
+        data = request.get_json(silent=True) or {}
+        name = str(data.get("name") or "").strip()[:80]
+        if not name:
+            return jsonify(error="name is required"), 400
+        ws = store.create_workspace(current_user_id(), name)
+        audit("workspace_created", f"{name} ws={ws['id']}")
+        return jsonify(workspace=ws, role="admin"), 201
+
+    @app.get("/api/workspaces/<int:ws_id>")
+    def api_workspace_detail(ws_id):
+        ws, member, err = _workspace_guard(ws_id)
+        if err:
+            return err
+        return jsonify(workspace=ws, role=member["role"],
+                       members=store.workspace_members(ws_id))
+
+    @app.post("/api/workspaces/<int:ws_id>/invites")
+    def api_workspace_invite(ws_id):
+        ws, member, err = _workspace_guard(ws_id, "invite_member")
+        if err:
+            return err
+        data = request.get_json(silent=True) or {}
+        role = str(data.get("role") or "viewer")
+        if role not in ROLES:
+            return jsonify(error=f"role must be one of {list(ROLES)}"), 400
+        invite = store.create_workspace_invite(
+            ws_id, role=role, email=str(data.get("email") or ""),
+            invited_by=current_user_id())
+        audit("workspace_invite", f"{ws_id} {role}")
+        return jsonify(invite=invite), 201
+
+    @app.post("/api/workspaces/accept")
+    def api_workspace_accept():
+        data = request.get_json(silent=True) or {}
+        token = str(data.get("token") or "").strip()
+        if not token:
+            return jsonify(error="token is required"), 400
+        try:
+            member = store.accept_workspace_invite(token, current_user_id())
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        if member is None:
+            return jsonify(error="Invite not found"), 404
+        audit("workspace_joined", str(member["workspace_id"]))
+        return jsonify(member=member)
+
+    @app.patch("/api/workspaces/<int:ws_id>/members/<int:member_id>")
+    def api_workspace_member_role(ws_id, member_id):
+        ws, member, err = _workspace_guard(ws_id, "change_role")
+        if err:
+            return err
+        data = request.get_json(silent=True) or {}
+        role = str(data.get("role") or "")
+        if role not in ROLES:
+            return jsonify(error=f"role must be one of {list(ROLES)}"), 400
+        target = store.workspace_member(ws_id, member_id)
+        if target is None:
+            return jsonify(error="Workspace member not found"), 404
+        admins = [m for m in store.workspace_members(ws_id) if m["role"] == "admin"]
+        if target["role"] == "admin" and role != "admin" and len(admins) <= 1:
+            return jsonify(error="Cannot demote the last admin"), 400
+        store.set_member_role(ws_id, member_id, role)
+        audit("workspace_role_changed", f"{ws_id}:{member_id}->{role}")
+        return jsonify(member=store.workspace_member(ws_id, member_id))
+
+    @app.delete("/api/workspaces/<int:ws_id>/members/<int:member_id>")
+    def api_workspace_member_remove(ws_id, member_id):
+        ws, member, err = _workspace_guard(ws_id, "remove_member")
+        if err:
+            return err
+        if store.workspace_member(ws_id, member_id) is None:
+            return jsonify(error="Workspace member not found"), 404
+        store.remove_workspace_member(ws_id, member_id)
+        audit("workspace_member_removed", f"{ws_id}:{member_id}")
+        return jsonify(removed=True, member_id=member_id)
 
     @app.get("/api/stocks/<symbol>/backtest/optimize")
     def api_backtest_optimize(symbol):
@@ -4352,6 +5113,7 @@ def create_app(db_path=None, market=None, start_live=True,
                 market, [q["symbol"] for q in quotes if q["sector"] == sector])
         payload = {"market": market_filter,
                    **market_breadth(market, symbols),
+                   "advance_decline": breadth_advance_decline(market, symbols),
                    "by_sector": by_sector}
         _breadth_cache[market_filter] = (time.time() + 300, payload)
         return jsonify(payload)
@@ -4387,7 +5149,26 @@ def create_app(db_path=None, market=None, start_live=True,
         "digest_frequency": {"immediate", "daily", "off"},
         "default_horizon": {"1", "7", "30", "90"},
         "paper_auto_alerts": {"0", "1"},
+        "locale": set(SUPPORTED_LOCALES),
+        "display_currency": set(SUPPORTED_CURRENCIES),
     }
+
+    @app.get("/api/i18n")
+    def api_i18n():
+        settings = store.settings(current_user_id())
+        locale = str(settings.get("locale") or "en")
+        currency = str(settings.get("display_currency") or "USD")
+        if locale not in SUPPORTED_LOCALES:
+            locale = "en"
+        if currency not in SUPPORTED_CURRENCIES:
+            currency = "USD"
+        return jsonify(
+            locale=locale, currency=currency,
+            supported_locales=list(SUPPORTED_LOCALES),
+            supported_currencies=list(SUPPORTED_CURRENCIES),
+            strings=catalogue(locale),
+            display_example=format_currency(
+                convert_fx(1234.56, "USD", currency), currency, locale))
 
     @app.get("/api/account/settings")
     def api_settings_get():
@@ -4425,7 +5206,38 @@ def create_app(db_path=None, market=None, start_live=True,
             store.set_setting(uid, key, value)
         if data.get("digest_frequency") == "immediate":
             flush_pending(uid)  # switching to immediate releases queued events
+        audit("settings_changed", ",".join(sorted(data)))
         return jsonify(store.settings(uid))
+
+    @app.get("/api/webhooks/deliveries")
+    def api_webhook_deliveries():
+        try:
+            limit = int(request.args.get("limit", 50))
+        except (TypeError, ValueError):
+            return jsonify(error="limit must be an integer"), 400
+        if not 1 <= limit <= 200:
+            return jsonify(error="limit must be between 1 and 200"), 400
+        rows = store.list_webhook_deliveries(current_user_id(), limit=limit)
+        return jsonify(deliveries=[{
+            "id": r["id"], "event_id": r["event_id"],
+            "event_type": r["event_type"], "status": r["status"],
+            "attempts": r["attempts"], "max_attempts": r["max_attempts"],
+            "next_attempt_at": r["next_attempt_at"],
+            "last_status": r["last_status"], "last_error": r["last_error"],
+            "created_at": r["created_at"], "delivered_at": r["delivered_at"],
+        } for r in rows])
+
+    @app.post("/api/webhooks/deliveries/<int:delivery_id>/replay")
+    def api_webhook_replay(delivery_id):
+        row = store.webhook_delivery(delivery_id)
+        if row is None or row["user_id"] != current_user_id():
+            return jsonify(error="Webhook delivery not found"), 404
+        updated = webhook_dispatcher.replay(delivery_id,
+                                            user_id=current_user_id())
+        if updated is None:
+            return jsonify(error="Webhook delivery not found"), 404
+        return jsonify(replayed=True, id=updated["id"],
+                       status=updated["status"], attempts=updated["attempts"])
 
     @app.get("/settings")
     def settings_page():
@@ -4474,6 +5286,24 @@ def create_app(db_path=None, market=None, start_live=True,
 
     _peer_cache = {}
 
+    @app.get("/api/stocks/<symbol>/seasonality")
+    def api_seasonality(symbol):
+        sym = symbol.upper()
+        if not market.has(sym):
+            return jsonify(error="Unknown symbol"), 404
+        try:
+            permutations = int(request.args.get("permutations", 1000))
+        except (TypeError, ValueError):
+            return jsonify(error="permutations must be an integer"), 400
+        if not 100 <= permutations <= 5000:
+            return jsonify(error="permutations must be between 100 and 5000"), 400
+        mode = request.args.get("mode")
+        if mode is not None and mode not in ("month", "weekday"):
+            return jsonify(error="mode must be month or weekday"), 400
+        modes = (mode,) if mode else ("month", "weekday")
+        return jsonify(symbol=sym, **analyze_seasonality(
+            market.dated_closes(sym), modes=modes, permutations=permutations))
+
     @app.get("/api/stocks/<symbol>/correlated-peers")
     def api_correlated_peers(symbol):
         if not market.has(symbol.upper()):
@@ -4486,11 +5316,62 @@ def create_app(db_path=None, market=None, start_live=True,
         _peer_cache[sym] = (time.time() + 300, payload)
         return jsonify(payload)
 
+    @app.get("/api/stocks/<symbol>/peer-comparison")
+    def api_peer_comparison(symbol):
+        sym = symbol.upper()
+        if not market.has(sym):
+            return jsonify(error="Unknown symbol"), 404
+        try:
+            limit = int(request.args.get("limit", 5))
+        except (TypeError, ValueError):
+            return jsonify(error="limit must be an integer"), 400
+        if not 1 <= limit <= 20:
+            return jsonify(error="limit must be between 1 and 20"), 400
+        meta = {}
+        for s in market.symbols():
+            q = market.get(s) or {}
+            meta[s] = {"sector": q.get("sector"), "country": q.get("country"),
+                       "market_cap": (fund_data.get(s) or {}).get("market_cap")}
+        return jsonify(peer_comparison(sym, meta, fund_data, limit=limit))
+
+    @app.get("/api/stocks/<symbol>/segments")
+    def api_stock_segments(symbol):
+        sym = symbol.upper()
+        quote = market.get(sym)
+        if not quote:
+            return jsonify(error="Unknown symbol"), 404
+        cached = fundamentals_cache.segments(sym)
+        if cached is not None:
+            return jsonify(symbol=sym, **cached, cached=True)
+        if request.args.get("refresh") not in ("1", "true", "yes"):
+            return jsonify(symbol=sym, segments=[], fetched_at=None, cached=False,
+                           message="No cached segment data; pass refresh=1 to fetch.")
+        fetcher = app.config.get("SEGMENTS_FETCHER")
+        if fetcher is None:
+            return jsonify(error="Segment fetching is not configured"), 502
+        try:
+            fetched = fetcher({sym: quote["currency"]})
+        except Exception:
+            return jsonify(error="Segment data unavailable from provider"), 502
+        rows = (fetched or {}).get(sym) or []
+        if not rows:
+            return jsonify(symbol=sym, segments=[], fetched_at=None, cached=False,
+                           message="Provider has no segment breakdown for this symbol.")
+        saved = fundamentals_cache.save_segments(sym, rows)
+        return jsonify(symbol=sym, **saved, cached=False)
+
     # -- API: self-hosted docs -------------------------------------------------------------
     ENDPOINTS = [
         ("Market", "GET", "/api/health", "Mode, real/simulated/cached symbol counts"),
+        ("Notifications", "GET", "/api/webhooks/deliveries?limit=", "Outbound webhook delivery log (status, attempts, errors)"),
+        ("Notifications", "POST", "/api/webhooks/deliveries/<int:delivery_id>/replay", "Replay a failed/dead-letter webhook delivery"),
+        ("Portfolio", "GET", "/api/paper-trades/tax?jurisdiction=", "FIFO realized gains: India STCG/LTCG by FY or US-style annual summary"),
+        ("Market", "GET", "/metrics", "Process metrics: HTTP/job counters and timings (JSON)"),
+        ("Market", "GET", "/api/stocks/<symbol>/seasonality?mode=&permutations=", "Significance+stability gated month/weekday seasonality (descriptive)"),
+        ("Portfolio", "GET", "/api/paper-trades/stress?scenario=", "Beta/sector stress scenarios for the paper portfolio"),
         ("Market", "GET", "/api/stocks?q=&sort=&order=&market=", "All quotes (market=ALL|US|IN)"),
         ("Market", "GET", "/api/stocks/<symbol>", "Single quote incl. data source"),
+        ("Predictions", "GET", "/api/stocks/<symbol>/narrative?horizon=", "Grounded forecast narrative (local LLM opt-in, template fallback)"),
         ("Market", "GET", "/api/stocks/<symbol>/history?range=&format=&agg=", "Close or OHLC series (agg=week|month)"),
         ("Market", "GET", "/api/indices", "Headline indices + USD/INR (cached 5m)"),
         ("Market", "GET", "/api/market-flows?days=", "FII/DII daily net flows (cached 5m)"),
@@ -4513,11 +5394,23 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Predictions", "GET", "/api/stocks/<symbol>/backtest?fast=&slow=&fee=&strategy=", "SMA / RSI / MACD / Bollinger backtest strategies"),
         ("Predictions", "GET", "/api/stocks/<symbol>/backtest/intraday?interval=&days=", "Strategy backtest on intraday bars"),
         ("Predictions", "POST", "/api/stocks/<symbol>/backtest/save", "Run and save a backtest"),
+        ("Predictions", "POST", "/api/share", "Create an expiring HMAC-signed read-only share link"),
+        ("Predictions", "GET", "/api/share", "List your share links (revoked/expiry status)"),
+        ("Predictions", "GET", "/share/<token>", "View a read-only shared snapshot (403 tampered, 410 expired/revoked)"),
+        ("Predictions", "DELETE", "/api/share/<token_id>", "Revoke a share link immediately"),
+        ("Settings", "GET", "/api/billing/plan", "Get current user plan and limits"),
+        ("Settings", "POST", "/api/billing/checkout", "Create a sandbox checkout session for a paid plan"),
+        ("Settings", "POST", "/api/billing/webhook", "Stripe webhook (HMAC verified, timestamp tolerance)"),
+        ("Notifications", "GET", "/api/notifications/telegram", "Get masked Telegram alert config"),
+        ("Notifications", "POST", "/api/notifications/telegram", "Save encrypted Telegram bot token and chat_id"),
+        ("Notifications", "POST", "/api/notifications/telegram/test", "Send a test Telegram alert"),
         ("Predictions", "GET", "/api/backtests", "List saved backtests"),
         ("Predictions", "GET", "/api/backtests/<int:bid>/export", "Export a saved backtest's parameters as JSON"),
         ("Predictions", "POST", "/api/backtests/import", "Import backtest parameters (run + save)"),
         ("Predictions", "DELETE", "/api/backtests/<int:bid>", "Delete saved backtest"),
         ("Predictions", "POST", "/api/backtest/<symbol>/sweep", "Parameterised walk-forward sweep for custom strategies (OOS-ranked)"),
+        ("Predictions", "POST", "/api/strategies/export", "Export strategy DSL + params + config as strategy-v1 JSON"),
+        ("Predictions", "POST", "/api/strategies/import", "Validate and import a strategy-v1 JSON payload"),
         ("Predictions", "GET", "/api/stocks/<symbol>/backtest/optimize?strategy=&sort=", "Split-half parameter search; rank by return/sharpe/sortino/calmar/robust"),
         ("Predictions", "GET", "/api/stocks/<symbol>/backtest/walkforward?strategy=&windows=", "Expanding-window walk-forward: adaptive + fixed-param out-of-sample ranking"),
         ("Accuracy", "GET", "/api/prediction-accuracy?market=&source=&horizon=", "Score logged forecasts vs actuals"),
@@ -4550,6 +5443,7 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Reports", "GET", "/api/portfolio/rebalance.csv", "Rebalance order ticket CSV"),
         ("Portfolio", "GET", "/api/portfolio/sector-allocation", "Sector weights per currency (+combined USD)"),
         ("Portfolio", "GET", "/api/portfolio/risk", "Volatility/drawdown/beta + equity curve"),
+        ("Portfolio", "GET", "/api/paper-trades/risk?confidence=&threshold=", "Paper portfolio VaR (hist/param), correlation matrix, beta, concentration warnings"),
         ("Portfolio", "GET", "/api/portfolio/backtest?fast=&slow=&fee=&strategy=", "Strategy backtest (sma/rsi/macd/bollinger/custom) on the whole portfolio"),
         ("Portfolio", "GET", "/api/portfolio/rebalance-backtest?freq=&fee=&slippage=", "Periodic equal-weight rebalance backtest"),
         ("Portfolio", "GET", "/api/portfolio/backtest/optimize?strategy=&sort=", "Split-half grid search on portfolio series; same ranking options"),
@@ -4591,6 +5485,18 @@ def create_app(db_path=None, market=None, start_live=True,
         ("BrokerData", "DELETE", "/api/broker-credentials/<provider>", "Delete broker credentials"),
         ("BrokerData", "GET", "/api/broker-quote?symbol=&provider=", "Live quote via user's own broker account"),
         ("BrokerData", "POST", "/api/broker-credentials/test", "Test broker credentials with a live quote"),
+        ("BrokerData", "GET", "/api/brokers/upstox/connect", "Start Upstox OAuth connection"),
+        ("BrokerData", "GET", "/api/brokers/upstox/callback", "Complete Upstox OAuth connection"),
+        ("BrokerData", "GET", "/api/brokers/upstox/status", "Upstox connection status"),
+        ("BrokerData", "POST", "/api/brokers/upstox/disconnect", "Disconnect Upstox"),
+        ("BrokerData", "GET", "/api/brokers/upstox/profile", "Upstox user profile"),
+        ("BrokerData", "GET", "/api/brokers/upstox/holdings", "Upstox long-term holdings"),
+        ("BrokerData", "GET", "/api/brokers/upstox/positions", "Upstox open positions"),
+        ("BrokerData", "GET", "/api/brokers/upstox/orders", "Upstox order history"),
+        ("BrokerData", "GET", "/api/brokers/upstox/candles", "Upstox historical or intraday candles (intraday=1)"),
+        ("BrokerData", "POST", "/api/brokers/upstox/stream", "Start Upstox live market stream"),
+        ("BrokerData", "GET", "/api/brokers/upstox/stream", "Upstox live stream status"),
+        ("BrokerData", "DELETE", "/api/brokers/upstox/stream", "Stop Upstox live market stream"),
         ("Data", "POST", "/api/data/bhavcopy", "Import one day of official NSE/BSE bhavcopy EOD bars into the price cache"),
         ("Fundamentals", "GET", "/api/stocks/<symbol>/quarterly", "Quarterly statements history (cached)"),
         ("Fundamentals", "POST", "/api/stocks/<symbol>/quarterly/refresh", "Refresh quarterly statements"),
@@ -4611,14 +5517,16 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Earnings", "GET", "/api/stocks/<symbol>/options", "Options-implied move (cached, US chains)"),
         ("Earnings", "POST", "/api/stocks/<symbol>/options/refresh", "Refresh options summary"),
         ("Earnings", "POST", "/api/options/refresh-all?market=", "Refresh options summaries (+IV snapshots) for all symbols"),
+        ("Earnings", "GET", "/api/options/oi-history?symbol=&days=", "Per-strike OI time-series, PCR trend, and max pain from stored snapshots"),
         ("Earnings", "GET", "/api/stocks/<symbol>/options/iv-history", "ATM IV snapshot history + percentile stats"),
+        ("Earnings", "GET", "/api/stocks/<symbol>/options/analytics?kind=&expiry=&r=", "Per-strike IV solver, Black-Scholes Greeks, ATM IV, skew, IV rank/percentile"),
         ("Earnings", "GET", "/api/stocks/<symbol>/options/iv-surface?expiries=", "IV by strike across expiries (surface)"),
         ("Earnings", "GET", "/api/stocks/<symbol>/options/chain?expiry=", "Full options chain (near-ATM)"),
         ("Earnings", "POST", "/api/stocks/<symbol>/options/chain/refresh", "Refresh options chain"),
         ("Earnings", "GET", "/api/stocks/<symbol>/options/oi-changes?expiry=", "Open-interest changes between last two chain fetches"),
         ("Alerts", "GET/POST", "/api/oi-alerts", "Notify when a strike's OI moves >= threshold % between chain fetches"),
         ("Alerts", "DELETE", "/api/oi-alerts/<int:oid>", "Delete OI alert"),
-        ("Earnings", "GET", "/api/indices/<name>/options/chain?expiry=", "Index options chain (NIFTY/BANKNIFTY/FINNIFTY/SENSEX/SPX/NDX)"),
+        ("Earnings", "GET", "/api/indices/<name>/options/chain?expiry=", "Index options chain (provider=upstox for Indian indices, default Yahoo)"),
         ("Earnings", "POST", "/api/indices/<name>/options/chain/refresh", "Refresh index options chain"),
         ("Dividends", "GET", "/api/stocks/<symbol>/dividend", "Next ex-dividend date (cached)"),
         ("Dividends", "POST", "/api/stocks/<symbol>/dividend/refresh", "Refresh dividend for one symbol"),
@@ -4632,6 +5540,14 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Planner", "GET", "/api/planner/sip", "SIP growth projection"),
         ("Planner", "GET", "/api/planner/goal", "Required monthly SIP for a target"),
         ("Account", "GET", "/api/account/audit-log", "Security audit trail (own actions)"),
+        ("Workspaces", "GET/POST", "/api/workspaces", "List / create workspaces"),
+        ("Workspaces", "GET", "/api/workspaces/<int:ws_id>", "Workspace detail + members"),
+        ("Workspaces", "POST", "/api/workspaces/<int:ws_id>/invites", "Invite a member (admin)"),
+        ("Workspaces", "POST", "/api/workspaces/accept", "Accept a workspace invite"),
+        ("Workspaces", "PATCH/DELETE", "/api/workspaces/<int:ws_id>/members/<int:member_id>", "Change role / remove member (admin)"),
+        ("Account", "GET", "/api/account/audit-chain?action=&before_id=&limit=", "Tamper-evident hash-chained audit entries (own entries, paginated)"),
+        ("Account", "GET", "/api/account/audit-chain/verify", "Verify the audit hash chain (reports first bad entry)"),
+        ("Account", "GET", "/api/i18n", "Translation catalogue + display currency for the current user"),
         ("Notifications", "GET", "/api/push/vapid-public-key", "Web-push VAPID public key + configured flag"),
         ("Notifications", "POST", "/api/push/subscribe", "Register a Web Push subscription"),
         ("Notifications", "DELETE", "/api/push/subscribe", "Remove a Web Push subscription"),
@@ -4641,9 +5557,12 @@ def create_app(db_path=None, market=None, start_live=True,
         ("Account", "PUT", "/api/account/settings", "Update settings (validated)"),
         ("Account", "GET/POST", "/api/account/api-keys", "List / create API keys (plain key shown once)"),
         ("Account", "DELETE", "/api/account/api-keys/<int:kid>", "Revoke API key"),
+        ("Account", "POST", "/api/account/api-keys/<int:kid>/rotate", "Rotate API key (old key invalidated immediately, new key shown once)"),
         ("Screener", "GET/POST", "/api/screener/presets", "List / save named screener presets"),
         ("Screener", "DELETE", "/api/screener/presets/<int:preset_id>", "Delete preset"),
         ("Market", "GET", "/api/stocks/<symbol>/correlated-peers", "Most-correlated peers"),
+        ("Fundamentals", "GET", "/api/stocks/<symbol>/peer-comparison?limit=", "Sector + market-cap-band peer comparison"),
+        ("Fundamentals", "GET", "/api/stocks/<symbol>/segments?refresh=", "Cached segment revenue breakdown (24h TTL)"),
         ("Market", "GET", "/api/docs.json", "This endpoint inventory as JSON"),
         ("Account", "GET", "/api/export", "Download all your data as JSON"),
         ("Account", "POST", "/api/import", "Import exported JSON (invalid entries skipped)"),
@@ -5145,6 +6064,9 @@ def create_app(db_path=None, market=None, start_live=True,
 
         row = store.broker_cred(uid, provider)
         if row is None:
+            if provider == "upstox":
+                from brokerdata import BrokerAuthError
+                raise BrokerAuthError("upstox: connect in Settings")
             raise BrokerError(f"{provider} credentials not configured")
         return {
             "api_key": decrypt_secret(row.get("api_key_enc"), app.secret_key),
@@ -5183,6 +6105,10 @@ def create_app(db_path=None, market=None, start_live=True,
         sec_ids = data.get("security_ids")
         if sec_ids is not None and not isinstance(sec_ids, dict):
             return jsonify(error="security_ids must be an object map"), 400
+        if provider == "upstox":
+            if not isinstance(data.get("access_token"), str) or not data["access_token"].strip():
+                return jsonify(error="Upstox access token is required"), 400
+            _stop_upstox_stream(current_user_id())
         row = store.save_broker_cred(
             current_user_id(), provider,
             encrypt_secret(data.get("api_key") or "", app.secret_key),
@@ -5193,6 +6119,8 @@ def create_app(db_path=None, market=None, start_live=True,
 
     @app.delete("/api/broker-credentials/<provider>")
     def api_broker_credential_delete(provider):
+        if provider.lower() == "upstox":
+            _stop_upstox_stream(current_user_id())
         store.delete_broker_cred(current_user_id(), provider.lower())
         return jsonify(provider=provider.lower(), removed=True)
 
@@ -5217,8 +6145,10 @@ def create_app(db_path=None, market=None, start_live=True,
             fetcher = broker_fetcher or fetch_quote
             q = fetcher(provider, symbol, creds,
                         currency=market.get(symbol)["currency"])
-        except (BrokerError, Exception) as exc:  # noqa: BLE001 - surface provider error
+        except BrokerError as exc:
             return jsonify(error=str(exc)), 502
+        except Exception:
+            return jsonify(error="Broker quote request failed"), 502
         return jsonify(configured=True, **q)
 
     @app.post("/api/broker-credentials/test")
@@ -5235,9 +6165,207 @@ def create_app(db_path=None, market=None, start_live=True,
             fetcher = broker_fetcher or fetch_quote
             q = fetcher(provider, symbol, creds,
                         currency=market.get(symbol)["currency"])
-        except (BrokerError, Exception) as exc:  # noqa: BLE001
+        except BrokerError as exc:
             return jsonify(error=str(exc)), 502
+        except Exception:
+            return jsonify(error="Broker quote request failed"), 502
         return jsonify(ok=True, **q)
+
+    def _upstox_oauth_config():
+        return (app.config.get("UPSTOX_CLIENT_ID") or os.environ.get("UPSTOX_CLIENT_ID"),
+                app.config.get("UPSTOX_CLIENT_SECRET") or os.environ.get("UPSTOX_CLIENT_SECRET"),
+                app.config.get("UPSTOX_REDIRECT_URI") or os.environ.get("UPSTOX_REDIRECT_URI")
+                or url_for("api_upstox_callback", _external=True))
+
+    def _stop_upstox_stream(uid):
+        state = _upstox_streams.pop(uid, None)
+        if state:
+            state["running"] = state["connected"] = False
+            try:
+                state["stream"].close()
+            except Exception:
+                pass
+
+    @app.get("/api/brokers/upstox/connect")
+    def api_upstox_connect():
+        from brokerdata import BrokerError, upstox_authorization_url
+        client_id, client_secret, redirect_uri = _upstox_oauth_config()
+        if not client_id or not client_secret:
+            return jsonify(error="Upstox OAuth is not configured on the server"), 503
+        if getattr(g, "api_key_id", None):
+            return jsonify(error="Use a signed-in browser session for OAuth"), 400
+        state = secrets.token_urlsafe(24)
+        session["upstox_oauth_state"] = {"nonce": state, "uid": current_user_id(),
+                                         "created": time.time(), "redirect_uri": redirect_uri}
+        try:
+            return jsonify(url=upstox_authorization_url(client_id, redirect_uri, state))
+        except BrokerError as exc:
+            return jsonify(error=str(exc)), 503
+
+    @app.get("/api/brokers/upstox/callback")
+    def api_upstox_callback():
+        from brokerdata import (BrokerError, exchange_upstox_code, encrypt_secret,
+                                upstox_token_expiry)
+        state = request.args.get("state")
+        saved = session.pop("upstox_oauth_state", None)
+        if (not isinstance(saved, dict) or not state
+                or not hmac.compare_digest(state, saved["nonce"])
+                or saved["uid"] != current_user_id()
+                or not 0 <= time.time() - saved["created"] <= 600):
+            return jsonify(error="invalid or expired OAuth state; reconnect in Settings"), 400
+        if request.args.get("error") or not request.args.get("code"):
+            return redirect(url_for("settings_page", upstox="cancelled"))
+        client_id, client_secret, _ = _upstox_oauth_config()
+        try:
+            token = exchange_upstox_code(request.args["code"], client_id, client_secret,
+                                         saved["redirect_uri"])
+            _stop_upstox_stream(current_user_id())
+            store.save_broker_cred(current_user_id(), "upstox", "",
+                                   encrypt_secret(token["access_token"], app.secret_key),
+                                   extra={"expires_at": upstox_token_expiry()})
+        except BrokerError:
+            return redirect(url_for("settings_page", upstox="failed"))
+        return redirect(url_for("settings_page", upstox="connected"))
+
+    @app.get("/api/brokers/upstox/status")
+    def api_upstox_status():
+        from brokerdata import decrypt_secret
+        row = store.broker_cred(current_user_id(), "upstox")
+        expires = ((row or {}).get("extra") or {}).get("expires_at")
+        expired = False
+        if expires:
+            try:
+                expired = datetime.fromisoformat(expires) <= datetime.now(ZoneInfo("Asia/Kolkata"))
+            except (TypeError, ValueError):
+                expires = None  # old/manual token; validate against provider
+        connected = bool(row and decrypt_secret(row.get("access_token_enc"), app.secret_key)
+                         and not expired)
+        client_id, client_secret, _ = _upstox_oauth_config()
+        return jsonify(provider="upstox", connected=connected, configured=bool(row),
+                       oauth_available=bool(client_id and client_secret), expired=expired,
+                       updated_at=(row or {}).get("updated_at"), expires_at=expires)
+
+    @app.post("/api/brokers/upstox/disconnect")
+    def api_upstox_disconnect():
+        _stop_upstox_stream(current_user_id())
+        session.pop("upstox_oauth_state", None)
+        store.delete_broker_cred(current_user_id(), "upstox")
+        return jsonify(provider="upstox", connected=False)
+
+    def _upstox_error(exc):
+        from brokerdata import BrokerInputError, BrokerAuthError
+        status = 400 if isinstance(exc, BrokerInputError) else (
+            401 if isinstance(exc, BrokerAuthError) else 502)
+        return jsonify(error=str(exc)), status
+
+    def _upstox_call_json(kind, fn):
+        from brokerdata import BrokerError
+        try:
+            creds = _broker_creds(current_user_id(), "upstox")
+            return jsonify(**fn(creds))
+        except BrokerError as exc:
+            return _upstox_error(exc)
+        except Exception:
+            return jsonify(error="Upstox request failed"), 502
+
+    @app.get("/api/brokers/upstox/profile")
+    def api_upstox_profile():
+        from brokerdata import fetch_upstox_profile
+        return _upstox_call_json("profile", fetch_upstox_profile)
+
+    @app.get("/api/brokers/upstox/holdings")
+    def api_upstox_holdings():
+        from brokerdata import fetch_upstox_holdings
+        return _upstox_call_json("holdings", fetch_upstox_holdings)
+
+    @app.get("/api/brokers/upstox/positions")
+    def api_upstox_positions():
+        from brokerdata import fetch_upstox_positions
+        return _upstox_call_json("positions", fetch_upstox_positions)
+
+    @app.get("/api/brokers/upstox/orders")
+    def api_upstox_orders():
+        from brokerdata import fetch_upstox_orders
+        return _upstox_call_json("orders", fetch_upstox_orders)
+
+    @app.get("/api/brokers/upstox/candles")
+    def api_upstox_candles():
+        from brokerdata import fetch_upstox_candles, resolve_upstox_key
+        instrument = request.args.get("instrument_key") or request.args.get("symbol")
+        if not instrument:
+            return jsonify(error="instrument_key or symbol is required"), 400
+        def candles(creds):
+            key = resolve_upstox_key(instrument, creds)
+            return fetch_upstox_candles(
+                key, interval=request.args.get("interval", "1minute"),
+                to_date=request.args.get("to"), from_date=request.args.get("from"),
+                access_token=creds["access_token"], intraday=request.args.get("intraday") == "1")
+        return _upstox_call_json("candles", candles)
+
+    @app.post("/api/brokers/upstox/stream")
+    def api_upstox_stream_start():
+        from brokerdata import BrokerError, UpstoxStream, resolve_upstox_key
+        data = request.get_json(silent=True) or {}
+        symbols = data.get("symbols") or []
+        if not isinstance(symbols, list) or not symbols or len(symbols) > 100:
+            return jsonify(error="symbols must be a non-empty list of at most 100 items"), 400
+        if any(not isinstance(x, str) or not x.strip() for x in symbols):
+            return jsonify(error="symbols must contain non-empty strings"), 400
+        uid = current_user_id()
+        try:
+            creds = _broker_creds(uid, "upstox")
+            keys = list(dict.fromkeys(resolve_upstox_key(x, creds) for x in symbols))
+            _stop_upstox_stream(uid)
+            state = {"symbols": keys, "connected": False, "running": True,
+                     "last_message_at": None, "last_error": None, "latest": {}}
+
+            def on_message(payload):
+                if _upstox_streams.get(uid) is not state:
+                    return
+                state["connected"] = True
+                state["last_message_at"] = datetime.now(ZoneInfo("UTC")).isoformat()
+                state["latest"] = payload if isinstance(payload, dict) else {"raw": str(payload)}
+                _publish_event({"type": "upstox_quote", "provider": "upstox",
+                                "data": state["latest"]}, user_id=uid)
+
+            def on_error(_error):
+                state["connected"] = state["running"] = False
+                state["last_error"] = "Upstox stream failed; reconnect or restart"
+
+            def on_close(*_args):
+                state["connected"] = state["running"] = False
+
+            stream = UpstoxStream(creds["access_token"], on_message, on_error, on_close)
+            state["stream"] = stream
+            _upstox_streams[uid] = state
+
+            def run_stream():
+                try:
+                    stream.start(keys)
+                except Exception as exc:  # noqa: BLE001 - background provider boundary
+                    on_error(exc)
+
+            threading.Thread(target=run_stream, daemon=True).start()
+            return jsonify(started=True, symbols=keys)
+        except BrokerError as exc:
+            return _upstox_error(exc)
+        except Exception:
+            return jsonify(error="Upstox stream could not start"), 502
+
+    @app.get("/api/brokers/upstox/stream")
+    def api_upstox_stream_status():
+        state = _upstox_streams.get(current_user_id())
+        if not state:
+            return jsonify(running=False, connected=False, symbols=[])
+        return jsonify(running=state["running"], connected=state["connected"],
+                       symbols=state["symbols"],
+                       last_message_at=state["last_message_at"],
+                       last_error=state["last_error"], latest=state["latest"])
+
+    @app.delete("/api/brokers/upstox/stream")
+    def api_upstox_stream_stop():
+        _stop_upstox_stream(current_user_id())
+        return jsonify(stopped=True)
 
     @app.post("/api/data/bhavcopy")
     def api_bhavcopy_import():
@@ -5324,6 +6452,22 @@ def create_app(db_path=None, market=None, start_live=True,
         return jsonify(symbol=symbol.upper(),
                        options=options_data[symbol.upper()], cached=True)
 
+    @app.get("/api/options/oi-history")
+    def api_options_oi_history():
+        sym = (request.args.get("symbol") or "").strip().upper()
+        if not sym:
+            return jsonify(error="symbol is required"), 400
+        if not market.get(sym):
+            return jsonify(error=f"Unknown symbol: {sym}"), 404
+        try:
+            days = int(request.args.get("days", 30) or 30)
+        except (TypeError, ValueError):
+            return jsonify(error="days must be an integer"), 400
+        if not 1 <= days <= 365:
+            return jsonify(error="days must be between 1 and 365"), 400
+        expiry = request.args.get("expiry") or None
+        return jsonify(fundamentals_cache.oi_history(sym, days=days, expiry=expiry))
+
     @app.post("/api/options/refresh-all")
     def api_options_refresh_all():
         market_filter = request.args.get("market", "ALL").upper()
@@ -5380,6 +6524,7 @@ def create_app(db_path=None, market=None, start_live=True,
             "Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
     app.config["PUBLISH_EVENT"] = _publish_event
+    _upstox_streams = {}
 
     def _fetch_chain(symbol, expiry=None):
         fetcher = options_chain_fetcher or _fetch_options_chain_yahoo
@@ -5425,6 +6570,39 @@ def create_app(db_path=None, market=None, start_live=True,
         if row is None:
             return jsonify(error="Options chain unavailable from provider"), 502
         return jsonify(symbol=sym, chain=row, cached=True)
+
+    @app.get("/api/stocks/<symbol>/options/analytics")
+    def api_options_analytics(symbol):
+        sym = symbol.upper()
+        if not market.has(sym):
+            return jsonify(error="Unknown symbol"), 404
+        kind = (request.args.get("kind") or "call").lower()
+        if kind not in {"call", "put"}:
+            return jsonify(error="kind must be call or put"), 400
+        try:
+            rate = float(request.args.get("r", 0) or 0)
+        except (TypeError, ValueError):
+            return jsonify(error="r must be a number"), 400
+        expiry = request.args.get("expiry")
+        chain = options_chain_data.get(sym)
+        if chain is None or (expiry and chain.get("expiry") != expiry):
+            chain = _fetch_chain(sym, expiry)
+        if chain is None:
+            return jsonify(error="Options chain unavailable from provider"), 502
+        try:
+            spot = float(chain.get("current_price") or market.get(sym)["price"])
+        except (TypeError, ValueError):
+            spot = float(market.get(sym)["price"])
+        try:
+            expiry_date = datetime.strptime(str(chain.get("expiry"))[:10], "%Y-%m-%d")
+            days = max(1, (expiry_date - datetime.now()).days)
+        except (TypeError, ValueError):
+            days = 30
+        rows = chain.get(kind + "s") or chain.get(kind) or []
+        return jsonify(
+            symbol=sym, expiry=chain.get("expiry"),
+            **options_analytics(rows, spot, days / 365.0, r=rate, kind=kind,
+                                iv_history=fundamentals_cache.iv_history(sym)))
 
     @app.get("/api/stocks/<symbol>/options/oi-changes")
     def api_options_oi_changes(symbol):
@@ -5578,6 +6756,19 @@ def create_app(db_path=None, market=None, start_live=True,
         options_chain_data[key.upper()] = saved
         return saved
 
+    def _upstox_index_chain(key, spec, expiry):
+        from brokerdata import BrokerError, UPSTOX_INDEX_KEYS, fetch_upstox_option_chain
+        if key not in UPSTOX_INDEX_KEYS:
+            return jsonify(error="Upstox option chains are supported for Indian indices only"), 400
+        try:
+            row = fetch_upstox_option_chain(key, _broker_creds(current_user_id(), "upstox"), expiry)
+            return jsonify(symbol=key, name=spec["name"], chain=row,
+                           provider="upstox", cached=False, index=True)
+        except BrokerError as exc:
+            return _upstox_error(exc)
+        except Exception:
+            return jsonify(error="Upstox option chain request failed"), 502
+
     @app.get("/api/indices/<name>/options/chain")
     def api_index_options_chain(name):
         key = name.upper()
@@ -5586,6 +6777,8 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error="Unknown index (try NIFTY, BANKNIFTY, "
                                  "FINNIFTY, SENSEX, SPX, NDX)"), 404
         expiry = request.args.get("expiry")
+        if request.args.get("provider") == "upstox":
+            return _upstox_index_chain(key, spec, expiry)
         cached = options_chain_data.get(key)
         if cached and (not expiry or cached.get("expiry") == expiry):
             return jsonify(symbol=key, name=spec["name"], chain=cached,
@@ -5604,6 +6797,8 @@ def create_app(db_path=None, market=None, start_live=True,
         if not spec:
             return jsonify(error="Unknown index (try NIFTY, BANKNIFTY, "
                                  "FINNIFTY, SENSEX, SPX, NDX)"), 404
+        if request.args.get("provider") == "upstox":
+            return _upstox_index_chain(key, spec, request.args.get("expiry"))
         row = _fetch_index_chain(key, request.args.get("expiry"))
         if row is None:
             return jsonify(error="Index options chain unavailable from "
@@ -5722,6 +6917,43 @@ def create_app(db_path=None, market=None, start_live=True,
         summary = paper_summary(trades, _paper_prices({t["symbol"] for t in trades}),
                                 corp_actions=_cas)
         return jsonify(trades=trades, **summary)
+
+    @app.get("/api/paper-trades/tax")
+    def api_paper_tax():
+        jurisdiction = (request.args.get("jurisdiction") or "IN").upper()
+        if jurisdiction not in {"IN", "US"}:
+            return jsonify(error="jurisdiction must be IN or US"), 400
+        trades = store.paper_trades(current_user_id())
+        corp = {}
+        for s in {t["symbol"] for t in trades}:
+            ca = fundamentals_cache.corp_actions(s)
+            if ca:
+                corp[s] = ca
+        return jsonify(**tax_report(trades, jurisdiction, corp_actions=corp))
+
+    @app.get("/api/paper-trades/stress")
+    def api_paper_stress():
+        scenario = request.args.get("scenario")
+        if scenario is not None and scenario not in STRESS_SCENARIOS:
+            return jsonify(error=f"scenario must be one of {sorted(STRESS_SCENARIOS)}"), 400
+        trades = store.paper_trades(current_user_id())
+        summary = paper_summary(trades, _paper_prices({t["symbol"] for t in trades}))
+        positions = []
+        for p in summary.get("positions") or []:
+            qty = float(p.get("qty") or 0.0)
+            px = float(p.get("current_price") or 0.0)
+            if abs(qty) * px <= 0:
+                continue
+            positions.append({
+                "symbol": p["symbol"], "market_value": abs(qty) * px,
+                "sector": (market.get(p["symbol"]) or {}).get("sector"),
+            })
+        betas = {p["symbol"]: beta_vs_benchmark(market, p["symbol"])
+                 for p in positions}
+        keys = [scenario] if scenario else list(STRESS_SCENARIOS)
+        return jsonify(betas=betas,
+                       scenarios={k: stress_test_portfolio(
+                           positions, betas=betas, scenario=k) for k in keys})
 
     @app.post("/api/paper-trades")
     def api_paper_trade_add():
@@ -5842,6 +7074,25 @@ def create_app(db_path=None, market=None, start_live=True,
         if request.path.startswith("/api/"):
             return jsonify(error="Not found"), 404
         return "Not found", 404
+
+    # -- API v1 aliases (5.8): additive; legacy /api paths keep working ------
+    _v1_rules = []
+    for rule in list(app.url_map.iter_rules()):
+        if not rule.rule.startswith("/api/") or rule.rule.startswith("/api/v1/"):
+            continue
+        if rule.endpoint == "static":
+            continue
+        methods = sorted((rule.methods or set()) - {"HEAD", "OPTIONS"})
+        if not methods:
+            continue
+        v1_rule = "/api/v1" + rule.rule[len("/api"):]
+        app.add_url_rule(v1_rule, endpoint=f"v1_{rule.endpoint}",
+                         view_func=app.view_functions[rule.endpoint],
+                         methods=methods)
+        _v1_rules.append((v1_rule, methods, rule.rule))
+    for v1_rule, methods, legacy in _v1_rules:
+        ENDPOINTS.append(("API v1", "/".join(methods), v1_rule,
+                          f"Alias of {legacy}"))
 
     return app
 
