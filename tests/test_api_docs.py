@@ -22,6 +22,16 @@ class TestApiDocs(unittest.TestCase):
         self.assertIn("/api/portfolio/tax-buckets", paths)
         self.assertEqual(c.get("/api-docs").status_code, 200)
 
+    def test_account_routes_use_account_blueprint(self):
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        app = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                         auth_required=False)
+        for endpoint in ("account.api_settings_get", "account.api_keys_list",
+                         "account.api_audit_log", "account.api_backups_list"):
+            self.assertEqual(app.view_functions[endpoint].__module__,
+                             "web.account")
+
     def test_saved_layouts_crud(self):
         f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
         f.close()

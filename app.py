@@ -41,7 +41,6 @@ from alerts import CONDITIONS, condition_met
 from alerts import enrich as enrich_alert
 from auth import (
     LoginThrottle,
-    generate_api_key,
     generate_vapid_keypair,
     hash_api_key,
     hash_password,
@@ -161,6 +160,7 @@ from tracking import (
 )
 from tracking import backfill as backfill_predictions
 from tracking import evaluate as evaluate_log
+from web.account import create_account_blueprint
 from web.docs import ENDPOINTS, docs_bp
 from web.extensions import get_cache, init_extensions
 from web.helpers import audit, current_user_id, plan_limit
@@ -4814,78 +4814,6 @@ def create_app(db_path=None, market=None, start_live=True,
         audit("import", str(counts))
         return jsonify(counts)
 
-    @app.get("/api/account/audit-log")
-    def api_audit_log():
-        try:
-            limit = int(request.args.get("limit", 100))
-        except ValueError:
-            return jsonify(error="limit must be a number"), 400
-        return jsonify(store.audit_log(current_user_id(),
-                                       limit=max(1, min(limit, 500))))
-
-    @app.get("/api/account/audit-chain")
-    def api_audit_chain():
-        try:
-            limit = int(request.args.get("limit", 50))
-        except (TypeError, ValueError):
-            return jsonify(error="limit must be an integer"), 400
-        try:
-            before_id = int(request.args["before_id"]) if request.args.get("before_id") else None
-        except (TypeError, ValueError):
-            return jsonify(error="before_id must be an integer"), 400
-        return jsonify(store.audit_entries(
-            current_user_id(), action=request.args.get("action") or None,
-            before_id=before_id, limit=limit))
-
-    @app.get("/api/account/audit-chain/verify")
-    def api_audit_chain_verify():
-        ok, bad_id = store.verify_audit_chain()
-        return jsonify(ok=ok, first_bad_id=bad_id)
-
-    # -- API: API keys (account) -----------------------------------------------------
-    @app.get("/account")
-    def account_page():
-        return render_template("account.html")
-
-    @app.get("/api/account/api-keys")
-    def api_keys_list():
-        return jsonify(store.api_keys(current_user_id()))
-
-    @app.post("/api/account/api-keys")
-    @plan_limit("api_keys")
-    def api_key_create():
-        data = request.get_json(silent=True) or {}
-        name = str(data.get("name", "")).strip()[:60] or "unnamed"
-        plaintext, key_hash, prefix = generate_api_key()
-        row = store.create_api_key(current_user_id(), name, key_hash, prefix)
-        audit("api_key_created", name)
-        return jsonify({**{k: row[k] for k in
-                           ("id", "name", "prefix", "created_at", "last_used_at")},
-                        "key": plaintext}), 201
-
-    @app.delete("/api/account/api-keys/<int:kid>")
-    def api_key_delete(kid):
-        mine = {k["id"] for k in store.api_keys(current_user_id())}
-        if kid not in mine:
-            return jsonify(error="Unknown API key"), 404
-        store.delete_api_key(kid, current_user_id())
-        audit("api_key_revoked", str(kid))
-        return jsonify(id=kid, removed=True)
-
-    @app.post("/api/account/api-keys/<int:kid>/rotate")
-    def api_key_rotate(kid):
-        old = next((k for k in store.api_keys(current_user_id())
-                    if k["id"] == kid), None)
-        if old is None:
-            return jsonify(error="Unknown API key"), 404
-        plaintext, key_hash, prefix = generate_api_key()
-        row = store.create_api_key(current_user_id(), old["name"], key_hash, prefix)
-        # Revoke the old key immediately; only the new plaintext is ever shown.
-        store.delete_api_key(kid, current_user_id())
-        audit("api_key_rotated", f"{kid}->{row['id']}")
-        return jsonify({**{k: row[k] for k in
-                           ("id", "name", "prefix", "created_at", "last_used_at")},
-                        "key": plaintext, "rotated_from": kid}), 201
     # -- API: workspaces & roles (5.5) ---------------------------------------
     def _workspace_guard(ws_id, action="read"):
         """(workspace, member, error_response). Non-members get 404, never 403,
@@ -5176,16 +5104,6 @@ def create_app(db_path=None, market=None, start_live=True,
                        if _index_cache["at"] else None)
 
     # -- API: user settings ------------------------------------------------------------
-    SETTING_KEYS = {
-        "theme": {"dark", "light"},
-        "base_currency": {"USD", "INR"},
-        "digest_frequency": {"immediate", "daily", "off"},
-        "default_horizon": {"1", "7", "30", "90"},
-        "paper_auto_alerts": {"0", "1"},
-        "locale": set(SUPPORTED_LOCALES),
-        "display_currency": set(SUPPORTED_CURRENCIES),
-    }
-
     @app.get("/api/i18n")
     def api_i18n():
         settings = store.settings(current_user_id())
@@ -5202,45 +5120,6 @@ def create_app(db_path=None, market=None, start_live=True,
             strings=catalogue(locale),
             display_example=format_currency(
                 convert_fx(1234.56, "USD", currency), currency, locale))
-
-    @app.get("/api/account/settings")
-    def api_settings_get():
-        return jsonify(store.settings(current_user_id()))
-
-    @app.put("/api/account/settings")
-    def api_settings_put():
-        data = request.get_json(silent=True) or {}
-        if not isinstance(data, dict) or not data:
-            return jsonify(error="JSON object of settings expected"), 400
-        for key, value in data.items():
-            if key == "webhook_url":
-                v = str(value)
-                if v and not v.startswith(("http://", "https://")):
-                    return jsonify(error="webhook_url must start with http:// or https://"), 400
-                continue
-            if key == "webhook_secret":
-                if len(str(value)) > 128:
-                    return jsonify(error="webhook_secret max 128 chars"), 400
-                continue
-            if key == "paper_qty":
-                try:
-                    _pq = float(value)
-                except (TypeError, ValueError):
-                    return jsonify(error="paper_qty must be a number"), 400
-                if not 0 < _pq <= 10000:
-                    return jsonify(error="paper_qty must be between 0 and 10000"), 400
-                continue
-            if key not in SETTING_KEYS:
-                return jsonify(error=f"Unknown setting: {key}"), 400
-            if str(value) not in SETTING_KEYS[key]:
-                return jsonify(error=f"Invalid value for {key}: {value}"), 400
-        uid = current_user_id()
-        for key, value in data.items():
-            store.set_setting(uid, key, value)
-        if data.get("digest_frequency") == "immediate":
-            flush_pending(uid)  # switching to immediate releases queued events
-        audit("settings_changed", ",".join(sorted(data)))
-        return jsonify(store.settings(uid))
 
     @app.get("/api/webhooks/deliveries")
     def api_webhook_deliveries():
@@ -5271,10 +5150,6 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error="Webhook delivery not found"), 404
         return jsonify(replayed=True, id=updated["id"],
                        status=updated["status"], attempts=updated["attempts"])
-
-    @app.get("/settings")
-    def settings_page():
-        return render_template("settings.html")
 
     # -- API: news -----------------------------------------------------------------
     @app.get("/api/stocks/<symbol>/news")
@@ -5392,48 +5267,6 @@ def create_app(db_path=None, market=None, start_live=True,
                            message="Provider has no segment breakdown for this symbol.")
         saved = fundamentals_cache.save_segments(sym, rows)
         return jsonify(symbol=sym, **saved, cached=False)
-
-    @app.post("/api/account/password")
-    def api_password_change():
-        data = request.get_json(silent=True) or {}
-        uid = current_user_id()
-        user = store.get_user_by_name(session.get("username", "")) \
-            if "user_id" in session else store.get_user(uid)
-        if user is None:
-            return jsonify(error="Login required"), 401
-        if not verify_password(str(data.get("current_password", "")),
-                               user["password_hash"]):
-            return jsonify(error="Current password is incorrect"), 400
-        new = str(data.get("new_password", ""))
-        if len(new) < 8:
-            return jsonify(error="New password must be at least 8 characters"), 400
-        store.set_password(uid, hash_password(new))
-        session["sv"] = store.bump_session_version(uid)  # other sessions die
-        audit("password_changed")
-        return jsonify(ok=True)
-
-    @app.post("/api/account/revoke-sessions")
-    def api_revoke_sessions():
-        uid = current_user_id()
-        if not uid:
-            return jsonify(error="Login required"), 401
-        session["sv"] = store.bump_session_version(uid)
-        audit("sessions_revoked")
-        return jsonify(ok=True)
-
-    @app.delete("/api/account")
-    def api_account_delete():
-        data = request.get_json(silent=True) or {}
-        uid = current_user_id()
-        user = store.get_user(uid)
-        if user is None:
-            return jsonify(error="Login required"), 401
-        full = store.get_user_by_name(user["username"])
-        if not verify_password(str(data.get("password", "")), full["password_hash"]):
-            return jsonify(error="Password is incorrect"), 400
-        store.delete_user(uid)
-        session.clear()
-        return jsonify(deleted=True)
 
     # -- API: planner ---------------------------------------------------------------
     def _planner_params():
@@ -5555,41 +5388,6 @@ def create_app(db_path=None, market=None, start_live=True,
     def compare_page():
         return render_template("compare.html")
 
-    # -- API: backups -------------------------------------------------------------
-    def _backups_dir():
-        return Path(os.environ.get("STOCK_BACKUP_DIR", "backups"))
-
-    @app.get("/api/backups")
-    def api_backups_list():
-        outdir = _backups_dir()
-        files = sorted(outdir.glob("stock-*.db"), key=lambda p: p.stat().st_mtime,
-                       reverse=True) if outdir.exists() else []
-        return jsonify([{
-            "name": p.name, "size_bytes": p.stat().st_size,
-            "created_at": datetime.fromtimestamp(p.stat().st_mtime).isoformat(timespec="seconds"),
-        } for p in files])
-
-    @app.post("/api/backups")
-    def api_backups_create():
-        try:
-            dest = _write_backup_file()
-        except Exception as exc:
-            return jsonify(error=f"Backup failed: {exc}"), 500
-        st = dest.stat()
-        audit("backup_created", dest.name)
-        return jsonify(name=dest.name, size_bytes=st.st_size,
-                       created_at=datetime.fromtimestamp(st.st_mtime).isoformat(timespec="seconds")), 201
-
-    @app.get("/api/backups/<name>")
-    def api_backups_download(name):
-        from flask import send_from_directory
-
-        outdir = _backups_dir()
-        if Path(name).name != name or not name.startswith("stock-") \
-                or not name.endswith(".db") or not (outdir / name).exists():
-            return jsonify(error="Unknown backup"), 404
-        return send_from_directory(outdir, name, as_attachment=True)
-
     def _perform_restore(src, display_name):
         """Integrity-check, safety-snapshot, copy over, reload caches.
         Returns the safety backup Path. Raises ValueError (bad file),
@@ -5622,42 +5420,12 @@ def create_app(db_path=None, market=None, start_live=True,
         audit("backup_restored", display_name)
         return safety
 
-    @app.post("/api/backups/restore")
-    def api_backup_restore():
-        data = request.get_json(silent=True) or {}
-        name = str(data.get("name", ""))
-        outdir = _backups_dir()
-        src = outdir / name
-        if Path(name).name != name or not name.startswith("stock-") \
-                or not name.endswith(".db") or not src.exists():
-            return jsonify(error="Unknown backup"), 404
-        try:
-            safety = _perform_restore(src, name)
-        except ValueError as exc:
-            return jsonify(error=str(exc)), 400
-        except RuntimeError as exc:
-            return jsonify(error=str(exc)), 409
-        return jsonify(restored=name, safety_backup=safety.name)
-
-    @app.post("/api/backups/restore/upload")
-    def api_backup_restore_upload():
-        upload = request.files.get("file")
-        if upload is None or not upload.filename:
-            return jsonify(error="file field is required"), 400
-        data = upload.read()
-        if len(data) > 50 * 1024 * 1024:
-            return jsonify(error="Backup file too large (max 50MB)"), 413
-        outdir = _backups_dir()
-        outdir.mkdir(parents=True, exist_ok=True)
-        stored = outdir / f"stock-upload-{datetime.now():%Y%m%d-%H%M%S-%f}.db"
-        stored.write_bytes(data)
-        try:
-            safety = _perform_restore(stored, stored.name)
-        except ValueError as exc:
-            return jsonify(error=str(exc)), 400
-        except RuntimeError as exc:
-            return jsonify(error=str(exc)), 409
-        return jsonify(restored=stored.name, safety_backup=safety.name)
+    app.register_blueprint(create_account_blueprint(
+        store=store,
+        backup_writer=_write_backup_file,
+        restore_backup=_perform_restore,
+        flush_pending=flush_pending,
+    ))
 
     @app.get("/api/stocks/<symbol>/prediction-history")
     def api_prediction_history(symbol):
@@ -6025,7 +5793,7 @@ def create_app(db_path=None, market=None, start_live=True,
                 or not 0 <= time.time() - saved["created"] <= 600):
             return jsonify(error="invalid or expired OAuth state; reconnect in Settings"), 400
         if request.args.get("error") or not request.args.get("code"):
-            return redirect(url_for("settings_page", upstox="cancelled"))
+            return redirect(url_for("account.settings_page", upstox="cancelled"))
         client_id, client_secret, _ = _upstox_oauth_config()
         try:
             token = exchange_upstox_code(request.args["code"], client_id, client_secret,
@@ -6035,8 +5803,8 @@ def create_app(db_path=None, market=None, start_live=True,
                                    encrypt_secret(token["access_token"], app.secret_key),
                                    extra={"expires_at": upstox_token_expiry()})
         except BrokerError:
-            return redirect(url_for("settings_page", upstox="failed"))
-        return redirect(url_for("settings_page", upstox="connected"))
+            return redirect(url_for("account.settings_page", upstox="failed"))
+        return redirect(url_for("account.settings_page", upstox="connected"))
 
     @app.get("/api/brokers/upstox/status")
     def api_upstox_status():
