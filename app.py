@@ -159,6 +159,7 @@ from tracking import (
 from tracking import backfill as backfill_predictions
 from tracking import evaluate as evaluate_log
 from web.account import create_account_blueprint
+from web.backtests import create_backtests_blueprint
 from web.brokers import create_brokers_blueprint
 from web.docs import ENDPOINTS, docs_bp
 from web.extensions import get_cache, init_extensions
@@ -4422,7 +4423,6 @@ def create_app(db_path=None, market=None, start_live=True,
         except ValueError as exc:
             return None, (jsonify(error=str(exc)), 400)
 
-    @app.get("/api/stocks/<symbol>/backtest")
     def api_backtest(symbol):
         if not market.has(symbol.upper()):
             return jsonify(error="Unknown symbol"), 404
@@ -4431,7 +4431,6 @@ def create_app(db_path=None, market=None, start_live=True,
             return err
         return jsonify(symbol=symbol.upper(), **result)
 
-    @app.get("/api/stocks/<symbol>/backtest/intraday")
     def api_backtest_intraday(symbol):
         if not market.has(sym := symbol.upper()):
             return jsonify(error="Unknown symbol"), 404
@@ -4458,7 +4457,6 @@ def create_app(db_path=None, market=None, start_live=True,
         return jsonify(symbol=sym, interval=interval, days=days,
                        bars=len(dated), **result)
 
-    @app.post("/api/stocks/<symbol>/backtest/save")
     def api_backtest_save(symbol):
         if not market.has(symbol.upper()):
             return jsonify(error="Unknown symbol"), 404
@@ -4480,7 +4478,6 @@ def create_app(db_path=None, market=None, start_live=True,
                                    result["fee_pct"], result,
                                    strategy=result["strategy"])
 
-    @app.get("/api/backtests/<int:bid>/export")
     def api_backtest_export(bid):
         row = store.backtest(bid, current_user_id())
         if row is None:
@@ -4494,7 +4491,6 @@ def create_app(db_path=None, market=None, start_live=True,
             payload["note"] = "Custom expressions are not stored on saved runs; re-enter entry/exit manually."
         return jsonify(payload)
 
-    @app.post("/api/backtests/import")
     def api_backtest_import():
         data = request.get_json(silent=True) or {}
         sym = str(data.get("symbol", "")).upper()
@@ -4624,7 +4620,6 @@ def create_app(db_path=None, market=None, start_live=True,
                 set_user_plan(store, sub["user_id"], "free", status="canceled")
         return jsonify(received=True)
 
-    @app.post("/api/strategies/export")
     def api_strategies_export():
         body = request.get_json(silent=True) or {}
         try:
@@ -4639,7 +4634,6 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error=str(exc)), 400
         return jsonify(doc)
 
-    @app.post("/api/strategies/import")
     def api_strategies_import():
         body = request.get_json(silent=True)
         try:
@@ -4648,11 +4642,9 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error=str(exc)), 400
         return jsonify(doc)
 
-    @app.get("/api/backtests")
     def api_backtests_list():
         return jsonify(store.backtests(current_user_id()))
 
-    @app.delete("/api/backtests/<int:bid>")
     def api_backtest_delete(bid):
         if store.backtest(bid, current_user_id()) is None:
             return jsonify(error="Unknown saved backtest"), 404
@@ -4890,7 +4882,6 @@ def create_app(db_path=None, market=None, start_live=True,
         audit("workspace_member_removed", f"{ws_id}:{member_id}")
         return jsonify(removed=True, member_id=member_id)
 
-    @app.get("/api/stocks/<symbol>/backtest/optimize")
     def api_backtest_optimize(symbol):
         if not market.has(sym := symbol.upper()):
             return jsonify(error="Unknown symbol"), 404
@@ -4915,7 +4906,6 @@ def create_app(db_path=None, market=None, start_live=True,
                        **optimizers[strategy](market.dated_closes(sym), fee_pct=fee,
                                               slippage_pct=slip, sort_by=sort_by))
 
-    @app.get("/api/stocks/<symbol>/backtest/walkforward")
     def api_backtest_walkforward(symbol):
         if not market.has(sym := symbol.upper()):
             return jsonify(error="Unknown symbol"), 404
@@ -4943,7 +4933,6 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error=str(exc)), 400
         return jsonify(symbol=sym, strategy=strategy, **result)
 
-    @app.post("/api/backtest/<symbol>/sweep")
     def api_backtest_sweep(symbol):
         sym = symbol.upper()
         if not market.get(sym):
@@ -4977,6 +4966,21 @@ def create_app(db_path=None, market=None, start_live=True,
         except ValueError as exc:
             return jsonify(error=str(exc)), 400
         return jsonify(symbol=sym, **result)
+
+    app.register_blueprint(create_backtests_blueprint({
+        "api_backtest": api_backtest,
+        "api_backtest_intraday": api_backtest_intraday,
+        "api_backtest_save": api_backtest_save,
+        "api_backtest_export": api_backtest_export,
+        "api_backtest_import": api_backtest_import,
+        "api_strategies_export": api_strategies_export,
+        "api_strategies_import": api_strategies_import,
+        "api_backtests_list": api_backtests_list,
+        "api_backtest_delete": api_backtest_delete,
+        "api_backtest_optimize": api_backtest_optimize,
+        "api_backtest_walkforward": api_backtest_walkforward,
+        "api_backtest_sweep": api_backtest_sweep,
+    }))
 
     @app.get("/api/relative-buckets")
     def api_relative_buckets():
