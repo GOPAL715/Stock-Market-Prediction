@@ -32,6 +32,18 @@ class TestApiDocs(unittest.TestCase):
             self.assertEqual(app.view_functions[endpoint].__module__,
                              "web.account")
 
+    def test_broker_routes_use_brokers_blueprint(self):
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        app = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
+                         auth_required=False)
+        for endpoint in ("brokers.api_broker_credentials",
+                         "brokers.api_broker_quote",
+                         "brokers.api_upstox_callback",
+                         "brokers.api_upstox_stream_start"):
+            self.assertEqual(app.view_functions[endpoint].__module__,
+                             "web.brokers")
+
     def test_saved_layouts_crud(self):
         f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
         f.close()
