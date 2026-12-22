@@ -124,3 +124,35 @@ jobs:
         env:
           STOCK_TEST_REDIS_URL: redis://localhost:6379/0
         run: python -m unittest tests.test_scale
+
+  docker-cold-boot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      STOCK_SECRET_KEY: ci-only-cold-boot-secret
+      STOCK_MARKET_MODE: simulated
+      STOCK_WORKER_THREADS: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cold boot Compose deployment
+        shell: bash
+        run: |
+          set -euo pipefail
+          project=issue92-cold-boot
+          docker compose -p "$project" down -v --remove-orphans || true
+          trap 'docker compose -p "$project" down -v --remove-orphans' EXIT
+          docker compose -p "$project" up -d --build
+          container_id="$(docker compose -p "$project" ps -q stock-tracker)"
+          for attempt in $(seq 1 60); do
+            health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}starting{{end}}' "$container_id")"
+            if [ "$health" = "healthy" ]; then
+              break
+            fi
+            if [ "$health" = "unhealthy" ] || [ "$attempt" -eq 60 ]; then
+              docker compose -p "$project" logs
+              exit 1
+            fi
+            sleep 2
+          done
+          curl --fail --silent --show-error http://127.0.0.1:5000/api/health \
+            | python -c 'import json, sys; payload = json.load(sys.stdin); assert payload["status"] == "ok", payload'

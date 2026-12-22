@@ -88,6 +88,8 @@ docker compose down            # data stays in the stock-data volume
 
 Cold boot on an empty volume creates and migrates the database automatically;
 upgrades are additive and idempotent (`git pull && docker compose up --build -d`).
+CI also performs a disposable cold boot, waits for the container healthcheck,
+verifies `/api/health`, and removes the test volume afterward.
 Back up first with `docker compose exec stock-tracker python scripts/backup.py
 --db /data/stock.db --outdir /data/backups` (add `--encrypt` with the secret set).
 
