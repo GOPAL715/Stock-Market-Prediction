@@ -62,6 +62,8 @@ $env:STOCK_MARKET_MODE = "simulated"; python app.py
 | `STOCK_MARKET_MODE` | `simulated` (`auto` in Docker) | `simulated` / `auto` / `real` |
 | `STOCK_DB_PATH` | `stock.db` | SQLite database file |
 | `STOCK_WORKER_THREADS` | `2` when live | Background job workers |
+| `STOCK_QUEUE_URL` | unset | Optional Redis queue URL for shared workers |
+| `STOCK_REPLICA_URL` | unset | Optional read-replica database URL |
 | `STOCK_BACKUP_DIR` | `backups` | Backup output directory |
 | `UPSTOX_CLIENT_ID` / `UPSTOX_CLIENT_SECRET` / `UPSTOX_REDIRECT_URI` | unset | Upstox OAuth (server-side only) |
 
@@ -69,6 +71,10 @@ More options (rate limits, CSRF, quotas, read replica, Redis queue, LLM
 narratives, exports, logging) are documented in [AGENTS.md](AGENTS.md) and
 `.env.example`. Copy `.env.example` to `.env` and replace the placeholders -
 `.env` is git-ignored and must never be committed.
+
+For multi-process workers, set `STOCK_QUEUE_URL=redis://...` and install the
+optional `redis` package. The CI workflow validates the queue adapter against a
+disposable Redis 7 service; SQLite and the in-memory queue remain the defaults.
 
 ## Docker
 
