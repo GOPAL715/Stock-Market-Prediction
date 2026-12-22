@@ -156,7 +156,6 @@ jobs:
           done
           curl --fail --silent --show-error http://127.0.0.1:5000/api/health \
             | python -c 'import json, sys; payload = json.load(sys.stdin); assert payload["status"] == "ok", payload'
-
   playwright:
     runs-on: ubuntu-latest
     timeout-minutes: 20
