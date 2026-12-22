@@ -623,6 +623,9 @@ class Store:
         # NOTE: sqlite3's own context manager commits but does NOT close;
         # explicitly close so handles don't leak (Windows file locks).
         conn = sqlite3.connect(self.path)
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA busy_timeout=5000")
+        conn.execute("PRAGMA synchronous=NORMAL")
         conn.row_factory = sqlite3.Row
         try:
             threshold_ms = float(os.environ.get("STOCK_SLOW_QUERY_MS", "0") or 0)
