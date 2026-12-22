@@ -1,3 +1,4 @@
+import json
 import os
 import socket
 import subprocess
@@ -132,6 +133,113 @@ class PlaywrightSmokeTests(unittest.TestCase):
             options = page.locator("#optionsPanel table")
             options.wait_for(state="visible", timeout=30_000)
             self.assertGreater(page.locator("#optionsPanel tbody tr").count(), 0)
+        finally:
+            page.close()
+
+    def _post_json(self, path, payload):
+        request = urllib.request.Request(
+            f"{self._base_url}{path}",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(request, timeout=5) as response:
+            return response.status, json.load(response)
+
+    def test_offline_outbox_replays_and_rejects_conflicts(self):
+        """Exercise the PWA queue and conflict policy in a real browser."""
+        page = self._browser.new_page()
+        try:
+            page.goto(self._base_url, wait_until="domcontentloaded")
+            page.wait_for_function("() => window.offlineQueue !== undefined")
+            page.evaluate(
+                """() => {
+                    localStorage.removeItem("st_offline_queue_v1");
+                    localStorage.removeItem("st_offline_conflicts_v1");
+                    window.__offlineQueued = 0;
+                    window.__offlineConflicts = [];
+                    window.addEventListener("offline-queued", () => {
+                        window.__offlineQueued += 1;
+                    });
+                    window.addEventListener("offline-conflict", (event) => {
+                        window.__offlineConflicts.push(event.detail);
+                    });
+                }"""
+            )
+
+            page.context.set_offline(True)
+            page.evaluate(
+                """() => {
+                    const form = document.createElement("form");
+                    form.action = "/api/watchlist";
+                    form.method = "post";
+                    form.dataset.offlineQueue = "";
+                    const symbol = document.createElement("input");
+                    symbol.name = "symbol";
+                    symbol.value = "AAPL";
+                    form.append(symbol);
+                    document.body.append(form);
+                    form.requestSubmit();
+                }"""
+            )
+            page.wait_for_function(
+                """() => window.__offlineQueued === 1 &&
+                    JSON.parse(localStorage.getItem("st_offline_queue_v1") || "[]").length === 1"""
+            )
+
+            page.context.set_offline(False)
+            page.evaluate("() => window.offlineQueue.flush()")
+            page.wait_for_function(
+                """() => JSON.parse(localStorage.getItem("st_offline_queue_v1") || "[]").length === 0"""
+            )
+            watchlist = page.evaluate(
+                """async () => (await fetch("/api/watchlist")).json()"""
+            )
+            self.assertIn("AAPL", {row["symbol"] for row in watchlist})
+
+            snapshot = page.evaluate(
+                """async () => (await fetch("/api/watchlist")).json()"""
+            )
+            page.context.set_offline(True)
+            page.evaluate(
+                """snapshot => {
+                    localStorage.setItem("st_offline_queue_v1", JSON.stringify([{
+                        url: "/api/watchlist",
+                        method: "POST",
+                        body: {symbol: "NVDA"},
+                        snapshotUrl: "/api/watchlist",
+                        snapshot,
+                    }]));
+                }""",
+                snapshot,
+            )
+
+            status, _ = self._post_json("/api/watchlist", {"symbol": "TSLA"})
+            self.assertEqual(status, 201)
+
+            page.context.set_offline(False)
+            page.evaluate("() => window.offlineQueue.flush()")
+            page.wait_for_function(
+                """() => JSON.parse(localStorage.getItem("st_offline_queue_v1") || "[]").length === 0 &&
+                    JSON.parse(localStorage.getItem("st_offline_conflicts_v1") || "[]").length >= 1"""
+            )
+            conflicts = page.evaluate(
+                """() => ({
+                    events: window.__offlineConflicts,
+                    stored: JSON.parse(localStorage.getItem("st_offline_conflicts_v1") || "[]"),
+                })"""
+            )
+            self.assertTrue(conflicts["events"])
+            self.assertIn(
+                "server state changed while offline",
+                conflicts["stored"][-1]["reason"],
+            )
+            watchlist = page.evaluate(
+                """async () => (await fetch("/api/watchlist")).json()"""
+            )
+            symbols = {row["symbol"] for row in watchlist}
+            self.assertIn("TSLA", symbols)
+            self.assertNotIn("NVDA", symbols)
         finally:
             page.close()
 
