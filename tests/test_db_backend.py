@@ -27,9 +27,13 @@ class DbBackendTests(unittest.TestCase):
     def test_insert_variants_are_rewritten(self):
         rep = adapt_sql_for_postgres(
             "INSERT OR REPLACE INTO settings (user_id, key, value) VALUES (?, ?, ?)")
-        self.assertIn("ON CONFLICT DO UPDATE SET", rep)
+        self.assertIn("ON CONFLICT (user_id, key) DO UPDATE SET", rep)
+        self.assertIn("DO UPDATE SET", rep)
         self.assertIn("key = excluded.key", rep)
         self.assertIn("%s", rep)
+        cache = adapt_sql_for_postgres(
+            "INSERT OR REPLACE INTO prediction_cache (symbol, payload) VALUES (?, ?)")
+        self.assertIn("ON CONFLICT (symbol) DO UPDATE SET", cache)
         ign = adapt_sql_for_postgres(
             "INSERT OR IGNORE INTO watchlist (user_id, symbol) VALUES (?, ?)")
         self.assertIn("ON CONFLICT DO NOTHING", ign)
@@ -80,13 +84,13 @@ class PostgresParityTests(unittest.TestCase):
         with self.store._connect() as conn:
             for table in ("paper_trades", "user_settings", "audit_log"):
                 conn.execute(f"DELETE FROM {table}")
-        user = self.store.create_user("pg_parity", "hash")
-        self.store.watchlist_add("AAPL", user_id=user["id"])
-        self.assertEqual(self.store.watchlist(user_id=user["id"]), ["AAPL"])
-        self.store.set_setting(user["id"], "theme", "dark")
-        self.assertEqual(self.store.get_setting(user["id"], "theme"), "dark")
-        self.store.set_setting(user["id"], "theme", "light")
-        self.assertEqual(self.store.get_setting(user["id"], "theme"), "light")
+        user_id = self.store.create_user("pg_parity", "hash")
+        self.store.watchlist_add("AAPL", user_id=user_id)
+        self.assertEqual(self.store.watchlist(user_id=user_id), ["AAPL"])
+        self.store.set_setting(user_id, "theme", "dark")
+        self.assertEqual(self.store.get_setting(user_id, "theme"), "dark")
+        self.store.set_setting(user_id, "theme", "light")
+        self.assertEqual(self.store.get_setting(user_id, "theme"), "light")
 
 
 if __name__ == "__main__":

@@ -2161,7 +2161,14 @@ def _rewrite_insert_variants(sql):
         head = f"INSERT INTO {table} ({', '.join(cols)})"
         rest = sql[m.end():]
         updates = ", ".join(f"{c} = excluded.{c}" for c in cols[1:])
-        conflict = (f" ON CONFLICT DO UPDATE SET {updates}" if updates
+        conflict_cols = {
+            "settings": ("user_id", "key"),
+            "user_settings": ("user_id", "key"),
+            "prediction_cache": ("symbol",),
+            "broker_credentials": ("user_id", "provider"),
+        }.get(table.lower())
+        target = (f"({', '.join(conflict_cols)})" if conflict_cols else "")
+        conflict = (f" ON CONFLICT {target} DO UPDATE SET {updates}" if updates
                     else " ON CONFLICT DO NOTHING")
         return head + rest + conflict
     m = re.match(r"\s*INSERT\s+OR\s+IGNORE\s+INTO\s+(\w+)\s*\(([^)]+)\)", sql, re.I)
@@ -2193,8 +2200,9 @@ class _PgRow(dict):
 
 
 class _PgCursor:
-    def __init__(self, cur):
+    def __init__(self, cur, conn=None):
         self._cur = cur
+        self._conn = conn
         self._columns = [c[0] for c in (getattr(cur, "description", None) or [])]
 
     def _wrap(self, row):
@@ -2215,8 +2223,19 @@ class _PgCursor:
 
     @property
     def lastrowid(self):
-        # psycopg has no lastrowid; use INSERT ... RETURNING id in the SQL.
-        return getattr(self._cur, "lastrowid", None)
+        # psycopg has no lastrowid. Read the sequence value created by the
+        # preceding INSERT on this connection for Store methods that expect it.
+        value = getattr(self._cur, "lastrowid", None)
+        if value is not None or self._conn is None:
+            return value
+        try:
+            probe = self._conn.cursor()
+            probe.execute("SELECT lastval()")
+            row = probe.fetchone()
+            probe.close()
+            return row[0] if row else None
+        except Exception:
+            return None
 
 
 class _PgConnection:
@@ -2228,18 +2247,18 @@ class _PgConnection:
     def execute(self, sql, params=()):
         cur = self._conn.cursor()
         cur.execute(adapt_sql_for_postgres(sql), params or ())
-        return _PgCursor(cur)
+        return _PgCursor(cur, self._conn)
 
     def executemany(self, sql, seq):
         cur = self._conn.cursor()
         cur.executemany(adapt_sql_for_postgres(sql), seq)
-        return _PgCursor(cur)
+        return _PgCursor(cur, self._conn)
 
     def executescript(self, script):
         cur = self._conn.cursor()
         for stmt in schema_statements(script):
             cur.execute(adapt_sql_for_postgres(stmt))
-        return _PgCursor(cur)
+        return _PgCursor(cur, self._conn)
 
     def commit(self):
         self._conn.commit()
