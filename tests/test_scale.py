@@ -13,7 +13,6 @@ from scale import (
     get_queue_adapter,
 )
 
-
 REDIS_URL = os.environ.get("STOCK_TEST_REDIS_URL", "")
 
 
