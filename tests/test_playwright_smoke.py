@@ -129,6 +129,11 @@ class PlaywrightSmokeTests(unittest.TestCase):
             self.assertTrue(chart.evaluate(
                 "canvas => canvas.getContext('2d') !== null && canvas.width > 0"))
 
+            # Prediction is intentionally the slowest stock-page request. Ask
+            # the chain renderer directly so this smoke test remains focused
+            # on the options contract instead of depending on request order.
+            page.wait_for_function("() => typeof loadOptionsChain === 'function'")
+            page.evaluate("() => loadOptionsChain()")
             options = page.locator("#optionsPanel table")
             options.wait_for(state="visible", timeout=30_000)
             self.assertGreater(page.locator("#optionsPanel tbody tr").count(), 0)
