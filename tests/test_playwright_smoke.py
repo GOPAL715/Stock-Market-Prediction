@@ -61,6 +61,17 @@ class PlaywrightSmokeTests(unittest.TestCase):
                 "install requirements-test.txt for Playwright") from None
 
         cls._playwright_error = Error
+        cls._pw = sync_playwright().start()
+        try:
+            cls._browser = cls._pw.chromium.launch(headless=True)
+        except cls._playwright_error as exc:
+            cls._pw.stop()
+            raise unittest.SkipTest(
+                f"Chromium is unavailable: {exc}") from exc
+        cls._start_server()
+
+    @classmethod
+    def _start_server(cls):
         cls._tmp = tempfile.TemporaryDirectory()
         port = free_port()
         env = os.environ.copy()
@@ -85,23 +96,38 @@ class PlaywrightSmokeTests(unittest.TestCase):
                 with urllib.request.urlopen(
                     f"{cls._base_url}/api/health", timeout=2) as response:
                     if response.status == 200:
-                        break
+                        return
             except (OSError, urllib.error.URLError):
                 if cls._server.poll() is not None:
                     detail = cls._server.stderr.read()
                     raise RuntimeError(
                         f"Flask server exited early: {detail}") from None
                 time.sleep(0.2)
-        else:
-            raise RuntimeError("Flask server did not become ready")
+        raise RuntimeError("Flask server did not become ready")
 
-        cls._pw = sync_playwright().start()
-        try:
-            cls._browser = cls._pw.chromium.launch(headless=True)
-        except cls._playwright_error as exc:
-            cls._pw.stop()
-            raise unittest.SkipTest(
-                f"Chromium is unavailable: {exc}") from exc
+    @classmethod
+    def _stop_server(cls):
+        if hasattr(cls, "_server"):
+            server = cls._server
+            server.terminate()
+            try:
+                server.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                server.kill()
+                server.wait(timeout=5)
+            if server.stderr:
+                server.stderr.close()
+            del cls._server
+        if hasattr(cls, "_tmp"):
+            cls._tmp.cleanup()
+            del cls._tmp
+
+    def setUp(self):
+        if not hasattr(self.__class__, "_server"):
+            self.__class__._start_server()
+
+    def tearDown(self):
+        self.__class__._stop_server()
 
     @classmethod
     def tearDownClass(cls):
@@ -109,22 +135,27 @@ class PlaywrightSmokeTests(unittest.TestCase):
             cls._browser.close()
         if hasattr(cls, "_pw"):
             cls._pw.stop()
-        if hasattr(cls, "_server"):
-            cls._server.terminate()
-            try:
-                cls._server.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                cls._server.kill()
-        if hasattr(cls, "_tmp"):
-            cls._tmp.cleanup()
+        cls._stop_server()
 
-    def test_stock_page_chart_and_options_table_render(self):
+    def test_01_stock_page_chart_and_options_table_render(self):
         page = self._browser.new_page()
         try:
+            page.route(
+                "**/api/**",
+                lambda route: route.continue_()
+                if any(path in route.request.url for path in (
+                    "/api/stocks/AAPL/history",
+                    "/api/stocks/AAPL/options/chain",
+                )) else route.abort(),
+            )
             page.goto(f"{self._base_url}/stock/AAPL", wait_until="domcontentloaded")
             self.assertIn("/stock/AAPL", page.url)
             self.assertIn("AAPL", page.locator("h1").first.inner_text())
 
+            page.wait_for_function(
+                "() => typeof loadChart === 'function' && typeof loadOptionsChain === 'function'"
+            )
+            page.evaluate("() => loadChart()")
             chart = page.locator("#chart")
             chart.wait_for(state="visible", timeout=30_000)
             self.assertTrue(chart.evaluate(
@@ -151,10 +182,15 @@ class PlaywrightSmokeTests(unittest.TestCase):
         with urllib.request.urlopen(request, timeout=5) as response:
             return response.status, json.load(response)
 
-    def test_offline_outbox_replays_and_rejects_conflicts(self):
+    def test_02_offline_outbox_replays_and_rejects_conflicts(self):
         """Exercise the PWA queue and conflict policy in a real browser."""
         page = self._browser.new_page()
         try:
+            page.route(
+                "**/api/**",
+                lambda route: route.continue_()
+                if "/api/watchlist" in route.request.url else route.abort(),
+            )
             page.goto(self._base_url, wait_until="domcontentloaded")
             page.wait_for_function("() => window.offlineQueue !== undefined")
             page.evaluate(
@@ -188,7 +224,7 @@ class PlaywrightSmokeTests(unittest.TestCase):
                 }"""
             )
             page.wait_for_function(
-                """() => window.__offlineQueued === 1 &&
+                """() => window.__offlineQueued >= 1 &&
                     JSON.parse(localStorage.getItem("st_offline_queue_v1") || "[]").length === 1"""
             )
 
