@@ -136,6 +136,9 @@ python scripts/smoke.py
 
 CI also runs `ruff check .` (`.ruff.toml`), `node --check` on every
 `static/js/*.js`, and the fast suite under `coverage` with a minimum threshold.
+The `postgres-parity` CI job starts a disposable Postgres 16 service, installs
+the optional `psycopg` driver, and runs `tests.test_db_backend` with
+`STOCK_TEST_DATABASE_URL`; SQLite remains the default local backend.
 The full suite is `python -m unittest discover -s tests` (slow suites are listed
 in AGENTS.md). Tests never hit the network - fetchers and transports are
 injected.
