@@ -52,6 +52,14 @@ Fully offline:
 $env:STOCK_MARKET_MODE = "simulated"; python app.py
 ```
 
+Browser smoke test (CI uses headless Chromium):
+
+```powershell
+pip install -r requirements-test.txt
+python -m playwright install chromium
+python -m unittest tests.test_playwright_smoke
+```
+
 `docker compose up --build` is the one-command deployment (see below).
 
 ## Configuration
