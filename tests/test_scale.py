@@ -1,3 +1,4 @@
+import os
 import tempfile
 import threading
 import time
@@ -11,6 +12,8 @@ from scale import (
     RedisQueueAdapter,
     get_queue_adapter,
 )
+
+REDIS_URL = os.environ.get("STOCK_TEST_REDIS_URL", "")
 
 
 class FakeRedis:
@@ -97,6 +100,26 @@ class QueueAdapterTests(unittest.TestCase):
                 break
             time.sleep(0.02)
         self.assertEqual(store.job(job["id"])["status"], "done")
+
+
+@unittest.skipUnless(REDIS_URL, "set STOCK_TEST_REDIS_URL to run Redis integration")
+class RedisIntegrationTests(unittest.TestCase):
+    def setUp(self):
+        self.queue = RedisQueueAdapter(
+            REDIS_URL, key=f"stock:test:queue:{os.getpid()}")
+        self.queue._client.delete(self.queue.key)
+
+    def tearDown(self):
+        self.queue._client.delete(self.queue.key)
+        self.queue.close()
+
+    def test_real_redis_fifo_contract(self):
+        self.queue.push(21)
+        self.queue.push(22)
+        self.assertEqual(self.queue.size(), 2)
+        self.assertEqual(self.queue.pop(timeout=1), 21)
+        self.assertEqual(self.queue.pop(timeout=1), 22)
+        self.assertIsNone(self.queue.pop(timeout=1))
 
 
 class ReadReplicaRouterTests(unittest.TestCase):
