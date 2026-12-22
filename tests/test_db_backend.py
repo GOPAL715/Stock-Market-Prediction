@@ -1,5 +1,6 @@
 import os
 import tempfile
+import threading
 import unittest
 
 from db import (
@@ -69,6 +70,39 @@ class DbBackendTests(unittest.TestCase):
             s1.migrate(conn)
             again = conn.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0]
         self.assertEqual(again, len(statements))
+
+    def test_sqlite_wal_allows_two_writers(self):
+        tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        tmp.close()
+        first = Store(tmp.name)
+        second = Store(tmp.name)
+        with first._connect() as conn:
+            self.assertEqual(conn.execute("PRAGMA journal_mode").fetchone()[0], "wal")
+            self.assertEqual(conn.execute("PRAGMA busy_timeout").fetchone()[0], 5000)
+            self.assertEqual(conn.execute("PRAGMA synchronous").fetchone()[0], 1)
+
+        start = threading.Barrier(2)
+        errors = []
+
+        def writer(store, prefix):
+            try:
+                start.wait(timeout=5)
+                for i in range(20):
+                    store.set_setting(0, f"{prefix}_{i}", str(i))
+            except Exception as exc:  # noqa: BLE001 - report thread failures
+                errors.append(exc)
+
+        threads = [
+            threading.Thread(target=writer, args=(first, "left")),
+            threading.Thread(target=writer, args=(second, "right")),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+        self.assertTrue(all(not thread.is_alive() for thread in threads))
+        self.assertEqual(errors, [])
+        self.assertEqual(len(first.settings(0)), 40)
 
 
 @unittest.skipUnless(PG_URL, "set STOCK_TEST_DATABASE_URL to run Postgres parity")
