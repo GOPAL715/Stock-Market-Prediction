@@ -84,13 +84,13 @@ class PostgresParityTests(unittest.TestCase):
         with self.store._connect() as conn:
             for table in ("paper_trades", "user_settings", "audit_log"):
                 conn.execute(f"DELETE FROM {table}")
-        user = self.store.create_user("pg_parity", "hash")
-        self.store.watchlist_add("AAPL", user_id=user["id"])
-        self.assertEqual(self.store.watchlist(user_id=user["id"]), ["AAPL"])
-        self.store.set_setting(user["id"], "theme", "dark")
-        self.assertEqual(self.store.get_setting(user["id"], "theme"), "dark")
-        self.store.set_setting(user["id"], "theme", "light")
-        self.assertEqual(self.store.get_setting(user["id"], "theme"), "light")
+        user_id = self.store.create_user("pg_parity", "hash")
+        self.store.watchlist_add("AAPL", user_id=user_id)
+        self.assertEqual(self.store.watchlist(user_id=user_id), ["AAPL"])
+        self.store.set_setting(user_id, "theme", "dark")
+        self.assertEqual(self.store.get_setting(user_id, "theme"), "dark")
+        self.store.set_setting(user_id, "theme", "light")
+        self.assertEqual(self.store.get_setting(user_id, "theme"), "light")
 
 
 if __name__ == "__main__":
