@@ -465,6 +465,36 @@ def create_app(db_path=None, market=None, start_live=True,
     options_chain_data = fundamentals_cache.load_all_options_chains()
     app.config["OPTIONS_CHAIN"] = options_chain_data
 
+    # Computed screener/digest responses are expensive but short-lived.  Keep
+    # these caches separate from the source-data caches so every refresh path
+    # can explicitly invalidate derived results rather than serving stale
+    # predictions or fundamentals until a TTL happens to expire.
+    _screener_cache = get_cache(
+        app, "screener", lambda: TTLCache(maxsize=128, ttl_s=30.0))
+    _digest_cache = get_cache(
+        app, "digest", lambda: TTLCache(maxsize=128, ttl_s=30.0))
+
+    def invalidate_screener_digest_cache():
+        _screener_cache.invalidate()
+        _digest_cache.invalidate()
+
+    app.config["INVALIDATE_SCREENER_DIGEST_CACHE"] = (
+        invalidate_screener_digest_cache)
+
+    def _screener_response(payload):
+        if request.args.get("format") != "csv":
+            return jsonify(payload)
+        rows = payload["results"]
+        fields = list(rows[0].keys()) if rows else [
+            "symbol", "name", "sector", "market", "price", "change_pct",
+            "signal", "confidence", "rsi_14"]
+        buf = io.StringIO()
+        writer = csv.DictWriter(buf, fieldnames=fields, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(rows)
+        return Response(buf.getvalue(), mimetype="text/csv", headers={
+            "Content-Disposition": "attachment; filename=screener.csv"})
+
     def _supplement_for(symbol_currency):
         """NSE industry labels for INR symbols (best-effort). Skipped when a
         fake main fetcher is injected without an explicit supplement fetcher,
@@ -515,6 +545,8 @@ def create_app(db_path=None, market=None, start_live=True,
             fill = {k: v for k, v in ratios.items() if cur.get(k) is None}
             if fill:
                 fund_data[sym] = fundamentals_cache.save(sym, {**cur, **fill})
+        if rows or ratios:
+            invalidate_screener_digest_cache()
         return {"financials": fundamentals_cache.financials(sym),
                 "shareholding": fundamentals_cache.shareholding(sym),
                 "ratios": ratios}
@@ -531,6 +563,7 @@ def create_app(db_path=None, market=None, start_live=True,
         row = data.get(sym)
         if row:
             fundamentals_cache.save_corp_actions(sym, row)
+            invalidate_screener_digest_cache()
         cached = fundamentals_cache.corp_actions(sym)
         return cached or {"dividends": [], "splits": [], "fetched_at": None}
 
@@ -546,6 +579,7 @@ def create_app(db_path=None, market=None, start_live=True,
         rows = data.get(sym) or []
         if rows:
             fundamentals_cache.save_quarterly_financials(sym, rows)
+            invalidate_screener_digest_cache()
         return {"quarterly": fundamentals_cache.quarterly_financials(sym)}
 
     def refresh_insider(symbol):
@@ -559,6 +593,7 @@ def create_app(db_path=None, market=None, start_live=True,
         rows = data.get(sym) or []
         if rows:
             fundamentals_cache.save_insider(sym, rows)
+            invalidate_screener_digest_cache()
         cached = fundamentals_cache.insider(sym)
         return cached or {"transactions": [], "fetched_at": None}
 
@@ -573,6 +608,7 @@ def create_app(db_path=None, market=None, start_live=True,
         rows = data.get(sym) or []
         if rows:
             fundamentals_cache.save_holders(sym, rows)
+            invalidate_screener_digest_cache()
         cached = fundamentals_cache.holders(sym)
         return cached or {"holders": [], "fetched_at": None}
 
@@ -586,6 +622,7 @@ def create_app(db_path=None, market=None, start_live=True,
             row, _supplement_for({symbol: market.get(symbol)["currency"]}).get(symbol.upper()))
         saved = fundamentals_cache.save(symbol, row)
         fund_data[symbol.upper()] = saved
+        invalidate_screener_digest_cache()
         return saved
 
     @app.before_request
@@ -1073,6 +1110,7 @@ def create_app(db_path=None, market=None, start_live=True,
             rows = bhavcopy_fetcher(date_iso) or {}
             if rows:
                 cache.save_all({s: [r] for s, r in rows.items()})
+                invalidate_screener_digest_cache()
             return {"date": date_iso, "imported_symbols": len(rows)}
         from market import UNIVERSE as _U
 
@@ -1123,6 +1161,8 @@ def create_app(db_path=None, market=None, start_live=True,
                 for sym, row in data.items():
                     fund_data[sym.upper()] = fundamentals_cache.save(
                         sym, _merge_supplement(row, sup.get(sym.upper())))
+                if data:
+                    invalidate_screener_digest_cache()
             except Exception:
                 pass
             finally:
@@ -1274,6 +1314,7 @@ def create_app(db_path=None, market=None, start_live=True,
             return None
         saved = fundamentals_cache.save_earnings(symbol, row)
         earnings_data[symbol.upper()] = saved
+        invalidate_screener_digest_cache()
         return saved
 
     def maybe_refresh_earnings(force=False, threaded=False):
@@ -1305,6 +1346,8 @@ def create_app(db_path=None, market=None, start_live=True,
                 data = fetcher({q["symbol"]: q["currency"] for q in quotes}) or {}
                 for sym, row in data.items():
                     earnings_data[sym.upper()] = fundamentals_cache.save_earnings(sym, row)
+                if data:
+                    invalidate_screener_digest_cache()
             except Exception:
                 pass
             finally:
@@ -1327,6 +1370,7 @@ def create_app(db_path=None, market=None, start_live=True,
             return None
         saved = fundamentals_cache.save_dividend(symbol, row)
         dividends_data[symbol.upper()] = saved
+        invalidate_screener_digest_cache()
         return saved
 
     def maybe_refresh_dividends(force=False, threaded=False):
@@ -1357,6 +1401,8 @@ def create_app(db_path=None, market=None, start_live=True,
                 data = fetcher({q["symbol"]: q["currency"] for q in quotes}) or {}
                 for sym, row in data.items():
                     dividends_data[sym.upper()] = fundamentals_cache.save_dividend(sym, row)
+                if data:
+                    invalidate_screener_digest_cache()
             except Exception:
                 pass
             finally:
@@ -1447,6 +1493,7 @@ def create_app(db_path=None, market=None, start_live=True,
             return None
         saved = fundamentals_cache.save_options(symbol, row)
         options_data[symbol.upper()] = saved
+        invalidate_screener_digest_cache()
         try:  # IV history for percentile stats (best-effort)
             fundamentals_cache.record_iv_snapshot(
                 symbol, row.get("atm_iv_pct"),
@@ -1463,6 +1510,7 @@ def create_app(db_path=None, market=None, start_live=True,
             return None
         saved = fundamentals_cache.save_news(symbol, items)
         news_data[symbol.upper()] = saved
+        invalidate_screener_digest_cache()
         return saved
 
     def maybe_refresh_news(force=False, threaded=False):
@@ -1493,6 +1541,8 @@ def create_app(db_path=None, market=None, start_live=True,
                 data = fetcher({q["symbol"]: q["currency"] for q in quotes}) or {}
                 for sym, items in data.items():
                     news_data[sym.upper()] = fundamentals_cache.save_news(sym, items)
+                if data:
+                    invalidate_screener_digest_cache()
             except Exception:
                 pass
             finally:
@@ -1714,6 +1764,9 @@ def create_app(db_path=None, market=None, start_live=True,
     app.config["SCREENER_DIGEST"] = maybe_screener_digest
 
     def _on_tick():
+        # Market quotes and scheduled refreshes can change derived payloads;
+        # invalidate before the next request can observe a stale result.
+        invalidate_screener_digest_cache()
         evaluate_alerts_now()
         process_webhook_deliveries(threaded=True)
         maybe_log_live_predictions()
@@ -2232,11 +2285,13 @@ def create_app(db_path=None, market=None, start_live=True,
         if not market.has(sym := str(symbol).upper()):
             return jsonify(error="Unknown symbol"), 400
         store.watchlist_add(sym, user_id=current_user_id())
+        invalidate_screener_digest_cache()
         return jsonify(symbol=sym, watched=True), 201
 
     @app.delete("/api/watchlist/<symbol>")
     def api_watchlist_remove(symbol):
         store.watchlist_remove(symbol.upper(), user_id=current_user_id())
+        invalidate_screener_digest_cache()
         return jsonify(symbol=symbol.upper(), watched=False)
 
     def watchlist_digest_rows(user_id=None, group_id=None):
@@ -2352,13 +2407,16 @@ def create_app(db_path=None, market=None, start_live=True,
         uid = current_user_id()
         if any(g["name"] == name for g in store.groups(uid)):
             return jsonify(error="A group with that name exists"), 400
-        return jsonify(store.create_group(uid, name)), 201
+        row = store.create_group(uid, name)
+        invalidate_screener_digest_cache()
+        return jsonify(row), 201
 
     @app.delete("/api/watchlist/groups/<int:group_id>")
     def api_group_delete(group_id):
         if store.group(group_id, current_user_id()) is None:
             return jsonify(error="Unknown group"), 404
         store.delete_group(group_id, current_user_id())
+        invalidate_screener_digest_cache()
         return jsonify(id=group_id, removed=True)
 
     @app.post("/api/watchlist/groups/<int:group_id>/members")
@@ -2370,6 +2428,7 @@ def create_app(db_path=None, market=None, start_live=True,
         if not market.has(sym):
             return jsonify(error="Unknown symbol"), 400
         store.group_add_member(group_id, current_user_id(), sym)
+        invalidate_screener_digest_cache()
         return jsonify(store.group(group_id, current_user_id())), 201
 
     @app.delete("/api/watchlist/groups/<int:group_id>/members/<symbol>")
@@ -2377,6 +2436,7 @@ def create_app(db_path=None, market=None, start_live=True,
         if store.group(group_id, current_user_id()) is None:
             return jsonify(error="Unknown group"), 404
         store.group_remove_member(group_id, current_user_id(), symbol.upper())
+        invalidate_screener_digest_cache()
         return jsonify(store.group(group_id, current_user_id()))
 
     @app.post("/api/watchlist/import")
@@ -2399,6 +2459,8 @@ def create_app(db_path=None, market=None, start_live=True,
                 store.watchlist_add(token, user_id=uid)
                 before.add(token)
                 added += 1
+        if added:
+            invalidate_screener_digest_cache()
         return jsonify(added=added, unknown=unknown)
 
     @app.get("/api/watchlist/digest")
@@ -3025,6 +3087,8 @@ def create_app(db_path=None, market=None, start_live=True,
             fund_data[sym.upper()] = fundamentals_cache.save(
                 sym, _merge_supplement(row, sup.get(sym.upper())))
             updated += 1
+        if updated:
+            invalidate_screener_digest_cache()
         return jsonify(market=market_filter, updated=updated, symbols=len(quotes))
 
     def earnings_payload(symbol):
@@ -3073,6 +3137,8 @@ def create_app(db_path=None, market=None, start_live=True,
         for sym, row in data.items():
             earnings_data[sym.upper()] = fundamentals_cache.save_earnings(sym, row)
             updated += 1
+        if updated:
+            invalidate_screener_digest_cache()
         return jsonify(market=market_filter, updated=updated, symbols=len(quotes))
 
     # -- API: dividends -------------------------------------------------------------
@@ -3114,6 +3180,8 @@ def create_app(db_path=None, market=None, start_live=True,
         for sym, row in data.items():
             dividends_data[sym.upper()] = fundamentals_cache.save_dividend(sym, row)
             updated += 1
+        if updated:
+            invalidate_screener_digest_cache()
         return jsonify(market=market_filter, updated=updated, symbols=len(quotes))
 
     def api_dividends_upcoming():
@@ -3298,6 +3366,11 @@ def create_app(db_path=None, market=None, start_live=True,
             _sort = request.args.get("sort", "change_pct")
             if _sort not in {"change_pct", "change", "price", "name", "symbol", "volume"}:
                 return jsonify(error="fast sort must be change_pct, change, price, name, symbol or volume"), 400
+            _fast_key = (current_user_id(),
+                         tuple(sorted(request.args.items(multi=True))))
+            _fast_hit = _screener_cache.get(_fast_key)
+            if _fast_hit is not None:
+                return jsonify(_fast_hit)
             _rows = market.list_all(query=request.args.get("q", ""), sort=_sort,
                                     order=request.args.get("order", "desc"),
                                     market=_mf)
@@ -3307,8 +3380,10 @@ def create_app(db_path=None, market=None, start_live=True,
                        "currency", "price", "change_pct", "change", "volume",
                        "open", "high", "low", "real", "data_source")
             _fast_rows = [{k: r.get(k) for k in _fields} for r in _rows]
-            return jsonify(fast=True, market=_mf, count=len(_fast_rows),
-                           results=_fast_rows)
+            _fast_payload = {"fast": True, "market": _mf,
+                             "count": len(_fast_rows), "results": _fast_rows}
+            _screener_cache.set(_fast_key, _fast_payload)
+            return jsonify(_fast_payload)
 
         def num(name):
             raw = request.args.get(name)
@@ -3433,6 +3508,12 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error="max_debt_to_equity must be between -100 and 100000"), 400
         if min_rev is not None and not -200 <= min_rev <= 1000:
             return jsonify(error="min_revenue_growth_pct must be between -200 and 1000"), 400
+
+        _screener_key = (current_user_id(),
+                         tuple(sorted(request.args.items(multi=True))))
+        _screener_hit = _screener_cache.get(_screener_key)
+        if _screener_hit is not None:
+            return _screener_response(_screener_hit)
 
         rows = []
         for quote in market.list_all(market=market_filter):
@@ -3714,18 +3795,10 @@ def create_app(db_path=None, market=None, start_live=True,
             rows = known + [r for r in rows if r[sort] is None]
         else:
             rows.sort(key=lambda r: r[sort], reverse=(order != "asc"))
-        if request.args.get("format") == "csv":
-            fields = list(rows[0].keys()) if rows else [
-                "symbol", "name", "sector", "market", "price", "change_pct",
-                "signal", "confidence", "rsi_14"]
-            buf = io.StringIO()
-            writer = csv.DictWriter(buf, fieldnames=fields, extrasaction="ignore")
-            writer.writeheader()
-            writer.writerows(rows)
-            return Response(buf.getvalue(), mimetype="text/csv", headers={
-                "Content-Disposition": "attachment; filename=screener.csv"})
-        return jsonify(horizon_days=horizon, market=market_filter,
-                       count=len(rows), results=rows)
+        _screener_payload = {"horizon_days": horizon, "market": market_filter,
+                             "count": len(rows), "results": rows}
+        _screener_cache.set(_screener_key, _screener_payload)
+        return _screener_response(_screener_payload)
 
     # -- API: forecast accuracy tracking ----------------------------------------
     def accuracy_result():
@@ -3956,6 +4029,7 @@ def create_app(db_path=None, market=None, start_live=True,
         before = store.prediction_log_count()
         attempted = backfill_predictions(market, store,
                                          [symbol] if symbol else None)
+        invalidate_screener_digest_cache()
         return jsonify(symbol=symbol or "ALL", attempted=attempted,
                        inserted=store.prediction_log_count() - before,
                        total=store.prediction_log_count())
@@ -3968,20 +4042,25 @@ def create_app(db_path=None, market=None, start_live=True,
             horizon = None
         if horizon not in HORIZONS:
             return jsonify(error=f"horizon must be one of {list(HORIZONS)}"), 400
-        if store.prediction_log_count(user_id=current_user_id()) == 0:
-            backfill_predictions(market, store)  # seed history on first use
-        group_id = request.args.get("group_id")
-        if group_id:
+        uid = current_user_id()
+        if group_id := request.args.get("group_id"):
             try:
                 group_id = int(group_id)
             except ValueError:
                 return jsonify(error="group_id must be a number"), 400
-            if store.group(group_id, current_user_id()) is None:
+            if store.group(group_id, uid) is None:
                 return jsonify(error="Unknown group"), 404
         else:
             group_id = None
-        return jsonify(build_digest_payload(current_user_id(), horizon,
-                                            group_id=group_id))
+        _digest_key = (uid, horizon, group_id)
+        _digest_hit = _digest_cache.get(_digest_key)
+        if _digest_hit is not None:
+            return jsonify(_digest_hit)
+        if store.prediction_log_count(user_id=uid) == 0:
+            backfill_predictions(market, store)  # seed history on first use
+        _digest_payload = build_digest_payload(uid, horizon, group_id=group_id)
+        _digest_cache.set(_digest_key, _digest_payload)
+        return jsonify(_digest_payload)
 
     # -- API: digest snapshots -------------------------------------------------------
     def api_digest_snapshot():
