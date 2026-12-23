@@ -1,12 +1,12 @@
 ---
 name: Roadmap task
-about: Pick up one item from ROADMAP.md (numbered in execution order)
+about: Pick up one item from the issue tracker (tracker #38)
 title: "[x.y] Short description"
 labels: ""
 assignees: ""
 ---
 
-<!-- Before filing: read ROADMAP.md and the tracker issue #38.
+<!-- Before filing: read the tracker issue #38.
      For roadmap items the issue already exists — use this template only when
      something is missing from the plan. -->
 

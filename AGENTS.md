@@ -44,7 +44,7 @@ Before editing:
    git log --oneline --decorate -10
    ~~~
 
-2. Read ROADMAP.md, locate the issue, and confirm its dependencies are merged.
+2. Read the tracker issue (#38) or docs/ROADMAP-IMPROVEMENTS.md, locate the issue, and confirm its dependencies are merged.
 3. Inspect existing implementations and tests with rg; do not add duplicate
    routes, schema, helpers, or provider abstractions.
 4. Write a short plan containing:
@@ -266,7 +266,7 @@ verdict but do not change production behavior.
 6. Read the targeted tests as a reviewer: do they prove acceptance criteria,
    failure paths, and no-network behavior?
 7. Run targeted tests, fast gate, and smoke.
-8. Update README, templates/learn.html, and ROADMAP.md when behavior or
+8. Update README, templates/learn.html, and docs/ when behavior or
    configuration changes.
 9. Write a PR body with summary, issue link, risks, migration notes, and exact
    verification results.
