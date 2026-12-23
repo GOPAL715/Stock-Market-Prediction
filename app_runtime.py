@@ -442,6 +442,27 @@ def create_app(db_path=None, market=None, start_live=True,
         return results
 
     job_queue.register("warehouse_export", _warehouse_export_job)
+
+    def _encrypted_backup_job(payload, progress):
+        from scripts.backup import backup, encrypt_backup
+
+        payload = payload or {}
+        secret = os.environ.get("STOCK_SECRET_KEY", "")
+        if not secret:
+            raise RuntimeError("STOCK_SECRET_KEY is required for encrypted backups")
+        out_dir = Path(payload.get("out_dir") or
+                       os.environ.get("STOCK_BACKUP_DIR", "backups"))
+        plain = backup(Path(db_path), out_dir)
+        encrypted = plain.with_suffix(".db.enc")
+        checksum = encrypt_backup(plain, encrypted, secret)
+        checksum_path = encrypted.with_suffix(encrypted.suffix + ".sha256")
+        checksum_path.write_text(checksum + "\n", encoding="utf-8")
+        plain.unlink()
+        progress(1, 1)
+        return {"name": encrypted.name, "checksum": checksum,
+                "checksum_file": checksum_path.name}
+
+    job_queue.register("encrypted_backup", _encrypted_backup_job)
     app.config["JOB_QUEUE"] = job_queue
     if start_live:
         job_queue.start()
