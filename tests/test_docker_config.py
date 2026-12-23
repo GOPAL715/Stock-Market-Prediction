@@ -28,6 +28,7 @@ class DockerConfigTests(unittest.TestCase):
         dc = (root / "docker-compose.yml").read_text(encoding="utf-8")
         self.assertIn("stock-data:/data", dc)
         self.assertIn("STOCK_SECRET_KEY", dc)
+        self.assertIn("STOCK_HTTPS", dc)
         self.assertIn("STOCK_DB_PATH", dc)
         for var in ("UPSTOX_CLIENT_ID", "UPSTOX_CLIENT_SECRET", "UPSTOX_REDIRECT_URI"):
             self.assertIn(var, dc)
