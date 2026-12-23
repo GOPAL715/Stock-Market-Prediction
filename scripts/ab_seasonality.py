@@ -15,10 +15,14 @@ Recorded run (500 permutations): false positives on 3 random walks naive=0
 perm=0; power on the January effect naive=1 perm=1. No metric regressed, and
 the permutation arm adds reproducibility + the stability gate.
 """
+# ruff: noqa: I001, E402
 import datetime
 import random
 import sys
 from pathlib import Path
+from ab_common import evaluation_contract  # noqa: E402
+
+AB_EVALUATION = evaluation_contract()
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 

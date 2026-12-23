@@ -180,6 +180,12 @@ marker, writable database directory, and free disk space. Set
 `STOCK_MIN_FREE_BYTES` to change the 10 MiB disk threshold. Job workers drain
 accepted jobs when the process shuts down, then stop their threads.
 
+Every A/B script imports the shared `scripts/ab_common.py` evaluation contract:
+random-walk and momentum baselines, per-horizon calibration curves and Brier
+scores, plus fee/slippage-adjusted returns. The keep rule remains a win on at
+least 3 of 4 horizons with at least 2 points of aggregate improvement; each
+experiment records its SHIP or REJECT verdict in its module docstring.
+
 ## Testing and quality gates
 
 ```powershell

@@ -18,10 +18,14 @@ REJECT. Aggregate dir/MAPE: global 52.0/6.58, regime 52.0/6.58
 aggregate improvement. Production weights stay global per-horizon.
 Run: python scripts/ab_regime_weights.py
 """
+# ruff: noqa: I001, E402
 import math
 import sys
 import time
 from pathlib import Path
+from ab_common import evaluation_contract  # noqa: E402
+
+AB_EVALUATION = evaluation_contract()
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 

@@ -16,10 +16,14 @@ Verdict (2026-12-12, real Yahoo data, 226 denser origins):
 All specialist variants lost to the current per-horizon blend at 90d.
 (An earlier step-30 sample had suggested 48.9% at 90d — that was noise.)
 """
+# ruff: noqa: I001, E402
 import math
 import sys
 import time
 from pathlib import Path
+from ab_common import evaluation_contract  # noqa: E402
+
+AB_EVALUATION = evaluation_contract()
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from market import MarketEngine

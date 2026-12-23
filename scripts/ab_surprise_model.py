@@ -14,11 +14,15 @@ beat simply predicting the majority sign. No production change.
 
 Run: python scripts/ab_surprise_model.py   (live Yahoo earnings history)
 """
+# ruff: noqa: I001, E402
 import bisect
 import math
 import sys
 import time
 from pathlib import Path
+from ab_common import evaluation_contract  # noqa: E402
+
+AB_EVALUATION = evaluation_contract()
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import yfinance as yf  # noqa: E402

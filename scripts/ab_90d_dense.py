@@ -9,10 +9,14 @@ Verdict (422 origins, step=5): shrinkage confirmed — production 0.5x gives
 MAPE 12.87% vs raw 14.26% (direction unchanged 52.4%); plateau optimum
 0.2-0.35x (12.6%) not taken (meta-overfitting guard). No code change.
 """
+# ruff: noqa: I001, E402
 import math
 import sys
 import time
 from pathlib import Path
+from ab_common import evaluation_contract  # noqa: E402
+
+AB_EVALUATION = evaluation_contract()
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from market import MarketEngine  # noqa: E402

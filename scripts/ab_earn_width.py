@@ -6,9 +6,13 @@ calibrated 93.6% at width 53.87% (n=171 real-data origins).
 
 Run: python scripts/ab_earn_width.py
 """
+# ruff: noqa: I001, E402
 import sys
 import time
 from pathlib import Path
+from ab_common import evaluation_contract  # noqa: E402
+
+AB_EVALUATION = evaluation_contract()
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from fundamentals import FundamentalsCache  # noqa: E402

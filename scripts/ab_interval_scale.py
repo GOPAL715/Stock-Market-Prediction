@@ -7,10 +7,14 @@ Coverage at step=10 origins (226/symbol set, real cached Yahoo data):
 By-confidence coverage was uniform (Low 87.5% on the denser sample), so no
 confidence-based widening was applied. Run: python scripts/ab_interval_scale.py
 """
+# ruff: noqa: I001, E402
 import math
 import sys
 import time
 from pathlib import Path
+from ab_common import evaluation_contract  # noqa: E402
+
+AB_EVALUATION = evaluation_contract()
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from market import MarketEngine  # noqa: E402
