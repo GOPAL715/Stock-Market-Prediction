@@ -3,6 +3,8 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import Mock
+from uuid import uuid4
 
 from db import Store
 from jobs import JobQueue
@@ -12,6 +14,7 @@ from scale import (
     RedisQueueAdapter,
     get_queue_adapter,
 )
+from security import RedisRateLimiter, build_rate_limiters
 
 REDIS_URL = os.environ.get("STOCK_TEST_REDIS_URL", "")
 
@@ -120,6 +123,27 @@ class RedisIntegrationTests(unittest.TestCase):
         self.assertEqual(self.queue.pop(timeout=1), 21)
         self.assertEqual(self.queue.pop(timeout=1), 22)
         self.assertIsNone(self.queue.pop(timeout=1))
+
+    def test_workers_share_request_budget(self):
+        limits = {"auth": 2, "default": 2}
+        a = build_rate_limiters(REDIS_URL, limits)
+        b = build_rate_limiters(REDIS_URL, limits)
+        key = uuid4().hex
+        for limiter in (a["auth"], b["auth"]):
+            self.addCleanup(limiter.client.close)
+        self.assertEqual(a["auth"].retry_in(key), 0)
+        self.assertEqual(b["auth"].retry_in(key), 0)
+        self.assertIn(a["auth"].retry_in(key), range(1, 61))
+        self.assertEqual(a["default"].retry_in(key), 0)
+
+    def test_unavailable_redis_allows_request_then_recovers(self):
+        from redis.exceptions import ConnectionError
+
+        client = Mock()
+        client.eval.side_effect = [ConnectionError(), 1001]
+        limiter = RedisRateLimiter(client, "auth", 1)
+        self.assertEqual(limiter.retry_in("client"), 0)
+        self.assertEqual(limiter.retry_in("client"), 2)
 
 
 class ReadReplicaRouterTests(unittest.TestCase):
