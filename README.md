@@ -71,6 +71,7 @@ server snapshot is rejected and recorded as a conflict.
 | Variable | Default | Purpose |
 |---|---|---|
 | `STOCK_SECRET_KEY` | dev value | Session signing + broker credential encryption. **Mandatory in production.** |
+| `STOCK_HTTPS` | `0` | Set to `1` behind an HTTPS reverse proxy; enables Secure session cookies and HSTS. |
 | `STOCK_MARKET_MODE` | `simulated` (`auto` in Docker) | `simulated` / `auto` / `real` |
 | `STOCK_DB_PATH` | `stock.db` | SQLite database file |
 | `STOCK_WORKER_THREADS` | `2` when live | Background job workers |
@@ -88,6 +89,11 @@ For multi-process workers, set `STOCK_QUEUE_URL=redis://...` and install the
 optional `redis` package. The CI workflow validates the queue adapter against a
 disposable Redis 7 service; SQLite and the in-memory queue remain the defaults.
 
+Without Redis, each process counts requests independently. Workers that share
+the same Redis queue URL and database share per-client, per-endpoint limits.
+A burst returns HTTP 429 with a `Retry-After` delay in seconds. If Redis is
+unreachable, this limiter allows requests until the connection recovers.
+
 ## Docker
 
 The image is multi-stage, runs as the non-root `app` user with gunicorn, and
@@ -104,6 +110,24 @@ CI also performs a disposable cold boot, waits for the container healthcheck,
 verifies `/api/health`, and removes the test volume afterward.
 Back up first with `docker compose exec stock-tracker python scripts/backup.py
 --db /data/stock.db --outdir /data/backups` (add `--encrypt` with the secret set).
+
+### HTTPS reverse proxy
+
+Terminate TLS at a reverse proxy such as Nginx or Caddy and proxy the request
+to the container's HTTP listener on port 5000. Set `STOCK_HTTPS=1` in the
+Compose environment only after the proxy is serving HTTPS:
+
+```powershell
+$env:STOCK_SECRET_KEY = "replace-with-a-long-random-value"
+$env:STOCK_HTTPS = "1"
+docker compose up --build -d
+```
+
+The proxy should forward `Host` and `X-Forwarded-Proto: https` and redirect
+plain HTTP to HTTPS. With `STOCK_HTTPS=1`, the app marks its session cookie
+`Secure` and sends `Strict-Transport-Security: max-age=31536000;
+includeSubDomains`. Keep the setting at `0` for local HTTP development; HSTS
+must not be enabled on a hostname that is still expected to serve HTTP.
 
 ## Broker data (BYOK, read-only)
 

@@ -34,6 +34,23 @@ An isolated cold digest profile includes prediction-log backfill. In the timed
 sequence, the full screener populates the prediction caches before digest runs,
 so the digest p95 shown above is warm rather than a cold-start latency.
 
+## Issue #98 — list payload projection — 2026-12-23
+
+The same command and six-symbol simulated fixture were run before and after
+projecting `/api/stocks` onto the fields consumed by the list, search, and alert
+JavaScript. The projection reduced the response body without changing the
+detail or chart endpoint contracts. p95 timing is small-sample and noisy here;
+the payload-size reduction is the intended result.
+
+| Measurement | Before | After | Change |
+|---|---:|---:|---:|
+| `/api/stocks?market=ALL` p95 | 16.995 ms | 17.828 ms | +4.9% |
+| `/api/stocks?market=ALL` payload | 3,148 B | 2,238 B | -28.9% |
+
+Command: `python scripts/bench_hot_queries.py 3 --profile-limit 5`
+Environment: Python 3.12, simulated market, six symbols, temporary SQLite,
+current branch after the issue #98 projection.
+
 ## cProfile hotspots
 
 The script profiles one cold request per endpoint and sorts by cumulative time.
