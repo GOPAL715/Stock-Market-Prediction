@@ -111,6 +111,16 @@ verifies `/api/health`, and removes the test volume afterward.
 Back up first with `docker compose exec stock-tracker python scripts/backup.py
 --db /data/stock.db --outdir /data/backups` (add `--encrypt` with the secret set).
 
+The durable `encrypted_backup` job creates a Fernet-encrypted database and a
+`.sha256` sidecar using `STOCK_SECRET_KEY`. Run a restore drill on a temporary
+database before restoring production data:
+
+```powershell
+python scripts/backup.py --db /data/stock.db --outdir /data/backups --encrypt
+python scripts/backup.py --db /tmp/restore.db --restore /data/backups/<file>.db.enc --encrypt
+python -c "import sqlite3; print(sqlite3.connect('/tmp/restore.db').execute('PRAGMA integrity_check').fetchone())"
+```
+
 ### HTTPS reverse proxy
 
 Terminate TLS at a reverse proxy such as Nginx or Caddy and proxy the request
