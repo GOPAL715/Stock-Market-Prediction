@@ -88,6 +88,11 @@ For multi-process workers, set `STOCK_QUEUE_URL=redis://...` and install the
 optional `redis` package. The CI workflow validates the queue adapter against a
 disposable Redis 7 service; SQLite and the in-memory queue remain the defaults.
 
+Without Redis, each process counts requests independently. Workers that share
+the same Redis queue URL and database share per-client, per-endpoint limits.
+A burst returns HTTP 429 with a `Retry-After` delay in seconds. If Redis is
+unreachable, this limiter allows requests until the connection recovers.
+
 ## Docker
 
 The image is multi-stage, runs as the non-root `app` user with gunicorn, and
