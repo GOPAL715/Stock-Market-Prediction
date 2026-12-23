@@ -1,3 +1,4 @@
+import json
 import os
 import socket
 import subprocess
@@ -60,6 +61,17 @@ class PlaywrightSmokeTests(unittest.TestCase):
                 "install requirements-test.txt for Playwright") from None
 
         cls._playwright_error = Error
+        cls._pw = sync_playwright().start()
+        try:
+            cls._browser = cls._pw.chromium.launch(headless=True)
+        except cls._playwright_error as exc:
+            cls._pw.stop()
+            raise unittest.SkipTest(
+                f"Chromium is unavailable: {exc}") from exc
+        cls._start_server()
+
+    @classmethod
+    def _start_server(cls):
         cls._tmp = tempfile.TemporaryDirectory()
         port = free_port()
         env = os.environ.copy()
@@ -84,23 +96,38 @@ class PlaywrightSmokeTests(unittest.TestCase):
                 with urllib.request.urlopen(
                     f"{cls._base_url}/api/health", timeout=2) as response:
                     if response.status == 200:
-                        break
+                        return
             except (OSError, urllib.error.URLError):
                 if cls._server.poll() is not None:
                     detail = cls._server.stderr.read()
                     raise RuntimeError(
                         f"Flask server exited early: {detail}") from None
                 time.sleep(0.2)
-        else:
-            raise RuntimeError("Flask server did not become ready")
+        raise RuntimeError("Flask server did not become ready")
 
-        cls._pw = sync_playwright().start()
-        try:
-            cls._browser = cls._pw.chromium.launch(headless=True)
-        except cls._playwright_error as exc:
-            cls._pw.stop()
-            raise unittest.SkipTest(
-                f"Chromium is unavailable: {exc}") from exc
+    @classmethod
+    def _stop_server(cls):
+        if hasattr(cls, "_server"):
+            server = cls._server
+            server.terminate()
+            try:
+                server.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                server.kill()
+                server.wait(timeout=5)
+            if server.stderr:
+                server.stderr.close()
+            del cls._server
+        if hasattr(cls, "_tmp"):
+            cls._tmp.cleanup()
+            del cls._tmp
+
+    def setUp(self):
+        if not hasattr(self.__class__, "_server"):
+            self.__class__._start_server()
+
+    def tearDown(self):
+        self.__class__._stop_server()
 
     @classmethod
     def tearDownClass(cls):
@@ -108,22 +135,27 @@ class PlaywrightSmokeTests(unittest.TestCase):
             cls._browser.close()
         if hasattr(cls, "_pw"):
             cls._pw.stop()
-        if hasattr(cls, "_server"):
-            cls._server.terminate()
-            try:
-                cls._server.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                cls._server.kill()
-        if hasattr(cls, "_tmp"):
-            cls._tmp.cleanup()
+        cls._stop_server()
 
-    def test_stock_page_chart_and_options_table_render(self):
+    def test_01_stock_page_chart_and_options_table_render(self):
         page = self._browser.new_page()
         try:
+            page.route(
+                "**/api/**",
+                lambda route: route.continue_()
+                if any(path in route.request.url for path in (
+                    "/api/stocks/AAPL/history",
+                    "/api/stocks/AAPL/options/chain",
+                )) else route.abort(),
+            )
             page.goto(f"{self._base_url}/stock/AAPL", wait_until="domcontentloaded")
             self.assertIn("/stock/AAPL", page.url)
             self.assertIn("AAPL", page.locator("h1").first.inner_text())
 
+            page.wait_for_function(
+                "() => typeof loadChart === 'function' && typeof loadOptionsChain === 'function'"
+            )
+            page.evaluate("() => loadChart()")
             chart = page.locator("#chart")
             chart.wait_for(state="visible", timeout=30_000)
             self.assertTrue(chart.evaluate(
@@ -140,6 +172,117 @@ class PlaywrightSmokeTests(unittest.TestCase):
         finally:
             page.close()
 
+    def _post_json(self, path, payload):
+        request = urllib.request.Request(
+            f"{self._base_url}{path}",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(request, timeout=5) as response:
+            return response.status, json.load(response)
+
+    def test_02_offline_outbox_replays_and_rejects_conflicts(self):
+        """Exercise the PWA queue and conflict policy in a real browser."""
+        page = self._browser.new_page()
+        try:
+            page.route(
+                "**/api/**",
+                lambda route: route.continue_()
+                if "/api/watchlist" in route.request.url else route.abort(),
+            )
+            page.goto(self._base_url, wait_until="domcontentloaded")
+            page.wait_for_function("() => window.offlineQueue !== undefined")
+            page.evaluate(
+                """() => {
+                    localStorage.removeItem("st_offline_queue_v1");
+                    localStorage.removeItem("st_offline_conflicts_v1");
+                    window.__offlineQueued = 0;
+                    window.__offlineConflicts = [];
+                    window.addEventListener("offline-queued", () => {
+                        window.__offlineQueued += 1;
+                    });
+                    window.addEventListener("offline-conflict", (event) => {
+                        window.__offlineConflicts.push(event.detail);
+                    });
+                }"""
+            )
+
+            page.context.set_offline(True)
+            page.evaluate(
+                """() => {
+                    const form = document.createElement("form");
+                    form.action = "/api/watchlist";
+                    form.method = "post";
+                    form.dataset.offlineQueue = "";
+                    const symbol = document.createElement("input");
+                    symbol.name = "symbol";
+                    symbol.value = "AAPL";
+                    form.append(symbol);
+                    document.body.append(form);
+                    form.requestSubmit();
+                }"""
+            )
+            page.wait_for_function(
+                """() => window.__offlineQueued >= 1 &&
+                    JSON.parse(localStorage.getItem("st_offline_queue_v1") || "[]").length === 1"""
+            )
+
+            page.context.set_offline(False)
+            page.evaluate("() => window.offlineQueue.flush()")
+            page.wait_for_function(
+                """() => JSON.parse(localStorage.getItem("st_offline_queue_v1") || "[]").length === 0"""
+            )
+            watchlist = page.evaluate(
+                """async () => (await fetch("/api/watchlist")).json()"""
+            )
+            self.assertIn("AAPL", {row["symbol"] for row in watchlist})
+
+            snapshot = page.evaluate(
+                """async () => (await fetch("/api/watchlist")).json()"""
+            )
+            page.context.set_offline(True)
+            page.evaluate(
+                """snapshot => {
+                    localStorage.setItem("st_offline_queue_v1", JSON.stringify([{
+                        url: "/api/watchlist",
+                        method: "POST",
+                        body: {symbol: "NVDA"},
+                        snapshotUrl: "/api/watchlist",
+                        snapshot,
+                    }]));
+                }""",
+                snapshot,
+            )
+
+            status, _ = self._post_json("/api/watchlist", {"symbol": "TSLA"})
+            self.assertEqual(status, 201)
+
+            page.context.set_offline(False)
+            page.evaluate("() => window.offlineQueue.flush()")
+            page.wait_for_function(
+                """() => JSON.parse(localStorage.getItem("st_offline_queue_v1") || "[]").length === 0 &&
+                    JSON.parse(localStorage.getItem("st_offline_conflicts_v1") || "[]").length >= 1"""
+            )
+            conflicts = page.evaluate(
+                """() => ({
+                    events: window.__offlineConflicts,
+                    stored: JSON.parse(localStorage.getItem("st_offline_conflicts_v1") || "[]"),
+                })"""
+            )
+            self.assertTrue(conflicts["events"])
+            self.assertIn(
+                "server state changed while offline",
+                conflicts["stored"][-1]["reason"],
+            )
+            watchlist = page.evaluate(
+                """async () => (await fetch("/api/watchlist")).json()"""
+            )
+            symbols = {row["symbol"] for row in watchlist}
+            self.assertIn("TSLA", symbols)
+            self.assertNotIn("NVDA", symbols)
+        finally:
+            page.close()
 
 if __name__ == "__main__":
     unittest.main()

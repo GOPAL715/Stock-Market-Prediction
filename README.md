@@ -60,6 +60,10 @@ python -m playwright install chromium
 python -m unittest tests.test_playwright_smoke
 ```
 
+The browser smoke suite also runs the offline PWA flow: a marked form is
+queued while offline, replayed after reconnect, and a deliberately divergent
+server snapshot is rejected and recorded as a conflict.
+
 `docker compose up --build` is the one-command deployment (see below).
 
 ## Configuration
