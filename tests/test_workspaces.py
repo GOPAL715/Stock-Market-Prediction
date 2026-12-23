@@ -108,6 +108,14 @@ class WorkspaceApiTests(unittest.TestCase):
         self.assertEqual(self.client.delete(
             f"/api/workspaces/{ws['id']}/members/0").status_code, 404)
 
+    def test_scoping_decision_is_documented(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parent.parent
+        body = (root / "docs" / "workspaces.md").read_text(encoding="utf-8")
+        self.assertIn("full data boundary", body)
+        self.assertIn("membership-based sharing", body)
+        self.assertIn("workspace_id", body)
+
 
 if __name__ == "__main__":
     unittest.main()

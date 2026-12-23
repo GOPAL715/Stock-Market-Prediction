@@ -84,6 +84,11 @@ narratives, exports, logging) are documented in [AGENTS.md](AGENTS.md) and
 `.env.example`. Copy `.env.example` to `.env` and replace the placeholders -
 `.env` is git-ignored and must never be committed.
 
+Workspaces use a full data-boundary model with membership-based sharing. See
+[docs/workspaces.md](docs/workspaces.md) for the selected model and additive
+follow-up migrations. Until those migrations land, legacy user-owned records
+remain isolated by `user_id`.
+
 For multi-process workers, set `STOCK_QUEUE_URL=redis://...` and install the
 optional `redis` package. The CI workflow validates the queue adapter against a
 disposable Redis 7 service; SQLite and the in-memory queue remain the defaults.
