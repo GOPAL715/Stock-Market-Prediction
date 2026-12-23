@@ -38,13 +38,16 @@ def restore(db_path, source, overwrite=False):
     if Path(db_path).exists() and not overwrite:
         raise SystemExit(f"Refusing to overwrite existing database {db_path} "
                          "(pass --overwrite to replace it)")
-    conn = sqlite3.connect(f"file:{source}?mode=ro", uri=True)
+    # A normal path is portable on Windows and Ubuntu; the URI form treats the
+    # drive-letter colon as part of the URI and can fail on Windows runners.
+    conn = sqlite3.connect(str(source))
     try:
         ok = conn.execute("PRAGMA integrity_check").fetchone()[0]
     finally:
         conn.close()
     if ok != "ok":
         raise SystemExit(f"Backup integrity check failed ({ok}): {source}")
+    Path(db_path).parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(source, db_path)
     print(f"Restored {source} -> {db_path} (stop the server before restoring)")
 
@@ -76,6 +79,7 @@ def restore_backup(enc_path, dst_path, secret, expected_sha256=None):
     sha = hashlib.sha256(raw).hexdigest()
     if expected_sha256 and sha != expected_sha256:
         raise ValueError(f"Checksum mismatch: expected {expected_sha256}, got {sha}")
+    Path(dst_path).parent.mkdir(parents=True, exist_ok=True)
     Path(dst_path).write_bytes(raw)
     return sha
 
