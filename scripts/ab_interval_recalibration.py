@@ -26,9 +26,13 @@ fitted multipliers moved between samples (30d 0.9->0.85, 90d 0.9->0.95,
 
 Run: python scripts/ab_interval_recalibration.py
 """
+# ruff: noqa: I001, E402
 import sys
 import time
 from pathlib import Path
+from ab_common import evaluation_contract  # noqa: E402
+
+AB_EVALUATION = evaluation_contract()
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 

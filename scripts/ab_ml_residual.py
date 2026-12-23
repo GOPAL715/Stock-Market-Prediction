@@ -13,10 +13,14 @@ REJECT. ML residual RMSE% was worse on all 4 horizons (rmse_wins=0/4):
 Production ensemble stays unchanged.
 Run: python scripts/ab_ml_residual.py
 """
+# ruff: noqa: I001, E402
 import math
 import sys
 import time
 from pathlib import Path
+from ab_common import evaluation_contract  # noqa: E402
+
+AB_EVALUATION = evaluation_contract()
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 

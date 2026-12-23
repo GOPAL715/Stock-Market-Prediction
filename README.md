@@ -137,6 +137,12 @@ recorded A/B verdict from `scripts/ab_*.py`. Forecasts include their horizon,
 timestamp, data source and uncertainty, and are not guarantees. The
 `GET /api/health` endpoint reports real/simulated/cached symbol counts.
 
+Every A/B script imports the shared `scripts/ab_common.py` evaluation contract:
+random-walk and momentum baselines, per-horizon calibration curves and Brier
+scores, plus fee/slippage-adjusted returns. The keep rule remains a win on at
+least 3 of 4 horizons with at least 2 points of aggregate improvement; each
+experiment records its SHIP or REJECT verdict in its module docstring.
+
 ## Testing and quality gates
 
 ```powershell

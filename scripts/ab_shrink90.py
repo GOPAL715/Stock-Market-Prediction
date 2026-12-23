@@ -11,9 +11,13 @@ Ensemble directional accuracy unchanged by construction.
 
 Run: python scripts/ab_shrink90.py
 """
+# ruff: noqa: I001, E402
 import sys
 import time
 from pathlib import Path
+from ab_common import evaluation_contract  # noqa: E402
+
+AB_EVALUATION = evaluation_contract()
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from market import MarketEngine  # noqa: E402
