@@ -21,8 +21,12 @@ class TestDataQuality(unittest.TestCase):
         self.assertEqual(len(data["rows"]), len(UNIVERSE))
         row = data["rows"][0]
         for key in ("symbol", "data_source", "history_days", "last_date",
-                    "fundamentals_cached", "earnings_cached"):
+                    "fundamentals_cached", "earnings_cached", "source_age_hours",
+                    "stale", "jump_pct", "absurd_jump", "missing_bhavcopy_days",
+                    "quality_flags"):
             self.assertIn(key, row)
+        for key in ("stale_prices", "absurd_jumps", "missing_bhavcopy_days"):
+            self.assertIn(key, data["summary"])
 
     def test_cached_flags_reflect_cache(self):
         cache = FundamentalsCache(self.db_path)
@@ -45,6 +49,8 @@ class TestDataQuality(unittest.TestCase):
         self.assertIn('id="staleBanner"', body)
         js = self.client.get("/static/js/app.js").get_data(as_text=True)
         self.assertIn("stale", js)  # market rows show a stale chip when >24h
+        quality_js = self.client.get("/static/js/data_quality.js").get_data(as_text=True)
+        self.assertIn("quality-warning", quality_js)
 
 
 if __name__ == "__main__":

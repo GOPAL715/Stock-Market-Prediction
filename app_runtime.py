@@ -4749,6 +4749,22 @@ def create_app(db_path=None, market=None, start_live=True,
     # -- API: data quality -------------------------------------------------------------
     @app.get("/api/data-quality")
     def api_data_quality():
+        stale_hours = float(os.environ.get("STOCK_STALE_PRICE_HOURS", "24"))
+        absurd_jump_pct = float(os.environ.get("STOCK_ABSURD_JUMP_PCT", "25"))
+
+        def missing_weekdays(dates):
+            if len(dates) < 2:
+                return 0
+            parsed = sorted(datetime.strptime(d, "%Y-%m-%d").date() for d in dates)
+            present = set(parsed)
+            missing = 0
+            day = parsed[0]
+            while day <= parsed[-1]:
+                if day.weekday() < 5 and day not in present:
+                    missing += 1
+                day += timedelta(days=1)
+            return missing
+
         rows = []
         for quote in market.list_all():
             sym = quote["symbol"]
@@ -4761,6 +4777,24 @@ def create_app(db_path=None, market=None, start_live=True,
                                    - datetime.fromisoformat(price_stamp)).total_seconds() / 3600, 1)
                 except ValueError:
                     age_h = None
+            last_close = dated[-1][1] if dated else None
+            jump_pct = None
+            if last_close and quote.get("price") is not None:
+                jump_pct = round(abs(float(quote["price"]) - float(last_close))
+                                 / abs(float(last_close)) * 100, 2)
+            stale = bool(quote["real"] and
+                         (age_h is None or age_h > stale_hours))
+            absurd_jump = jump_pct is not None and jump_pct > absurd_jump_pct
+            missing_bhavcopy = (
+                missing_weekdays([d for d, _ in dated])
+                if quote["country"] == "IN" and quote["real"] else 0)
+            flags = []
+            if stale:
+                flags.append("stale")
+            if absurd_jump:
+                flags.append("absurd_jump")
+            if missing_bhavcopy:
+                flags.append("missing_bhavcopy")
             rows.append({
                 "symbol": sym, "name": quote["name"], "country": quote["country"],
                 "sector": quote["sector"], "data_source": quote["data_source"],
@@ -4769,6 +4803,12 @@ def create_app(db_path=None, market=None, start_live=True,
                 "last_date": dated[-1][0] if dated else None,
                 "price_cached": bool(price_stamp),
                 "price_cache_age_hours": age_h,
+                "source_age_hours": age_h,
+                "stale": stale,
+                "jump_pct": jump_pct,
+                "absurd_jump": absurd_jump,
+                "missing_bhavcopy_days": missing_bhavcopy,
+                "quality_flags": flags,
                 "fundamentals_cached": sym in fund_data,
                 "earnings_cached": sym in earnings_data,
             })
@@ -4784,6 +4824,9 @@ def create_app(db_path=None, market=None, start_live=True,
                 "with_price_cache": sum(1 for r in rows if r["price_cached"]),
                 "with_prediction_cache": store.prediction_cache_count(),
                 "avg_history_days": round(sum(r["history_days"] for r in rows) / len(rows), 1) if rows else 0,
+                "stale_prices": sum(1 for r in rows if r["stale"]),
+                "absurd_jumps": sum(1 for r in rows if r["absurd_jump"]),
+                "missing_bhavcopy_days": sum(r["missing_bhavcopy_days"] for r in rows),
             },
             rows=rows)
 
