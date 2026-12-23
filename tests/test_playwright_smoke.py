@@ -283,7 +283,6 @@ class PlaywrightSmokeTests(unittest.TestCase):
             self.assertNotIn("NVDA", symbols)
         finally:
             page.close()
-
     def test_03_chart_touch_gestures_change_window_and_double_tap_resets(self):
         """Exercise pinch zoom, two-finger pan, and touch reset in a browser."""
         page = self._browser.new_page()
@@ -390,6 +389,5 @@ class PlaywrightSmokeTests(unittest.TestCase):
             self.assertEqual(reset, initial)
         finally:
             page.close()
-
 if __name__ == "__main__":
     unittest.main()
