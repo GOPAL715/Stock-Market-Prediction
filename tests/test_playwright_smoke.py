@@ -284,6 +284,5 @@ class PlaywrightSmokeTests(unittest.TestCase):
         finally:
             page.close()
 
-
 if __name__ == "__main__":
     unittest.main()
