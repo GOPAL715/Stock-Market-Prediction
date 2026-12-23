@@ -85,6 +85,11 @@ narratives, exports, logging) are documented in [AGENTS.md](AGENTS.md) and
 `.env.example`. Copy `.env.example` to `.env` and replace the placeholders -
 `.env` is git-ignored and must never be committed.
 
+Workspaces use a full data-boundary model with membership-based sharing. See
+[docs/workspaces.md](docs/workspaces.md) for the selected model and additive
+follow-up migrations. Until those migrations land, legacy user-owned records
+remain isolated by `user_id`.
+
 For multi-process workers, set `STOCK_QUEUE_URL=redis://...` and install the
 optional `redis` package. The CI workflow validates the queue adapter against a
 disposable Redis 7 service; SQLite and the in-memory queue remain the defaults.
@@ -169,7 +174,17 @@ Real history is cached in SQLite (`price_history`), refreshed in the
 background, and merged with bhavcopy EOD bars. Model changes only ship with a
 recorded A/B verdict from `scripts/ab_*.py`. Forecasts include their horizon,
 timestamp, data source and uncertainty, and are not guarantees. The
-`GET /api/health` endpoint reports real/simulated/cached symbol counts.
+`GET /api/health` endpoint reports real/simulated/cached symbol counts and a
+`readiness` object. Readiness checks the database connection and migration
+marker, writable database directory, and free disk space. Set
+`STOCK_MIN_FREE_BYTES` to change the 10 MiB disk threshold. Job workers drain
+accepted jobs when the process shuts down, then stop their threads.
+
+Every A/B script imports the shared `scripts/ab_common.py` evaluation contract:
+random-walk and momentum baselines, per-horizon calibration curves and Brier
+scores, plus fee/slippage-adjusted returns. The keep rule remains a win on at
+least 3 of 4 horizons with at least 2 points of aggregate improvement; each
+experiment records its SHIP or REJECT verdict in its module docstring.
 
 ## Testing and quality gates
 

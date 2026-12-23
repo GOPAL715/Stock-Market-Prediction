@@ -6,6 +6,7 @@ Set STOCK_MARKET_MODE=simulated|auto|real to choose the data source
 simulated fallback per symbol).
 """
 
+import atexit
 import csv
 import hashlib
 import io
@@ -476,6 +477,7 @@ def create_app(db_path=None, market=None, start_live=True,
 
     job_queue.register("encrypted_backup", _encrypted_backup_job)
     app.config["JOB_QUEUE"] = job_queue
+    atexit.register(job_queue.stop)
     if start_live:
         job_queue.start()
 
@@ -2159,11 +2161,28 @@ def create_app(db_path=None, market=None, start_live=True,
     # -- API: market data --------------------------------------------------
     @app.get("/api/health")
     def health():
+        checks = {}
+        try:
+            with store._connect() as conn:
+                conn.execute("SELECT 1").fetchone()
+                checks["db_writable"] = os.access(Path(db_path).parent, os.W_OK)
+                checks["migrations_applied"] = conn.execute(
+                    "SELECT COUNT(*) FROM schema_migrations").fetchone()[0] > 0
+        except Exception:
+            checks["db_writable"] = False
+            checks["migrations_applied"] = False
+        try:
+            min_free = int(os.environ.get("STOCK_MIN_FREE_BYTES", "10485760"))
+            checks["disk_space"] = shutil.disk_usage(
+                str(Path(db_path).parent)).free >= min_free
+        except (OSError, ValueError):
+            checks["disk_space"] = False
         return jsonify(status="ok", symbols=len(market.symbols()),
                        mode=market.mode, real_symbols=len(market.real_symbols),
                        simulated_symbols=len(market.symbols()) - len(market.real_symbols),
                        cached_symbols=cache.count_symbols() if cache else 0,
-                       prediction_logs=store.prediction_log_count())
+                       prediction_logs=store.prediction_log_count(),
+                       readiness={"ready": all(checks.values()), "checks": checks})
 
     @app.get("/metrics")
     def metrics_endpoint():

@@ -20,10 +20,14 @@ conformal q (geometric mean, clamped [0.25x, 4x]).
 
 Run: python scripts/ab_conformal_intervals.py
 """
+# ruff: noqa: I001, E402
 import math
 import sys
 import time
 from pathlib import Path
+from ab_common import evaluation_contract  # noqa: E402
+
+AB_EVALUATION = evaluation_contract()
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 

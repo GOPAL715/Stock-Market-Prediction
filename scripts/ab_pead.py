@@ -13,11 +13,15 @@ direction (58.4% base -> 52.2%/49.6%/46.9% at coeffs 0.1/0.2/0.3) and MAPE;
 the ensemble already captures post-earnings momentum (recent-earnings
 origins score *above* average before any adjustment). No production change.
 """
+# ruff: noqa: I001, E402
 import bisect
 import math
 import sys
 import time
 from pathlib import Path
+from ab_common import evaluation_contract  # noqa: E402
+
+AB_EVALUATION = evaluation_contract()
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import yfinance as yf  # noqa: E402

@@ -40,6 +40,25 @@ class TestJobQueueUnit(unittest.TestCase):
         self.assertIn("kaboom", row["error"])
         self.assertEqual(store.job(row["id"])["user_id"], 7)
 
+    def test_stop_drains_queued_jobs(self):
+        import time
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        store = Store(f.name)
+        q = JobQueue(store, workers=1)
+        q.register("work", lambda payload, progress: {"value": payload["value"]})
+        q.start()
+        rows = [q.enqueue(0, "work", {"value": i}) for i in range(3)]
+        q.stop(timeout=5)
+        for row in rows:
+            for _ in range(50):
+                current = store.job(row["id"])
+                if current["status"] == "done":
+                    break
+                time.sleep(0.01)
+            self.assertEqual(store.job(row["id"])["status"], "done")
+        self.assertEqual(q._threads, [])
+
     def test_encrypted_backup_job_roundtrip(self):
         with tempfile.TemporaryDirectory() as td:
             db = Path(td) / "stock.db"
