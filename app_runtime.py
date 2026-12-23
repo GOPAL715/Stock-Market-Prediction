@@ -292,10 +292,15 @@ def create_app(db_path=None, market=None, start_live=True,
     app.register_blueprint(docs_bp)
     # Sessions sign cookies with this — set STOCK_SECRET_KEY in production.
     app.secret_key = os.environ.get("STOCK_SECRET_KEY", "dev-only-change-me-in-production")
+    https_enabled = os.environ.get("STOCK_HTTPS", "0").strip().lower() in {
+        "1", "true", "yes", "on",
+    }
     app.config.update(
         PERMANENT_SESSION_LIFETIME=timedelta(days=7),
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
+        SESSION_COOKIE_SECURE=https_enabled,
+        STOCK_HTTPS=https_enabled,
     )
     try:
         app.config["API_QUOTA_DAILY"] = max(
@@ -737,6 +742,10 @@ def create_app(db_path=None, market=None, start_live=True,
             "Content-Security-Policy",
             "default-src 'self'; script-src 'self'; style-src 'self'; "
             "img-src 'self' data:")
+        if app.config.get("STOCK_HTTPS"):
+            resp.headers.setdefault(
+                "Strict-Transport-Security",
+                "max-age=31536000; includeSubDomains")
         api_path = request.path.replace("/api/v1/", "/api/", 1) if request.path.startswith(
             "/api/v1/") else request.path
         if (api_path.startswith(("/api/brokers/", "/api/broker-credentials"))
