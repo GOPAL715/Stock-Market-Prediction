@@ -169,7 +169,11 @@ Real history is cached in SQLite (`price_history`), refreshed in the
 background, and merged with bhavcopy EOD bars. Model changes only ship with a
 recorded A/B verdict from `scripts/ab_*.py`. Forecasts include their horizon,
 timestamp, data source and uncertainty, and are not guarantees. The
-`GET /api/health` endpoint reports real/simulated/cached symbol counts.
+`GET /api/health` endpoint reports real/simulated/cached symbol counts and a
+`readiness` object. Readiness checks the database connection and migration
+marker, writable database directory, and free disk space. Set
+`STOCK_MIN_FREE_BYTES` to change the 10 MiB disk threshold. Job workers drain
+accepted jobs when the process shuts down, then stop their threads.
 
 ## Testing and quality gates
 

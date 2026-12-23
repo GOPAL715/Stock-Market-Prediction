@@ -22,6 +22,9 @@ class TestApp(unittest.TestCase):
     def test_health_and_stocks_api(self):
         data = self.client.get("/api/health").get_json()
         self.assertEqual(data["status"], "ok")
+        self.assertTrue(data["readiness"]["ready"])
+        self.assertEqual(set(data["readiness"]["checks"]),
+                         {"db_writable", "migrations_applied", "disk_space"})
         rows = self.client.get("/api/stocks?q=apple").get_json()
         self.assertEqual([r["symbol"] for r in rows], ["AAPL"])
         self.assertEqual(self.client.get("/api/stocks/NOPE").status_code, 404)

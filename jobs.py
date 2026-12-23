@@ -22,11 +22,15 @@ class JobQueue:
         self.adapter = queue_adapter
         self.metrics = metrics
         self.workers = max(0, int(workers or 0))
+        self._stop = threading.Event()
+        self._accepting = True
 
     def register(self, kind, fn):
         self.handlers[kind] = fn
 
     def start(self):
+        self._stop.clear()
+        self._accepting = True
         for i in range(self.workers):
             t = threading.Thread(target=self._loop, daemon=True,
                                  name=f"job-worker-{i}")
@@ -35,20 +39,28 @@ class JobQueue:
         return self
 
     def _loop(self):
-        while True:
+        while not self._stop.is_set():
             if self.adapter is not None:
                 job_id = self.adapter.pop(timeout=1.0)
                 if job_id is None:
                     continue
                 self._run(job_id)
                 continue
-            job_id = self._q.get()
+            try:
+                job_id = self._q.get(timeout=0.2)
+            except _queue.Empty:
+                continue
+            if job_id is None:
+                self._q.task_done()
+                continue
             try:
                 self._run(job_id)
             finally:
                 self._q.task_done()
 
     def enqueue(self, user_id, kind, payload=None):
+        if not self._accepting:
+            raise RuntimeError("job queue is shutting down")
         if kind not in self.handlers:
             raise ValueError(f"unknown job kind: {kind}")
         row = self.store.create_job(user_id, kind, payload or {})
@@ -60,6 +72,28 @@ class JobQueue:
             return self.store.job(row["id"])
         self._run(row["id"])
         return self.store.job(row["id"])
+
+    def stop(self, timeout=5):
+        """Drain accepted jobs and stop workers without dropping queued jobs."""
+        self._accepting = False
+        if self._threads and self.adapter is None:
+            self._q.join()
+        elif self._threads and self.adapter is not None:
+            deadline = None if timeout is None else time.monotonic() + timeout
+            while self.adapter.size():
+                if deadline is not None and time.monotonic() >= deadline:
+                    break
+                time.sleep(0.05)
+        self._stop.set()
+        for _ in self._threads:
+            self._q.put(None)
+        deadline = None if timeout is None else time.monotonic() + timeout
+        for thread in self._threads:
+            remaining = None if deadline is None else max(0, deadline - time.monotonic())
+            thread.join(remaining)
+        self._threads.clear()
+
+    close = stop
 
     def _run(self, job_id):
         row = self.store.job(job_id)
