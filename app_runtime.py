@@ -109,7 +109,7 @@ from planner import required_sip, sip_projection
 from prediction import HORIZONS, monte_carlo_fan, predict_symbol, widening_factor
 from realdata import INDEX_OPTIONS
 from seasonality import analyze_seasonality
-from security import RateLimiter, new_csrf_token, verify_csrf
+from security import build_rate_limiters, new_csrf_token, verify_csrf
 from tax import tax_report
 from tracking import (
     STRESS_SCENARIOS,
@@ -324,10 +324,10 @@ def create_app(db_path=None, market=None, start_live=True,
     _csrf_default = "1" if (auth_required and os.environ.get("STOCK_SECRET_KEY")) else "0"
     app.config.setdefault("CSRF_ENABLED",
                           str(os.environ.get("STOCK_CSRF", _csrf_default)) != "0")
-    app.config["RATE_LIMITERS"] = {
-        "default": RateLimiter(app.config["RATE_LIMIT_PER_MIN"], 60),
-        "auth": RateLimiter(_env_int("STOCK_AUTH_RATE_LIMIT_PER_MIN", 60), 60),
-    }
+    app.config["RATE_LIMITERS"] = build_rate_limiters(
+        os.environ.get("STOCK_QUEUE_URL", "").strip(),
+        {"default": app.config["RATE_LIMIT_PER_MIN"],
+         "auth": _env_int("STOCK_AUTH_RATE_LIMIT_PER_MIN", 60)})
     app.config.setdefault("CSRF_EXEMPT_ENDPOINTS", set())
     cache = None
     if market is None:
@@ -645,9 +645,9 @@ def create_app(db_path=None, market=None, start_live=True,
         limiter = (limiters["auth"] if request.path in {"/login", "/register"}
                    else limiters["default"])
         key = f"{request.remote_addr or '?'}|{request.endpoint or request.path}"
-        if limiter.allow(key):
+        retry = limiter.retry_in(key)
+        if not retry:
             return
-        retry = limiter.retry_after(key)
         resp = jsonify(error="Rate limit exceeded", code="rate_limited",
                        retry_after_seconds=retry)
         resp.headers["Retry-After"] = str(retry)
