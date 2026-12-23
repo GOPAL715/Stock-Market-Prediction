@@ -1,5 +1,7 @@
 import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 from app import create_app
 from db import Store
@@ -56,6 +58,27 @@ class TestJobQueueUnit(unittest.TestCase):
                 time.sleep(0.01)
             self.assertEqual(store.job(row["id"])["status"], "done")
         self.assertEqual(q._threads, [])
+
+    def test_encrypted_backup_job_roundtrip(self):
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / "stock.db"
+            out = Path(td) / "backups"
+            store = Store(str(db))
+            store.watchlist_add("AAPL", user_id=0)
+            app = create_app(db_path=str(db), market=MarketEngine(),
+                             start_live=False, auth_required=False)
+            with patch.dict("os.environ", {"STOCK_SECRET_KEY": "backup-secret"}):
+                row = app.config["JOB_QUEUE"].enqueue(
+                    0, "encrypted_backup", {"out_dir": str(out)})
+            self.assertEqual(row["status"], "done")
+            encrypted = out / row["result"]["name"]
+            self.assertTrue(encrypted.exists())
+            self.assertTrue(encrypted.with_suffix(encrypted.suffix + ".sha256").exists())
+            restored = Path(td) / "restored.db"
+            from scripts.backup import restore_backup
+            checksum = encrypted.with_suffix(encrypted.suffix + ".sha256").read_text().strip()
+            restore_backup(encrypted, restored, "backup-secret", expected_sha256=checksum)
+            self.assertEqual(Store(str(restored)).watchlist(0), ["AAPL"])
 
 
 class TestJobEndpoints(unittest.TestCase):
