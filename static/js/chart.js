@@ -558,6 +558,7 @@ function drawCandles(canvas, series, onHover, smaLines, markers, logScale, drawi
     canvas.style.touchAction = "pan-y";
     const pointers = new Map();
     let base = null, lastDist = null, lastMid = null, lastTap = 0;
+    let multiTouch = false;
 
     function reset() {
       if (!canvas._redraw) return;
@@ -568,6 +569,7 @@ function drawCandles(canvas, series, onHover, smaLines, markers, logScale, drawi
     canvas.addEventListener("pointerdown", function (e) {
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (pointers.size === 2 && canvas._view) {
+        multiTouch = true;
         base = { ...canvas._view };
         lastDist = null;
         lastMid = null;
@@ -607,6 +609,11 @@ function drawCandles(canvas, series, onHover, smaLines, markers, logScale, drawi
     // Double-tap / double-click resets to the full range.
     canvas.addEventListener("pointerup", function (e) {
       if (e.pointerType === "mouse") return;
+      // The second finger lifting after a pinch/pan is not a second tap.
+      if (multiTouch) {
+        if (pointers.size === 0) { multiTouch = false; lastTap = 0; }
+        return;
+      }
       const now = Date.now();
       if (now - lastTap < 320) reset();
       lastTap = now;

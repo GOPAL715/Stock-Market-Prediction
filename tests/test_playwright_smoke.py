@@ -283,6 +283,111 @@ class PlaywrightSmokeTests(unittest.TestCase):
             self.assertNotIn("NVDA", symbols)
         finally:
             page.close()
+    def test_03_chart_touch_gestures_change_window_and_double_tap_resets(self):
+        """Exercise pinch zoom, two-finger pan, and touch reset in a browser."""
+        page = self._browser.new_page()
+        try:
+            page.route(
+                "**/api/**",
+                lambda route: route.continue_()
+                if "/api/stocks/AAPL/history" in route.request.url else route.abort(),
+            )
+            page.goto(f"{self._base_url}/stock/AAPL", wait_until="domcontentloaded")
+            page.wait_for_function("() => typeof loadChart === 'function'")
+            page.evaluate("() => loadChart()")
+            page.wait_for_function(
+                "() => document.querySelector('#chart')?._chartScale?.count > 20"
+            )
 
+            initial = page.evaluate(
+                """() => {
+                    const view = document.querySelector('#chart')._chartScale.view;
+                    return {start: view.start, end: view.end};
+                }"""
+            )
+            self.assertEqual(initial["start"], 0)
+            self.assertGreater(initial["end"], 10)
+
+            page.evaluate(
+                """() => {
+                    const canvas = document.querySelector('#chart');
+                    const emit = (type, pointerId, x, y) => canvas.dispatchEvent(
+                        new PointerEvent(type, {
+                            bubbles: true, pointerId, pointerType: 'touch',
+                            isPrimary: pointerId === 1, clientX: x, clientY: y,
+                        })
+                    );
+                    // Start two fingers, then spread them. The implementation
+                    // treats the increased distance as a narrower index window.
+                    emit('pointerdown', 1, 320, 160);
+                    emit('pointerdown', 2, 680, 160);
+                    emit('pointermove', 1, 240, 160);
+                    emit('pointermove', 2, 760, 160);
+                    emit('pointerup', 1, 240, 160);
+                    emit('pointerup', 2, 760, 160);
+                }"""
+            )
+            zoomed = page.evaluate(
+                """() => {
+                    const canvas = document.querySelector('#chart');
+                    const view = canvas._chartScale.view;
+                    return {start: view.start, end: view.end};
+                }"""
+            )
+            self.assertLess(
+                zoomed["end"] - zoomed["start"],
+                initial["end"] - initial["start"],
+                f"gesture did not zoom: initial={initial}, zoomed={zoomed}",
+            )
+
+            page.evaluate(
+                """() => {
+                    const canvas = document.querySelector('#chart');
+                    const emit = (type, pointerId, x, y) => canvas.dispatchEvent(
+                        new PointerEvent(type, {
+                            bubbles: true, pointerId, pointerType: 'touch',
+                            isPrimary: pointerId === 1, clientX: x, clientY: y,
+                        })
+                    );
+                    // Move both fingers together to pan the already zoomed view.
+                    emit('pointerdown', 1, 420, 160);
+                    emit('pointerdown', 2, 620, 160);
+                    emit('pointermove', 1, 320, 160);
+                    emit('pointermove', 2, 520, 160);
+                    emit('pointerup', 1, 320, 160);
+                    emit('pointerup', 2, 520, 160);
+                }"""
+            )
+            panned = page.evaluate(
+                """() => {
+                    const view = document.querySelector('#chart')._chartScale.view;
+                    return {start: view.start, end: view.end};
+                }"""
+            )
+            self.assertNotEqual((panned["start"], panned["end"]),
+                                (zoomed["start"], zoomed["end"]))
+
+            page.evaluate(
+                """() => {
+                    const canvas = document.querySelector('#chart');
+                    const emit = (type, pointerId) => canvas.dispatchEvent(
+                        new PointerEvent(type, {
+                            bubbles: true, pointerId, pointerType: 'touch',
+                            isPrimary: pointerId === 1, clientX: 500, clientY: 160,
+                        })
+                    );
+                    emit('pointerdown', 1); emit('pointerup', 1);
+                    emit('pointerdown', 1); emit('pointerup', 1);
+                }"""
+            )
+            reset = page.evaluate(
+                """() => {
+                    const view = document.querySelector('#chart')._chartScale.view;
+                    return {start: view.start, end: view.end};
+                }"""
+            )
+            self.assertEqual(reset, initial)
+        finally:
+            page.close()
 if __name__ == "__main__":
     unittest.main()
