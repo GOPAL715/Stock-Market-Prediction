@@ -17,6 +17,10 @@ as a PR.
   A losing experiment closes the issue with the verdict and changes nothing.
 - One issue = one PR. No unrelated files in the diff.
 
+Issue #103 selected a full workspace data boundary with membership-based
+sharing. The additive migration and per-table isolation follow-ups are listed
+in `docs/workspaces.md`.
+
 Legend: **S** ≈ 1 sprint · **M** ≈ 2–3 sprints · **L** ≈ 4+ sprints.
 
 ---
