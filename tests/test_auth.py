@@ -1,6 +1,7 @@
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from app import create_app
 from auth import hash_password, verify_password
@@ -130,6 +131,27 @@ class TestAuthFlow(unittest.TestCase):
         self.assertEqual(resp.headers.get("X-Content-Type-Options"), "nosniff")
         self.assertEqual(resp.headers.get("X-Frame-Options"), "DENY")
         self.assertIn("default-src 'self'", resp.headers.get("Content-Security-Policy", ""))
+
+    def test_https_cookie_and_hsts_flags(self):
+        with patch.dict("os.environ", {"STOCK_HTTPS": "1"}, clear=False):
+            secure_app = create_app(
+                db_path=tempfile.NamedTemporaryFile(suffix=".db", delete=False).name,
+                market=MarketEngine(), start_live=False)
+        secure_response = secure_app.test_client().get("/login")
+        self.assertTrue(secure_app.config["SESSION_COOKIE_SECURE"])
+        self.assertIn("Secure", secure_response.headers["Set-Cookie"])
+        self.assertEqual(
+            secure_response.headers["Strict-Transport-Security"],
+            "max-age=31536000; includeSubDomains")
+
+        with patch.dict("os.environ", {"STOCK_HTTPS": "0"}, clear=False):
+            local_app = create_app(
+                db_path=tempfile.NamedTemporaryFile(suffix=".db", delete=False).name,
+                market=MarketEngine(), start_live=False)
+        local_response = local_app.test_client().get("/login")
+        self.assertFalse(local_app.config["SESSION_COOKIE_SECURE"])
+        self.assertNotIn("Secure", local_response.headers.get("Set-Cookie", ""))
+        self.assertNotIn("Strict-Transport-Security", local_response.headers)
 
 
 if __name__ == "__main__":
