@@ -104,7 +104,7 @@ from narratives import (
     local_model_adapter,
 )
 from observability import MetricsRegistry
-from perf import TTLCache
+from perf import TTLCache, trim_payload
 from planner import required_sip, sip_projection
 from prediction import HORIZONS, monte_carlo_fan, predict_symbol, widening_factor
 from realdata import INDEX_OPTIONS
@@ -171,6 +171,13 @@ from web.portfolio import create_portfolio_blueprint
 from web.predictions import ROUTES as PREDICTION_ROUTES
 from web.predictions import create_predictions_blueprint
 from workspaces import ROLES, role_allows
+
+# Fields consumed by the market list pages. Detail and chart endpoints keep
+# their richer contracts; this projection keeps the full-universe list small.
+STOCK_LIST_FIELDS = (
+    "symbol", "name", "country", "currency", "price", "change",
+    "change_pct", "updated_at", "sparkline", "real",
+)
 
 
 def _nth_weekday(year, month, weekday, n):
@@ -2151,7 +2158,7 @@ def create_app(db_path=None, market=None, start_live=True,
         watched = set(store.watchlist(current_user_id()))
         # Copy: per-user fields must never leak into the shared cache.
         return jsonify([{
-            **row,
+            **trim_payload(row, STOCK_LIST_FIELDS),
             "watched": row["symbol"] in watched,
             "atm_iv_pct": (options_data.get(row["symbol"]) or {}).get("atm_iv_pct"),
         } for row in rows])

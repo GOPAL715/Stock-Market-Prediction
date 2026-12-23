@@ -30,6 +30,27 @@ class PerformanceTests(unittest.TestCase):
 
 
 class StocksCacheTests(unittest.TestCase):
+    def test_stock_list_payload_matches_frontend_contract(self):
+        import tempfile
+
+        from app import create_app
+        from app_runtime import STOCK_LIST_FIELDS
+        from market import MarketEngine
+
+        expected = {
+            "symbol", "name", "country", "currency", "price", "change",
+            "change_pct", "updated_at", "sparkline", "real", "watched",
+            "atm_iv_pct",
+        }
+        self.assertEqual(set(STOCK_LIST_FIELDS), expected - {"watched", "atm_iv_pct"})
+
+        tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        tmp.close()
+        app = create_app(db_path=tmp.name, market=MarketEngine(mode="simulated"),
+                         start_live=False, auth_required=False)
+        row = app.test_client().get("/api/stocks?q=AAPL").get_json()[0]
+        self.assertEqual(set(row), expected)
+
     def test_list_endpoint_reuses_cached_base_rows(self):
         import tempfile
 
