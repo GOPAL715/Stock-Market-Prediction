@@ -49,12 +49,14 @@ jobs:
           tests.test_backtest
           tests.test_brokerdata
           tests.test_compare
+          tests.test_docker_config
           tests.test_formula_alerts
           tests.test_import_export
           tests.test_jobs
           tests.test_market_status
           tests.test_notification_prefs
           tests.test_notifications
+          tests.test_observability
           tests.test_paper_trades
           tests.test_planner
           tests.test_prediction

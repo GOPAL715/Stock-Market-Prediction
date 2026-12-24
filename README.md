@@ -74,8 +74,9 @@ server snapshot is rejected and recorded as a conflict.
 | `STOCK_HTTPS` | `0` | Set to `1` behind an HTTPS reverse proxy; enables Secure session cookies and HSTS. |
 | `STOCK_MARKET_MODE` | `simulated` (`auto` in Docker) | `simulated` / `auto` / `real` |
 | `STOCK_DB_PATH` | `stock.db` | SQLite database file |
+| `STOCK_DATABASE_URL` | unset | Optional Postgres URL (instead of SQLite) |
 | `STOCK_WORKER_THREADS` | `2` when live | Background job workers |
-| `STOCK_QUEUE_URL` | unset | Optional Redis queue URL for shared workers |
+| `STOCK_QUEUE_URL` | unset | Optional Redis URL for shared job queue + rate limits |
 | `STOCK_REPLICA_URL` | unset | Optional read-replica database URL |
 | `STOCK_BACKUP_DIR` | `backups` | Backup output directory |
 | `UPSTOX_CLIENT_ID` / `UPSTOX_CLIENT_SECRET` / `UPSTOX_REDIRECT_URI` | unset | Upstox OAuth (server-side only) |
@@ -83,7 +84,9 @@ server snapshot is rejected and recorded as a conflict.
 More options (rate limits, CSRF, quotas, read replica, Redis queue, LLM
 narratives, exports, logging) are documented in [AGENTS.md](AGENTS.md) and
 `.env.example`. Copy `.env.example` to `.env` and replace the placeholders -
-`.env` is git-ignored and must never be committed.
+`.env` is git-ignored and must never be committed. `docker compose` loads
+`.env` automatically; when running `python app.py` directly, set the same
+variables in your shell (the Python process does not read `.env` itself).
 
 Workspaces use a full data-boundary model with membership-based sharing. See
 [docs/workspaces.md](docs/workspaces.md) for the selected model and additive
@@ -115,6 +118,33 @@ CI also performs a disposable cold boot, waits for the container healthcheck,
 verifies `/api/health`, and removes the test volume afterward.
 Back up first with `docker compose exec stock-tracker python scripts/backup.py
 --db /data/stock.db --outdir /data/backups` (add `--encrypt` with the secret set).
+
+### Production stack (Postgres + Redis)
+
+For a shared multi-user installation, use the production Compose profile. It
+starts the app with a Postgres 16 database, Redis 7 for the shared job queue
+and rate limiter, and persistent volumes for all three:
+
+```powershell
+$env:STOCK_SECRET_KEY = "<long random string>"
+$env:STOCK_DB_PASSWORD = "<strong database password>"
+docker compose -f docker-compose.prod.yml up --build -d
+```
+
+`docker-compose.prod.yml` sets `STOCK_DATABASE_URL` to the Compose Postgres
+service and `STOCK_QUEUE_URL` to Redis, waits for both healthchecks, and keeps
+`/api/health` probing the app. The schema is created and migrated on first
+connect. Stop with `docker compose -f docker-compose.prod.yml down` (named
+volumes keep the data). The default `docker-compose.yml` remains the
+single-node SQLite profile.
+
+### Monitoring
+
+`GET /metrics` returns JSON counters and timers, and `GET /metrics/prometheus`
+exposes the same registry in Prometheus text exposition format for scraping.
+Both are subject to the app's normal authentication settings. Structured JSON
+logs go to stderr (`STOCK_LOG_LEVEL`) and slow queries can be logged by shape
+with `STOCK_SLOW_QUERY_MS`; secrets are redacted from both.
 
 The durable `encrypted_backup` job creates a Fernet-encrypted database and a
 `.sha256` sidecar using `STOCK_SECRET_KEY`. Run a restore drill on a temporary
@@ -191,14 +221,15 @@ experiment records its SHIP or REJECT verdict in its module docstring.
 ```powershell
 # targeted suite
 python -m unittest tests.test_backtest
-# fast CI gate (23 suites, see .github/workflows/tests.yml)
+# fast CI gate (25 suites, see .github/workflows/tests.yml)
 python -m unittest tests.test_alerts tests.test_api_docs tests.test_api_keys `
   tests.test_audit tests.test_auth tests.test_backtest tests.test_brokerdata `
-  tests.test_compare tests.test_formula_alerts tests.test_import_export `
-  tests.test_jobs tests.test_market_status tests.test_notification_prefs `
-  tests.test_notifications tests.test_paper_trades tests.test_planner `
-  tests.test_prediction tests.test_realdata tests.test_settings `
-  tests.test_strategy_alerts tests.test_stream tests.test_webhooks tests.test_webpush
+  tests.test_compare tests.test_docker_config tests.test_formula_alerts `
+  tests.test_import_export tests.test_jobs tests.test_market_status `
+  tests.test_notification_prefs tests.test_notifications tests.test_observability `
+  tests.test_paper_trades tests.test_planner tests.test_prediction `
+  tests.test_realdata tests.test_settings tests.test_strategy_alerts `
+  tests.test_stream tests.test_webhooks tests.test_webpush
 # end-to-end offline proof
 python scripts/smoke.py
 ```

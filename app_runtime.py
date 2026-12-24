@@ -2190,6 +2190,17 @@ def create_app(db_path=None, market=None, start_live=True,
         snap["uptime_seconds"] = round(time.time() - _started_at, 1)
         return jsonify(mode=market.mode, **snap)
 
+    @app.get("/metrics/prometheus")
+    def metrics_prometheus_endpoint():
+        from observability import prometheus_text
+
+        snap = metrics.snapshot()
+        snap["uptime_seconds"] = round(time.time() - _started_at, 1)
+        return Response(
+            prometheus_text(snap),
+            mimetype="text/plain; version=0.0.4; charset=utf-8",
+        )
+
     _stocks_cache = get_cache(
         app, "stocks", lambda: TTLCache(maxsize=64, ttl_s=3.0))
 
