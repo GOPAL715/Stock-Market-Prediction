@@ -28,7 +28,7 @@
   <label><input type="checkbox" id="indMacdToggle"> MACD</label>
   <label><input type="checkbox" id="indStochToggle"> Stochastic</label>
   <label><input type="checkbox" id="indAtrToggle"> ATR</label>
-  <select id="aggSelect">
+  <select id="aggSelect" aria-label="Candle aggregation">
     <option value="day">Daily</option>
     <option value="week">Weekly</option>
     <option value="month">Monthly</option>
@@ -78,7 +78,7 @@
 
 <h2>Options chain</h2>
 <div class="toolbar">
-  <select id="optExpiry"></select>
+  <select id="optExpiry" aria-label="Option expiry"></select>
   <button type="button" id="optRefreshBtn">Refresh chain</button>
   <button type="button" id="ivRefreshBtn">Refresh IV summary</button>
   <span id="optMsg" class="muted"></span>
@@ -184,7 +184,7 @@
   <span id="btShareMsg" class="muted"></span>
   <button type="button" id="stratExportBtn">Export strategy JSON</button>
   <button type="button" id="stratImportBtn">Import strategy JSON</button>
-  <input type="file" id="stratImportFile" accept=".json,application/json" hidden>
+  <input type="file" id="stratImportFile" aria-label="Import strategy JSON file" accept=".json,application/json" hidden>
   <span id="stratMsg" class="muted"></span>
   <label>Import run <input type="file" id="btImportFile" accept=".json,application/json"></label>
   <span id="btImportMsg" class="muted"></span>
@@ -206,14 +206,14 @@
 
 <h2>Price alert</h2>
 <form id="alertForm" class="inline-form">
-  <select name="condition">
+  <select name="condition" aria-label="Alert condition">
     <option value="above">Price above</option>
     <option value="below">Price below</option>
     <option value="trailing">Trailing stop (drop % from peak)</option>
   </select>
   <label>Target <input name="target_price" type="number" step="any" min="0"></label>
   <label>Trailing % <input name="trailing_pct" type="number" step="any" min="0" max="90" placeholder="e.g. 10"></label>
-  <input name="note" placeholder="Note (optional)" maxlength="200">
+  <input name="note" aria-label="Alert note" placeholder="Note (optional)" maxlength="200">
   <button type="submit">Create alert</button>
 </form>
 <p id="alertMsg" class="muted">Manage alerts on the <a href="/alerts">Alerts page</a>.</p>
@@ -228,7 +228,7 @@
 
 <h2>Add to portfolio</h2>
 <form id="holdingForm" class="inline-form">
-  <input name="symbol" value="{{ quote.symbol }}" readonly>
+  <input name="symbol" aria-label="Symbol" value="{{ quote.symbol }}" readonly>
   <label>Qty <input name="qty" type="number" step="any" min="0" required value="1"></label>
   <label>Buy price (optional) <input name="buy_price" type="number" step="any" min="0" placeholder="market price"></label>
   <button type="submit">Buy / Add</button>

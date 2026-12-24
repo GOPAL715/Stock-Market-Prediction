@@ -6,52 +6,52 @@
 change and trend. Runs on the same ensemble forecasts as the Predictions page.</p>
 
 <form id="screenerForm" class="inline-form">
-  <select name="market">
+  <select name="market" aria-label="Market">
     <option value="ALL">All markets</option>
     <option value="US">United States</option>
     <option value="IN">India (NSE)</option>
   </select>
-  <select name="horizon">
+  <select name="horizon" aria-label="Forecast horizon">
     <option value="1">1d</option><option value="7">7d</option>
     <option value="30" selected>30d</option><option value="90">90d</option>
   </select>
-  <select name="signal">
+  <select name="signal" aria-label="Signal filter">
     <option value="any">Any signal</option>
     <option value="bullish">Bullish</option>
     <option value="bearish">Bearish</option>
     <option value="neutral">Neutral</option>
   </select>
-  <select name="sector">
+  <select name="sector" aria-label="Sector">
     <option value="any">Any sector</option>
     <option>Technology</option><option>Finance</option><option>Consumer</option>
     <option>Energy</option><option>Automotive</option><option>Healthcare</option>
     <option>Conglomerate</option><option>Metals</option>
     <option>Crypto</option><option>Forex</option><option>Futures</option><option>Indices</option>
   </select>
-  <select name="relative_signal">
+  <select name="relative_signal" aria-label="Relative strength filter">
     <option value="any">Any vs-sector signal</option>
     <option value="outperform">Outperform peers</option>
     <option value="underperform">Underperform peers</option>
     <option value="neutral">Neutral vs peers</option>
     <option value="inconclusive">Inconclusive (weak backtest)</option>
   </select>
-  <select name="confidence">
+  <select name="confidence" aria-label="Confidence">
     <option value="any">Any confidence</option>
     <option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option>
   </select>
-  <select name="mtf">
+  <select name="mtf" aria-label="Multi-timeframe alignment">
     <option value="any">Any MTF alignment</option>
     <option value="aligned_bullish">Aligned bullish</option>
     <option value="aligned_bearish">Aligned bearish</option>
     <option value="divergent">Divergent</option>
     <option value="mixed">Mixed</option>
   </select>
-  <select name="vol_regime">
+  <select name="vol_regime" aria-label="Volatility regime">
     <option value="any">Any vol regime</option>
     <option value="low">Low vol</option><option value="normal">Normal vol</option>
     <option value="elevated">Elevated vol</option><option value="high">High vol</option>
   </select>
-  <select name="trend">
+  <select name="trend" aria-label="Trend">
     <option value="any">Any trend</option>
     <option value="uptrend">Uptrend</option>
     <option value="downtrend">Downtrend</option>
@@ -124,7 +124,7 @@ change and trend. Runs on the same ensemble forecasts as the Predictions page.</
 <div class="toolbar">
   <label>Preset name <input id="presetName" placeholder="e.g. Cheap US tech"></label>
   <button type="button" id="presetSave">Save preset</button>
-  <select id="presetSelect"><option value="">Saved presets…</option></select>
+  <select id="presetSelect" aria-label="Saved screener presets"><option value="">Saved presets…</option></select>
   <button type="button" id="presetDelete">Delete selected</button>
   <a id="csvExport" href="/api/screener?format=csv" download>Export results CSV</a>
   <button type="button" id="warmBtn">Warm forecasts</button>

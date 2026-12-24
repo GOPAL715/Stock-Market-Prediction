@@ -18,13 +18,13 @@
   <p class="muted">RS-Ratio (x, 100 = average relative strength) vs RS-Momentum (y). Leading top-right, Weakening bottom-right, Lagging bottom-left, Improving top-left.</p>
 </div>
 <div class="toolbar">
-  <input id="search" type="search" placeholder="Search symbol or company…" autocomplete="off">
-  <select id="marketFilter">
+  <input id="search" type="search" aria-label="Search stocks" placeholder="Search symbol or company…" autocomplete="off">
+  <select id="marketFilter" aria-label="Market filter">
     <option value="ALL">All markets</option>
     <option value="US">United States</option>
     <option value="IN">India (NSE)</option>
   </select>
-  <select id="sort">
+  <select id="sort" aria-label="Sort stocks by">
     <option value="change_pct">Sort: % change</option>
     <option value="price">Sort: price</option>
     <option value="name">Sort: name</option>
@@ -42,10 +42,10 @@
 
 <h2>Watchlist groups</h2>
 <div class="toolbar">
-  <input id="groupName" placeholder="New group name">
+  <input id="groupName" aria-label="New watchlist group name" placeholder="New group name">
   <button type="button" id="groupCreate">Create group</button>
-  <select id="groupSelect"><option value="">All stocks</option></select>
-  <input id="groupSymbol" placeholder="Symbol to add" class="w-symbol">
+  <select id="groupSelect" aria-label="Watchlist group"><option value="">All stocks</option></select>
+  <input id="groupSymbol" aria-label="Symbol to add to group" placeholder="Symbol to add" class="w-symbol">
   <button type="button" id="groupAdd">Add to group</button>
   <span id="groupMsg" class="muted"></span>
   <label>Watchlist CSV <input type="file" id="wlImportFile" accept=".csv,text/csv"></label>
@@ -53,7 +53,7 @@
 </div>
 
 <h2>Watchlist digest
-  <select id="digestGroupSelect"><option value="">All watchlist</option></select>
+  <select id="digestGroupSelect" aria-label="Digest watchlist group"><option value="">All watchlist</option></select>
 </h2>
 <p id="digestSummary" class="muted"></p>
 <div class="cards" id="digest"><p class="muted">Star stocks above to pin a digest card here.</p></div>
