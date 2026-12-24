@@ -4,4 +4,4 @@ pywebpush>=1.14
 requests>=2.31
 openpyxl>=3.1
 # Optional Upstox REST/WebSocket SDK; imported only when live streaming is used.
-upstox-python-sdk>=2.18,<3.0
+upstox-python-sdk>=2.32.0,<3.0
