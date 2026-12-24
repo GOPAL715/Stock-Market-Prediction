@@ -35,7 +35,7 @@
   </select>
   <label><input type="checkbox" id="replayToggle"> Replay</label>
   <button type="button" id="replayPrev" title="Step back">‹</button>
-  <input type="range" id="replayRange" min="0" max="100" value="100" style="width:10rem" aria-label="Replay position">
+  <input type="range" id="replayRange" min="0" max="100" value="100" class="w-replay" aria-label="Replay position">
   <button type="button" id="replayNext" title="Step forward">›</button>
   <span id="replayLabel" class="muted"></span>
   <button type="button" id="chartPngBtn">Save chart PNG</button>
@@ -109,7 +109,7 @@
   <select id="sbSide" aria-label="Side"><option value="1">Buy</option><option value="-1">Sell</option></select>
   <select id="sbType" aria-label="Type"><option value="call">Call</option><option value="put">Put</option></select>
   <select id="sbStrike" aria-label="Strike"></select>
-  <input id="sbQty" type="number" value="1" min="1" max="100" style="width:4rem" aria-label="Quantity">
+  <input id="sbQty" type="number" value="1" min="1" max="100" class="w-qty" aria-label="Quantity">
   <button type="button" id="sbAdd">Add leg</button>
   <button type="button" id="sbClear">Clear</button>
   <span>Presets:</span>

@@ -72,6 +72,56 @@ document.querySelector("#deleteForm").addEventListener("submit", async (e) => {
   if (res.ok) location.href = "/login";
   else document.querySelector("#secMsg").textContent = (await res.json()).error;
 });
+async function loadMfa() {
+  const status = document.querySelector("#mfaStatus");
+  if (!status) return;
+  try {
+    const d = await (await fetch("/api/account/mfa")).json();
+    status.textContent = d.enabled
+      ? "MFA is enabled for this account."
+      : (d.pending ? "MFA setup started — enter a code to finish enabling."
+                   : "MFA is not enabled.");
+    document.querySelector("#mfaSetupBtn").hidden = !!d.enabled;
+    document.querySelector("#mfaDisable").hidden = !d.enabled;
+    if (d.enabled) document.querySelector("#mfaSetup").hidden = true;
+  } catch { status.textContent = "MFA status unavailable."; }
+}
+document.querySelector("#mfaSetupBtn")?.addEventListener("click", async () => {
+  const res = await fetch("/api/account/mfa/setup", { method: "POST" });
+  const d = await res.json();
+  if (!res.ok) {
+    document.querySelector("#mfaMsg").textContent = d.error || "MFA setup failed";
+    return;
+  }
+  document.querySelector("#mfaSecret").textContent = d.secret;
+  document.querySelector("#mfaUri").textContent = d.otpauth_uri;
+  document.querySelector("#mfaSetup").hidden = false;
+  document.querySelector("#mfaMsg").textContent = "Setup started.";
+});
+document.querySelector("#mfaEnableForm")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const code = new FormData(e.target).get("code");
+  const res = await fetch("/api/account/mfa/enable", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code }),
+  });
+  const d = await res.json();
+  document.querySelector("#mfaMsg").textContent =
+    res.ok ? "MFA enabled." : (d.error || "Could not enable MFA");
+  if (res.ok) loadMfa();
+});
+document.querySelector("#mfaDisableForm")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const data = Object.fromEntries(new FormData(e.target));
+  const res = await fetch("/api/account/mfa/disable", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+  const d = await res.json();
+  document.querySelector("#mfaMsg").textContent =
+    res.ok ? "MFA disabled." : (d.error || "Could not disable MFA");
+  if (res.ok) loadMfa();
+});
 async function loadBackups() {
   try {
     const rows = await (await fetch("/api/backups")).json();
@@ -165,5 +215,6 @@ document.querySelector("#wsAccept")?.addEventListener("click", async () => {
 
 load();
 loadAudit();
+loadMfa();
 loadBackups();
 loadWorkspaces();

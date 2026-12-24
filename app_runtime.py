@@ -98,6 +98,7 @@ from i18n import (
     format_currency,
 )
 from market import MarketEngine
+from mfa import TOTP_WINDOW, decrypt_totp_secret, verify_totp
 from narratives import (
     build_facts,
     generate_narrative_result,
@@ -764,7 +765,9 @@ def create_app(db_path=None, market=None, start_live=True,
         resp.headers.setdefault(
             "Content-Security-Policy",
             "default-src 'self'; script-src 'self'; style-src 'self'; "
-            "img-src 'self' data:")
+            "img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; "
+            "object-src 'none'; base-uri 'self'; form-action 'self'; "
+            "frame-ancestors 'none'")
         if app.config.get("STOCK_HTTPS"):
             resp.headers.setdefault(
                 "Strict-Transport-Security",
@@ -2102,7 +2105,8 @@ def create_app(db_path=None, market=None, start_live=True,
 
     @app.get("/login")
     def login_page():
-        return render_template("login.html", error=None,
+        return render_template("login.html", error=None, username="",
+                               mfa_required=False,
                                next=request.args.get("next", "/"))
 
     login_throttle = LoginThrottle()
@@ -2117,12 +2121,33 @@ def create_app(db_path=None, market=None, start_live=True,
         if login_throttle.locked(throttle_key):
             return render_template(
                 "login.html", error="Too many failed attempts — try again in a minute.",
-                next=nxt), 429
+                username=username, next=nxt), 429
         user = store.get_user_by_name(username)
         if not user or not verify_password(password, user["password_hash"]):
             login_throttle.record_failure(throttle_key)
             return render_template("login.html", error="Invalid username or password",
-                                   next=nxt), 401
+                                   username=username, next=nxt), 401
+        mfa_state = store.user_mfa(user["id"])
+        if mfa_state and mfa_state["enabled"]:
+            code = (request.form.get("totp") or "").strip()
+            if not code:
+                return render_template(
+                    "login.html", error=None, username=username,
+                    mfa_required=True, next=nxt), 401
+            secret = decrypt_totp_secret(mfa_state["secret_enc"], app.secret_key)
+            step = (verify_totp(secret, code, window=TOTP_WINDOW,
+                                last_step=mfa_state["last_step"])
+                    if secret else None)
+            if step is None:
+                login_throttle.record_failure(throttle_key)
+                return render_template(
+                    "login.html", error="Invalid authenticator code",
+                    username=username, mfa_required=True, next=nxt), 401
+            store.record_user_mfa_step(user["id"], step)
+            login_throttle.record_success(throttle_key)
+            _start_session(user)
+            audit("login", "mfa")
+            return redirect(nxt)
         login_throttle.record_success(throttle_key)
         _start_session(user)
         audit("login")

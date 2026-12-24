@@ -10,6 +10,7 @@ class TouchUxTests(unittest.TestCase):
         self.chart = (self.root / "static" / "js" / "chart.js").read_text(encoding="utf-8")
         self.css = (self.root / "static" / "css" / "style.css").read_text(encoding="utf-8")
         self.base = (self.root / "templates" / "base.html").read_text(encoding="utf-8")
+        self.shell = (self.root / "static" / "js" / "shell.js").read_text(encoding="utf-8")
         self.app_js = (self.root / "static" / "js" / "app.js").read_text(encoding="utf-8")
 
     def test_pinch_zoom_and_two_finger_pan_are_real(self):
@@ -28,7 +29,8 @@ class TouchUxTests(unittest.TestCase):
         self.assertIn("min-height: 44px", self.css)
         self.assertIn("min-width: 44px", self.css)
         self.assertIn(".bottom-sheet", self.css)
-        self.assertIn("toggleBottomSheet", self.base)
+        self.assertIn("js/shell.js", self.base)
+        self.assertIn("toggleBottomSheet", self.shell)
         self.assertIn('id="installSheet"', self.base)
         self.assertIn('class="bottom-sheet"', self.base)
         # Only one PWA prompt implementation (the dead duplicate was removed).

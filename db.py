@@ -62,12 +62,14 @@ class _SlowQueryLoggingConnection:
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS watchlist (
     user_id INTEGER NOT NULL DEFAULT 0,
+    workspace_id INTEGER,
     symbol TEXT NOT NULL,
     added_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (user_id, symbol)
 );
 CREATE TABLE IF NOT EXISTS holdings (
     user_id INTEGER NOT NULL DEFAULT 0,
+    workspace_id INTEGER,
     symbol TEXT NOT NULL,
     qty REAL NOT NULL CHECK (qty > 0),
     avg_buy_price REAL NOT NULL CHECK (avg_buy_price > 0),
@@ -80,6 +82,9 @@ CREATE TABLE IF NOT EXISTS users (
     username TEXT NOT NULL UNIQUE,
     password_hash TEXT NOT NULL,
     session_version INTEGER NOT NULL DEFAULT 1,
+    totp_secret_enc TEXT,
+    totp_enabled INTEGER NOT NULL DEFAULT 0,
+    totp_last_step INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS alerts (
@@ -89,6 +94,7 @@ CREATE TABLE IF NOT EXISTS alerts (
     target_price REAL NOT NULL CHECK (target_price > 0),
     note TEXT NOT NULL DEFAULT '',
     user_id INTEGER NOT NULL DEFAULT 0,
+    workspace_id INTEGER,
     trailing_pct REAL,
     peak_price REAL,
     active INTEGER NOT NULL DEFAULT 1,
@@ -107,6 +113,7 @@ CREATE TABLE IF NOT EXISTS prediction_log (
     confidence TEXT NOT NULL DEFAULT '',
     source TEXT NOT NULL DEFAULT 'live',
     user_id INTEGER NOT NULL DEFAULT 0,
+    workspace_id INTEGER,
     relative_change_pct REAL,
     relative_signal TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -181,6 +188,7 @@ CREATE TABLE IF NOT EXISTS subscriptions (
 CREATE TABLE IF NOT EXISTS watchlist_groups (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL DEFAULT 0,
+    workspace_id INTEGER,
     name TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE (user_id, name)
@@ -192,6 +200,7 @@ CREATE TABLE IF NOT EXISTS watchlist_group_members (
 );
 CREATE TABLE IF NOT EXISTS signal_state (
     user_id INTEGER NOT NULL DEFAULT 0,
+    workspace_id INTEGER,
     symbol TEXT NOT NULL,
     signal TEXT NOT NULL,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -245,6 +254,7 @@ CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_due
     ON webhook_deliveries (status, next_attempt_at);
 CREATE TABLE IF NOT EXISTS analyst_target_state (
     user_id INTEGER NOT NULL DEFAULT 0,
+    workspace_id INTEGER,
     symbol TEXT NOT NULL,
     above_target INTEGER NOT NULL DEFAULT 0,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -252,6 +262,7 @@ CREATE TABLE IF NOT EXISTS analyst_target_state (
 );
 CREATE TABLE IF NOT EXISTS prediction_state (
     user_id INTEGER NOT NULL DEFAULT 0,
+    workspace_id INTEGER,
     symbol TEXT NOT NULL,
     change_pct REAL NOT NULL,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -260,6 +271,7 @@ CREATE TABLE IF NOT EXISTS prediction_state (
 CREATE TABLE IF NOT EXISTS fundamental_alerts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL DEFAULT 0,
+    workspace_id INTEGER,
     symbol TEXT NOT NULL,
     metric TEXT NOT NULL CHECK (metric IN ('pe', 'target_upside', 'recommendation', 'rsi', 'mtf_score', 'news_sentiment', 'iv_percentile')),
     threshold REAL NOT NULL,
@@ -272,6 +284,7 @@ CREATE TABLE IF NOT EXISTS fundamental_alerts (
 CREATE TABLE IF NOT EXISTS formula_alerts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL DEFAULT 0,
+    workspace_id INTEGER,
     symbol TEXT NOT NULL,
     formula TEXT NOT NULL,
     active INTEGER NOT NULL DEFAULT 1,
@@ -282,6 +295,7 @@ CREATE TABLE IF NOT EXISTS formula_alerts (
 CREATE TABLE IF NOT EXISTS strategy_alerts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL DEFAULT 0,
+    workspace_id INTEGER,
     symbol TEXT NOT NULL,
     entry_expr TEXT NOT NULL,
     exit_expr TEXT NOT NULL DEFAULT '',
@@ -294,6 +308,7 @@ CREATE TABLE IF NOT EXISTS strategy_alerts (
 CREATE TABLE IF NOT EXISTS oi_alerts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL DEFAULT 0,
+    workspace_id INTEGER,
     symbol TEXT NOT NULL,
     strike REAL,
     kind TEXT NOT NULL DEFAULT 'any' CHECK (kind IN ('call', 'put', 'any')),
@@ -330,6 +345,7 @@ CREATE TABLE IF NOT EXISTS broker_credentials (
 CREATE TABLE IF NOT EXISTS saved_layouts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL DEFAULT 0,
+    workspace_id INTEGER,
     name TEXT NOT NULL,
     params_json TEXT NOT NULL DEFAULT '{}',
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -337,6 +353,7 @@ CREATE TABLE IF NOT EXISTS saved_layouts (
 CREATE TABLE IF NOT EXISTS saved_backtests (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL DEFAULT 0,
+    workspace_id INTEGER,
     symbol TEXT NOT NULL,
     fast INTEGER NOT NULL, slow INTEGER NOT NULL, fee REAL NOT NULL,
     final_value REAL, total_return_pct REAL, buyhold_return_pct REAL,
@@ -350,6 +367,7 @@ CREATE TABLE IF NOT EXISTS saved_backtests (
 CREATE TABLE IF NOT EXISTS paper_trades (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL DEFAULT 0,
+    workspace_id INTEGER,
     symbol TEXT NOT NULL,
     side TEXT NOT NULL CHECK (side IN ('buy', 'sell')),
     qty REAL NOT NULL CHECK (qty > 0),
@@ -369,6 +387,7 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
 CREATE TABLE IF NOT EXISTS alert_templates (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL DEFAULT 0,
+    workspace_id INTEGER,
     name TEXT NOT NULL,
     condition TEXT NOT NULL,
     trailing_pct REAL,
@@ -394,6 +413,7 @@ CREATE TABLE IF NOT EXISTS pending_digest (
 CREATE TABLE IF NOT EXISTS screener_presets (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL DEFAULT 0,
+    workspace_id INTEGER,
     name TEXT NOT NULL,
     params TEXT NOT NULL DEFAULT '{}',
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -409,6 +429,7 @@ CREATE INDEX IF NOT EXISTS idx_notifications_user_id
 CREATE TABLE IF NOT EXISTS digest_snapshots (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL DEFAULT 0,
+    workspace_id INTEGER,
     horizon_days INTEGER NOT NULL DEFAULT 30,
     payload TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -430,6 +451,7 @@ CREATE TABLE IF NOT EXISTS share_links (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     token_id TEXT UNIQUE NOT NULL,
     user_id INTEGER NOT NULL DEFAULT 0,
+    workspace_id INTEGER,
     kind TEXT NOT NULL DEFAULT 'snapshot',
     payload_json TEXT NOT NULL,
     expires_at TEXT NOT NULL,
@@ -437,6 +459,16 @@ CREATE TABLE IF NOT EXISTS share_links (
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 """
+
+# User-content tables that will be scoped to a workspace. Account, auth,
+# billing, notification-delivery and background-job tables stay user-level.
+WORKSPACE_SCOPED_TABLES = (
+    "watchlist", "holdings", "alerts", "prediction_log", "watchlist_groups",
+    "signal_state", "analyst_target_state", "prediction_state",
+    "fundamental_alerts", "formula_alerts", "strategy_alerts", "oi_alerts",
+    "saved_layouts", "saved_backtests", "paper_trades", "alert_templates",
+    "screener_presets", "digest_snapshots", "share_links",
+)
 
 
 class Store:
@@ -447,7 +479,9 @@ class Store:
         with self._connect() as conn:
             self.migrate(conn)
             self._migrate_user_columns(conn)
+            self._migrate_workspace_columns(conn)
             self._backfill_workspaces(conn)
+            self._backfill_workspace_columns(conn)
 
     @staticmethod
     def _backfill_workspaces(conn):
@@ -465,6 +499,61 @@ class Store:
                 conn.execute(
                     "INSERT INTO workspace_members (workspace_id, user_id, role) "
                     "VALUES (?, ?, 'admin')", (cur.lastrowid, uid))
+
+    def _table_columns(self, conn, table):
+        if self.dialect == "postgres":
+            rows = conn.execute(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_schema = 'public' AND table_name = ? "
+                "ORDER BY ordinal_position", (table,)).fetchall()
+            return [r[0] for r in rows]
+        return [r[1] for r in conn.execute(f"PRAGMA table_info({table})")]
+
+    def _migrate_workspace_columns(self, conn):
+        """Add nullable workspace_id columns and indexes to existing tables."""
+        for table in WORKSPACE_SCOPED_TABLES:
+            if "workspace_id" not in self._table_columns(conn, table):
+                conn.execute(
+                    f"ALTER TABLE {table} ADD COLUMN workspace_id INTEGER")
+            conn.execute(
+                f"CREATE INDEX IF NOT EXISTS idx_{table}_workspace "
+                f"ON {table} (workspace_id)")
+
+    @staticmethod
+    def _personal_workspace_id(conn, user_id):
+        """First owned workspace for the user, else first membership."""
+        for sql in (
+            "SELECT w.id FROM workspaces w "
+            "JOIN workspace_members m ON m.workspace_id = w.id "
+            "WHERE m.user_id = ? AND w.owner_id = ? ORDER BY w.id LIMIT 1",
+            "SELECT w.id FROM workspaces w "
+            "JOIN workspace_members m ON m.workspace_id = w.id "
+            "WHERE m.user_id = ? ORDER BY w.id LIMIT 1",
+        ):
+            row = conn.execute(
+                sql, (int(user_id or 0), int(user_id or 0))
+                if sql.count("?") == 2 else (int(user_id or 0),)).fetchone()
+            if row:
+                return row[0]
+        return None
+
+    def _backfill_workspace_columns(self, conn):
+        """Attach existing records to their owner's personal workspace.
+
+        Idempotent: only rows with NULL workspace_id are touched, and rows
+        whose owner has no workspace yet stay NULL for a later pass.
+        """
+        for table in WORKSPACE_SCOPED_TABLES:
+            owners = [r[0] for r in conn.execute(
+                f"SELECT DISTINCT user_id FROM {table} "
+                "WHERE workspace_id IS NULL AND user_id IS NOT NULL")]
+            for uid in owners:
+                ws_id = self._personal_workspace_id(conn, uid)
+                if ws_id is not None:
+                    conn.execute(
+                        f"UPDATE {table} SET workspace_id = ? "
+                        "WHERE user_id = ? AND workspace_id IS NULL",
+                        (int(ws_id), uid))
 
     def migrate(self, conn):
         """Apply SCHEMA statements in order exactly once (additive, idempotent).
@@ -515,6 +604,11 @@ class Store:
         if "session_version" not in cols("users"):
             conn.execute(
                 "ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 1")
+        for _col, _typ in (("totp_secret_enc", "TEXT"),
+                           ("totp_enabled", "INTEGER NOT NULL DEFAULT 0"),
+                           ("totp_last_step", "INTEGER NOT NULL DEFAULT 0")):
+            if _col not in cols("users"):
+                conn.execute(f"ALTER TABLE users ADD COLUMN {_col} {_typ}")
         for _col, _typ in (("closed_trades", "INTEGER"), ("win_rate_pct", "REAL"),
                            ("avg_win_pct", "REAL"), ("avg_loss_pct", "REAL"),
                            ("sharpe_ratio", "REAL"), ("sortino_ratio", "REAL"),
@@ -650,10 +744,18 @@ class Store:
                 "INSERT INTO users (username, password_hash) VALUES (?, ?)",
                 (username, password_hash))
             uid = cur.lastrowid
+            ws_cur = conn.execute(
+                "INSERT INTO workspaces (name, owner_id) VALUES ('Personal', ?)",
+                (uid,))
+            ws_id = ws_cur.lastrowid
+            conn.execute(
+                "INSERT INTO workspace_members (workspace_id, user_id, role) "
+                "VALUES (?, ?, 'admin')", (ws_id, uid))
             if first:
                 for table in ("watchlist", "holdings", "alerts", "prediction_log"):
                     conn.execute(
-                        f"UPDATE {table} SET user_id = ? WHERE user_id = 0", (uid,))
+                        f"UPDATE {table} SET user_id = ?, workspace_id = ? "
+                        "WHERE user_id = 0", (uid, ws_id))
         return uid
 
     def get_user_by_name(self, username):
@@ -704,6 +806,49 @@ class Store:
                 "SELECT id, username, session_version FROM users WHERE id = ?",
                 (user_id,)).fetchone()
         return dict(row) if row else None
+
+    # -- TOTP two-factor authentication --------------------------------------
+    def user_mfa(self, user_id):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT totp_secret_enc, totp_enabled, totp_last_step "
+                "FROM users WHERE id = ?", (user_id,)).fetchone()
+        if not row:
+            return None
+        return {
+            "secret_enc": row["totp_secret_enc"],
+            "enabled": bool(row["totp_enabled"]),
+            "last_step": int(row["totp_last_step"] or 0),
+        }
+
+    def set_user_mfa_secret(self, user_id, secret_enc):
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE users SET totp_secret_enc = ?, totp_enabled = 0, "
+                "totp_last_step = 0 WHERE id = ?", (secret_enc, user_id))
+            return cur.rowcount > 0
+
+    def enable_user_mfa(self, user_id, last_step=0):
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE users SET totp_enabled = 1, totp_last_step = ? "
+                "WHERE id = ?", (int(last_step or 0), user_id))
+            return cur.rowcount > 0
+
+    def record_user_mfa_step(self, user_id, step):
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE users SET totp_last_step = ? "
+                "WHERE id = ? AND totp_last_step < ?",
+                (int(step), user_id, int(step)))
+            return cur.rowcount > 0
+
+    def disable_user_mfa(self, user_id):
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE users SET totp_secret_enc = NULL, totp_enabled = 0, "
+                "totp_last_step = 0 WHERE id = ?", (user_id,))
+            return cur.rowcount > 0
 
     # -- watchlist -------------------------------------------------------
     def watchlist(self, user_id=0):
@@ -2296,6 +2441,9 @@ class PostgresStore(Store):
         self.path = self.dsn
         with self._connect() as conn:
             self.migrate(conn)
+            self._migrate_workspace_columns(conn)
+            self._backfill_workspaces(conn)
+            self._backfill_workspace_columns(conn)
 
     @contextmanager
     def _connect(self):

@@ -19,7 +19,7 @@ crypto (BTCUSD), forex (EURUSD), futures (ES1, GC1) or indices (NIFTY, SPX).</p>
   <button type="button" data-chart="candles">Candles</button>
   <label><input type="checkbox" id="smaToggle" checked> SMA 50</label>
   <label><input type="checkbox" id="replayToggle"> Replay (synced)</label>
-  <input type="range" id="replayRange" min="25" max="1000" value="1000" style="width:10rem" aria-label="Replay position">
+  <input type="range" id="replayRange" min="25" max="1000" value="1000" class="w-replay" aria-label="Replay position">
   <span id="replayLabel" class="muted"></span>
   <button type="button" id="layoutShare">Copy share link</button>
   <input id="layoutName" placeholder="Layout name" size="14" aria-label="Layout name">
@@ -37,7 +37,7 @@ crypto (BTCUSD), forex (EURUSD), futures (ES1, GC1) or indices (NIFTY, SPX).</p>
   <label><input type="checkbox" id="layoutMagnet"> Magnet</label>
   <button type="button" id="layoutDrawUndo">Undo draw</button>
 </div>
-<div id="layoutGrid" style="display:grid;grid-template-columns:1fr 1fr;gap:1rem"></div>
+<div id="layoutGrid" class="layout-grid"></div>
 {% endblock %}
 {% block scripts %}
 <script src="{{ url_for('static', filename='js/chart.js') }}"></script>
