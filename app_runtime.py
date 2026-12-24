@@ -765,7 +765,9 @@ def create_app(db_path=None, market=None, start_live=True,
         resp.headers.setdefault(
             "Content-Security-Policy",
             "default-src 'self'; script-src 'self'; style-src 'self'; "
-            "img-src 'self' data:")
+            "img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; "
+            "object-src 'none'; base-uri 'self'; form-action 'self'; "
+            "frame-ancestors 'none'")
         if app.config.get("STOCK_HTTPS"):
             resp.headers.setdefault(
                 "Strict-Transport-Security",

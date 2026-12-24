@@ -72,7 +72,7 @@ class PlaywrightSmokeTests(unittest.TestCase):
 
     @classmethod
     def _start_server(cls):
-        cls._tmp = tempfile.TemporaryDirectory()
+        cls._tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         port = free_port()
         env = os.environ.copy()
         env.update({
@@ -389,5 +389,35 @@ class PlaywrightSmokeTests(unittest.TestCase):
             self.assertEqual(reset, initial)
         finally:
             page.close()
+
+    def test_04_csp_allows_external_scripts_and_csrf_injection(self):
+        """Strict CSP must not block the app's own scripts or forms."""
+        page = self._browser.new_page()
+        violations = []
+        page.on(
+            "console",
+            lambda msg: violations.append(msg.text)
+            if ("Content Security Policy" in msg.text
+                or "Refused to" in msg.text) else None,
+        )
+        try:
+            page.route("**/api/**", lambda route: route.abort())
+            page.goto(f"{self._base_url}/login", wait_until="domcontentloaded")
+            page.wait_for_function(
+                "() => typeof window.toggleBottomSheet === 'function'")
+            # csrf.js attaches a hidden CSRF token to the POST login form.
+            page.wait_for_function(
+                """() => !!document.querySelector(
+                    'form[action="/login"] input[name="csrf_token"]')"""
+            )
+            page.goto(f"{self._base_url}/stock/AAPL",
+                      wait_until="domcontentloaded")
+            page.wait_for_function(
+                "() => typeof loadChart === 'function'")
+            self.assertEqual(violations, [])
+        finally:
+            page.close()
+
+
 if __name__ == "__main__":
     unittest.main()

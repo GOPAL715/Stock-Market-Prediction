@@ -130,7 +130,36 @@ class TestAuthFlow(unittest.TestCase):
         resp = self.client.get("/login")
         self.assertEqual(resp.headers.get("X-Content-Type-Options"), "nosniff")
         self.assertEqual(resp.headers.get("X-Frame-Options"), "DENY")
-        self.assertIn("default-src 'self'", resp.headers.get("Content-Security-Policy", ""))
+        csp = resp.headers.get("Content-Security-Policy", "")
+        for directive in (
+            "default-src 'self'", "script-src 'self'", "style-src 'self'",
+            "connect-src 'self'", "object-src 'none'", "base-uri 'self'",
+            "form-action 'self'", "frame-ancestors 'none'",
+        ):
+            self.assertIn(directive, csp)
+        self.assertNotIn("unsafe-inline", csp)
+        self.assertNotIn("unsafe-eval", csp)
+
+    def test_pages_have_no_inline_scripts_or_styles(self):
+        """CSP is strict: templates/JS must not emit inline script or style."""
+        import re
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parent.parent
+        files = list((root / "templates").glob("*.html"))
+        files += list((root / "static" / "js").glob("*.js"))
+        offenders = []
+        for path in files:
+            source = path.read_text(encoding="utf-8")
+            if re.search(r"<script(?![^>]*\bsrc=)[^>]*>", source, re.I):
+                offenders.append(f"{path.name}: inline script")
+            if re.search(r"<style\b", source, re.I):
+                offenders.append(f"{path.name}: style tag")
+            if re.search(r"\sstyle\s*=", source, re.I):
+                offenders.append(f"{path.name}: style attribute")
+            if re.search(r"\son[a-z]+\s*=", source, re.I):
+                offenders.append(f"{path.name}: inline handler")
+        self.assertEqual(offenders, [])
 
     def test_https_cookie_and_hsts_flags(self):
         with patch.dict("os.environ", {"STOCK_HTTPS": "1"}, clear=False):

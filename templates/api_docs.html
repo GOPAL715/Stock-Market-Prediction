@@ -14,7 +14,7 @@
 <p>Create a key on the <a href="/account">Account page</a> (or
 <code>POST /api/account/api-keys</code>). The plaintext key is returned
 <strong>once</strong>; only its SHA-256 hash and a short prefix are stored.</p>
-<pre style="overflow-x:auto; padding:1rem; border-radius:8px;"><code>curl -H "X-API-Key: stk_..." http://localhost:5000/api/v1/health
+<pre class="code-block"><code>curl -H "X-API-Key: stk_..." http://localhost:5000/api/v1/health
 
 # rotate: the old key stops working immediately
 curl -X POST -H "X-API-Key: stk_..." \

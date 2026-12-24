@@ -6,40 +6,7 @@
   <meta name="csrf-token" content="{{ csrf_token() }}">
   <title>{% block title %}Stock Tracker{% endblock %}</title>
   <script src="{{ url_for('static', filename='js/theme.js') }}"></script>
-  <script>
-  // CSRF double-submit: inject the session token into forms and same-origin
-  // fetch mutations. API-token clients send X-API-Key instead (exempt).
-  (function () {
-    const meta = document.querySelector('meta[name="csrf-token"]');
-    const token = meta && meta.content;
-    if (!token) return;
-    function addToken(form) {
-      if (!form || form.querySelector('input[name="csrf_token"]')) return;
-      const method = (form.method || "get").toLowerCase();
-      if (!["post", "put", "patch", "delete"].includes(method)) return;
-      const input = document.createElement("input");
-      input.type = "hidden"; input.name = "csrf_token"; input.value = token;
-      form.appendChild(input);
-    }
-    document.addEventListener("submit", (e) => {
-      if (e.target && e.target.tagName === "FORM") addToken(e.target);
-    }, true);
-    document.addEventListener("DOMContentLoaded", () => {
-      document.querySelectorAll("form").forEach(addToken);
-    });
-    const originalFetch = window.fetch;
-    window.fetch = function (input, init) {
-      const opts = init ? Object.assign({}, init) : {};
-      const method = String(opts.method || (input && input.method) || "GET").toUpperCase();
-      if (!["GET", "HEAD", "OPTIONS"].includes(method)) {
-        const headers = new Headers(opts.headers || (input && input.headers) || {});
-        headers.set("X-CSRF-Token", token);
-        opts.headers = headers;
-      }
-      return originalFetch(input, opts);
-    };
-  })();
-  </script>
+  <script src="{{ url_for('static', filename='js/csrf.js') }}"></script>
   <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}">
   <meta name="theme-color" content="#0f1419">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
@@ -97,38 +64,7 @@
       <button type="button" id="installSheetClose">Close</button>
     </p>
   </div>
-  <script>
-    // Reusable bottom-sheet toggle (mobile panel) + PWA install prompt.
-    window.toggleBottomSheet = function (id, force) {
-      const el = document.getElementById(id);
-      if (!el) return;
-      el.classList.toggle("open", force);
-    };
-    let _deferredInstall = null;
-    window.addEventListener("beforeinstallprompt", (e) => {
-      e.preventDefault();
-      _deferredInstall = e;
-      document.querySelector("#installBtn").hidden = false;
-    });
-    document.querySelector("#installBtn").addEventListener("click", () => {
-      if (window.matchMedia("(max-width: 480px)").matches) {
-        window.toggleBottomSheet("installSheet", true);
-      } else {
-        document.querySelector("#installSheetInstall").click();
-      }
-    });
-    document.querySelector("#installSheetClose").addEventListener("click", () => {
-      window.toggleBottomSheet("installSheet", false);
-    });
-    document.querySelector("#installSheetInstall").addEventListener("click", async () => {
-      window.toggleBottomSheet("installSheet", false);
-      if (!_deferredInstall) return;
-      _deferredInstall.prompt();
-      await _deferredInstall.userChoice;
-      _deferredInstall = null;
-      document.querySelector("#installBtn").hidden = true;
-    });
-  </script>
+  <script src="{{ url_for('static', filename='js/shell.js') }}"></script>
   <script src="{{ url_for('static', filename='js/search.js') }}"></script>
   <script src="{{ url_for('static', filename='js/i18n.js') }}"></script>
   <script src="{{ url_for('static', filename='js/notifications.js') }}"></script>
