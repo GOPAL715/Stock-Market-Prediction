@@ -67,6 +67,7 @@ jobs:
           tests.test_stream
           tests.test_webhooks
           tests.test_webpush
+          tests.test_workspace_data_model
 
       - name: Smoke test (offline simulated market)
         run: python scripts/smoke.py
