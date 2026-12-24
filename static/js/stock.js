@@ -445,25 +445,47 @@ function renderDriverBars(drivers) {
   const el = document.querySelector("#driverBars");
   if (!el) return;
   const items = drivers?.items || [];
-  if (!items.length) { el.innerHTML = ""; return; }
+  el.replaceChildren();
+  if (!items.length) return;
   const maxAbs = Math.max(...items.map((d) => Math.abs(d.contribution_pct || 0)), 0.01);
-  const rows = items.map((d) => {
+  const heading = document.createElement("h3");
+  heading.textContent =
+    `Forecast drivers (${drivers.horizon_days}d, total ${sign(drivers.total_change_pct)}%)`;
+  el.appendChild(heading);
+  const side = (cls, pct) => {
+    const wrap = document.createElement("span");
+    wrap.className = `driver-side ${cls}`;
+    const fill = document.createElement("span");
+    fill.className = `driver-fill ${cls}`;
+    fill.style.width = `${pct}%`;
+    wrap.appendChild(fill);
+    return wrap;
+  };
+  for (const d of items) {
     const v = d.contribution_pct || 0;
     const pct = Math.min(100, Math.abs(v) / maxAbs * 50);
-    const cls = v >= 0 ? "up" : "down";
-    const val = d.value == null ? "-" : d.value;
-    return `<div style="display:flex;align-items:center;gap:.5rem;font-size:.85rem">
-      <span style="width:6.5rem">${d.name}</span>
-      <span style="flex:1;display:flex;align-items:center">
-        <span style="width:50%;display:flex;justify-content:flex-end"><span style="height:.55rem;width:${v < 0 ? pct : 0}%;background:#f85149;display:inline-block"></span></span>
-        <span style="width:50%"><span style="height:.55rem;width:${v >= 0 ? pct : 0}%;background:#2ea043;display:inline-block"></span></span>
-      </span>
-      <span class="${cls}" style="width:4.5rem;text-align:right">${sign(v)}%</span>
-      <span class="muted" style="width:4rem;text-align:right">${val}</span>
-    </div>`;
-  }).join("");
-  el.innerHTML = `<h3>Forecast drivers (${drivers.horizon_days}d, total ${sign(drivers.total_change_pct)}%)</h3>${rows}
-    <p class="muted">Driver attributions sum to the predicted change; descriptive, not a separate model.</p>`;
+    const row = document.createElement("div");
+    row.className = "driver-row";
+    const name = document.createElement("span");
+    name.className = "driver-name";
+    name.textContent = d.name == null ? "" : String(d.name);
+    const bars = document.createElement("span");
+    bars.className = "driver-bars";
+    bars.append(side("neg", v < 0 ? pct : 0), side("pos", v >= 0 ? pct : 0));
+    const pctEl = document.createElement("span");
+    pctEl.className = `driver-pct ${v >= 0 ? "up" : "down"}`;
+    pctEl.textContent = `${sign(v)}%`;
+    const valEl = document.createElement("span");
+    valEl.className = "muted driver-val";
+    valEl.textContent = d.value == null ? "-" : String(d.value);
+    row.append(name, bars, pctEl, valEl);
+    el.appendChild(row);
+  }
+  const note = document.createElement("p");
+  note.className = "muted";
+  note.textContent =
+    "Driver attributions sum to the predicted change; descriptive, not a separate model.";
+  el.appendChild(note);
 }
 async function loadQuote() {
   quote = await (await fetch(`/api/stocks/${symbol}`)).json();

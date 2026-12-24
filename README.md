@@ -174,6 +174,12 @@ plain HTTP to HTTPS. With `STOCK_HTTPS=1`, the app marks its session cookie
 includeSubDomains`. Keep the setting at `0` for local HTTP development; HSTS
 must not be enabled on a hostname that is still expected to serve HTTP.
 
+All pages send a strict `Content-Security-Policy` (`default-src 'self'`,
+`script-src 'self'`, `style-src 'self'`, `object-src 'none'`, `frame-ancestors
+'none'`) with no `unsafe-inline` or `unsafe-eval`. Frontend scripts therefore
+live in `static/js/` and templates avoid inline script/style attributes; the
+Playwright smoke suite fails on any CSP violation.
+
 ## Broker data (BYOK, read-only)
 
 Connect brokers in **Settings** with your own credentials; tokens are
