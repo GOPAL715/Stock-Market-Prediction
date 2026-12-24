@@ -54,6 +54,7 @@ jobs:
           tests.test_import_export
           tests.test_jobs
           tests.test_market_status
+          tests.test_mfa
           tests.test_notification_prefs
           tests.test_notifications
           tests.test_observability

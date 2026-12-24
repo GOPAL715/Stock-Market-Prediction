@@ -32,6 +32,31 @@ Keys are shown once at creation — store them safely.</p>
   </form>
 </div>
 
+<div class="card" id="mfaCard">
+  <h3>Two-factor authentication (TOTP)</h3>
+  <p id="mfaStatus" class="muted">Loading…</p>
+  <div id="mfaSetup" hidden>
+    <p>Add this secret to your authenticator app, then enter the generated code.</p>
+    <p><code id="mfaSecret"></code></p>
+    <p class="muted" id="mfaUri"></p>
+    <form id="mfaEnableForm" class="inline-form">
+      <input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6"
+             placeholder="6-digit code" required autocomplete="one-time-code">
+      <button type="submit">Enable MFA</button>
+    </form>
+  </div>
+  <div id="mfaDisable" hidden>
+    <form id="mfaDisableForm" class="inline-form">
+      <input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6"
+             placeholder="Authenticator code" required autocomplete="one-time-code">
+      <input name="password" type="password" placeholder="Current password" required autocomplete="current-password">
+      <button type="submit" class="down">Disable MFA</button>
+    </form>
+  </div>
+  <p><button type="button" id="mfaSetupBtn" hidden>Set up MFA</button>
+  <span id="mfaMsg" class="muted"></span></p>
+</div>
+
 <h2>Backups</h2>
 <p><button type="button" id="backupNowBtn">Back up now</button>
 <span id="backupMsg" class="muted"></span></p>
