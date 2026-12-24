@@ -92,11 +92,11 @@
 <h2>Paper trading journal</h2>
 <p class="muted">Practice trades at market prices (or your fill price). Enable auto paper trades from alerts in Settings.</p>
 <form id="paperForm" class="inline-form">
-  <input name="symbol" list="symbols" placeholder="Symbol" required>
-  <select name="side"><option value="buy">Buy</option><option value="sell">Sell</option></select>
+  <input name="symbol" list="symbols" aria-label="Symbol" placeholder="Symbol" required>
+  <select name="side" aria-label="Trade side"><option value="buy">Buy</option><option value="sell">Sell</option></select>
   <label>Qty <input name="qty" type="number" step="any" min="0" required></label>
   <label>Price <input name="price" type="number" step="any" min="0" placeholder="market"></label>
-  <input name="note" placeholder="Note (optional)">
+  <input name="note" aria-label="Trade note" placeholder="Note (optional)">
   <button type="submit">Record paper trade</button>
   <button type="button" id="paperFollowBtn">Follow backtest stance</button>
   <span id="paperMsg" class="muted"></span>
@@ -151,7 +151,7 @@
 
 <h2>Add holding</h2>
 <form id="holdingForm" class="inline-form">
-  <input name="symbol" placeholder="Symbol (e.g. AAPL)" required>
+  <input name="symbol" aria-label="Symbol" placeholder="Symbol (e.g. AAPL)" required>
   <label>Qty <input name="qty" type="number" step="any" min="0" required></label>
   <label>Buy price (optional) <input name="buy_price" type="number" step="any" min="0" placeholder="market price"></label>
   <button type="submit">Add</button>

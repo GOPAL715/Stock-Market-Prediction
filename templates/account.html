@@ -6,7 +6,7 @@
 Keys are shown once at creation — store them safely.</p>
 
 <form id="keyForm" class="inline-form">
-  <input name="name" placeholder="Key name (e.g. my-dashboard)" required maxlength="60">
+  <input name="name" aria-label="API key name" placeholder="Key name (e.g. my-dashboard)" required maxlength="60">
   <button type="submit">Create API key</button>
 </form>
 <p id="newKey" class="down"></p>
@@ -18,8 +18,8 @@ Keys are shown once at creation — store them safely.</p>
 
 <h2>Security</h2>
 <form id="passwordForm" class="inline-form">
-  <input name="current_password" type="password" placeholder="Current password" required>
-  <input name="new_password" type="password" placeholder="New password (min 8)" required minlength="8">
+  <input name="current_password" type="password" aria-label="Current password" placeholder="Current password" required>
+  <input name="new_password" type="password" aria-label="New password" placeholder="New password (min 8)" required minlength="8">
   <button type="submit">Change password</button>
 </form>
 <p><button type="button" id="revokeBtn">Revoke all other sessions</button>
@@ -27,7 +27,7 @@ Keys are shown once at creation — store them safely.</p>
 <div class="card">
   <h3>Danger zone</h3>
   <form id="deleteForm" class="inline-form">
-    <input name="password" type="password" placeholder="Confirm password" required>
+    <input name="password" type="password" aria-label="Confirm password" placeholder="Confirm password" required>
     <button type="submit" class="down">Delete my account &amp; all data</button>
   </form>
 </div>
@@ -41,15 +41,15 @@ Keys are shown once at creation — store them safely.</p>
     <p class="muted" id="mfaUri"></p>
     <form id="mfaEnableForm" class="inline-form">
       <input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6"
-             placeholder="6-digit code" required autocomplete="one-time-code">
+             aria-label="Six-digit authenticator code" placeholder="6-digit code" required autocomplete="one-time-code">
       <button type="submit">Enable MFA</button>
     </form>
   </div>
   <div id="mfaDisable" hidden>
     <form id="mfaDisableForm" class="inline-form">
       <input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6"
-             placeholder="Authenticator code" required autocomplete="one-time-code">
-      <input name="password" type="password" placeholder="Current password" required autocomplete="current-password">
+             aria-label="Authenticator code" placeholder="Authenticator code" required autocomplete="one-time-code">
+      <input name="password" type="password" aria-label="Current password" placeholder="Current password" required autocomplete="current-password">
       <button type="submit" class="down">Disable MFA</button>
     </form>
   </div>
@@ -61,7 +61,7 @@ Keys are shown once at creation — store them safely.</p>
 <p><button type="button" id="backupNowBtn">Back up now</button>
 <span id="backupMsg" class="muted"></span></p>
 <form id="restoreUploadForm" class="inline-form">
-  <input type="file" name="file" accept=".db" required>
+  <input type="file" name="file" aria-label="Database backup file" accept=".db" required>
   <button type="submit">Restore from uploaded file</button>
 </form>
 <table class="stocks">
@@ -78,7 +78,7 @@ Keys are shown once at creation — store them safely.</p>
 <h2>Workspaces</h2>
 <p class="muted">Share data with teammates using viewer, editor or admin roles.</p>
 <div class="toolbar">
-  <input id="wsName" placeholder="New workspace name">
+  <input id="wsName" aria-label="New workspace name" placeholder="New workspace name">
   <button type="button" id="wsCreate">Create</button>
   <button type="button" id="wsRefresh">Refresh</button>
   <span id="wsMsg" class="muted"></span>
@@ -88,7 +88,7 @@ Keys are shown once at creation — store them safely.</p>
   <tbody id="wsRows"></tbody>
 </table>
 <div class="toolbar">
-  <input id="wsInviteToken" placeholder="Invite token">
+  <input id="wsInviteToken" aria-label="Workspace invite token" placeholder="Invite token">
   <button type="button" id="wsAccept">Accept invite</button>
 </div>
 {% endblock %}

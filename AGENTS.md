@@ -128,7 +128,7 @@ before and after verification.
 The exact CI list is authoritative in .github/workflows/tests.yml:
 
 ~~~powershell
-python -m unittest tests.test_alerts tests.test_api_docs tests.test_api_keys tests.test_audit tests.test_auth tests.test_backtest tests.test_brokerdata tests.test_compare tests.test_docker_config tests.test_formula_alerts tests.test_import_export tests.test_jobs tests.test_market_status tests.test_mfa tests.test_notification_prefs tests.test_notifications tests.test_observability tests.test_paper_trades tests.test_planner tests.test_prediction tests.test_realdata tests.test_settings tests.test_strategy_alerts tests.test_stream tests.test_webhooks tests.test_webpush tests.test_workspace_data_model
+python -m unittest tests.test_a11y tests.test_alerts tests.test_api_docs tests.test_api_keys tests.test_audit tests.test_auth tests.test_backtest tests.test_brokerdata tests.test_compare tests.test_docker_config tests.test_formula_alerts tests.test_import_export tests.test_jobs tests.test_market_status tests.test_mfa tests.test_notification_prefs tests.test_notifications tests.test_observability tests.test_paper_trades tests.test_planner tests.test_prediction tests.test_realdata tests.test_settings tests.test_strategy_alerts tests.test_stream tests.test_webhooks tests.test_webpush tests.test_workspace_data_model
 python scripts/smoke.py
 ~~~
 

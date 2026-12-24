@@ -41,6 +41,7 @@ jobs:
       - name: Fast test suites
         run: >
           coverage run -m unittest
+          tests.test_a11y
           tests.test_alerts
           tests.test_api_docs
           tests.test_api_keys

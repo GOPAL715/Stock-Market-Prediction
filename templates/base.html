@@ -16,11 +16,11 @@
   <header>
     <a class="brand" href="/">📈 Stock Tracker</a>
     <button type="button" id="themeToggle">Light mode</button>
-    <form id="globalSearchForm" class="global-search">
-      <input id="globalSearch" list="globalSymbols" placeholder="Search symbol…" autocomplete="off">
+    <form id="globalSearchForm" class="global-search" role="search">
+      <input id="globalSearch" list="globalSymbols" aria-label="Search symbol" placeholder="Search symbol…" autocomplete="off">
       <datalist id="globalSymbols"></datalist>
     </form>
-    <nav>
+    <nav aria-label="Primary navigation">
       <a href="/">Market</a>
       <a href="/predictions">Predictions</a>
       <a href="/screener">Screener</a>
