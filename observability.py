@@ -222,3 +222,55 @@ class MetricsRegistry:
                 for k, v in self.timers.items()
             }
         return {"counters": counters, "timers": timers}
+
+
+def _prometheus_name(name):
+    """Map an internal metric name to a valid Prometheus metric name."""
+    cleaned = re.sub(r"[^a-zA-Z0-9_:]", "_", str(name))
+    if not re.match(r"[a-zA-Z_:]", cleaned):
+        cleaned = "_" + cleaned
+    return "stock_tracker_" + cleaned
+
+
+def _prometheus_value(value):
+    if isinstance(value, bool):
+        return "1" if value else "0"
+    if isinstance(value, int):
+        return str(value)
+    return repr(float(value))
+
+
+def prometheus_text(snapshot):
+    """Render a MetricsRegistry.snapshot() dict as Prometheus text format.
+
+    Counters become ``stock_tracker_<name>`` counters. Timer snapshots expose
+    ``_count``, ``_sum_ms`` and ``_max_ms`` gauges so dashboards can compute
+    averages without changing the JSON metrics contract. Keys are sorted so
+    scrapes are deterministic.
+    """
+    snap = snapshot or {}
+    lines = []
+    counters = snap.get("counters") or {}
+    for name in sorted(counters):
+        metric = _prometheus_name(name)
+        lines.append(f"# TYPE {metric} counter")
+        lines.append(f"{metric} {_prometheus_value(counters[name])}")
+    timers = snap.get("timers") or {}
+    for name in sorted(timers):
+        timer = timers[name] or {}
+        base = _prometheus_name(name)
+        count = int(timer.get("count", 0))
+        sum_ms = float(timer.get("sum_ms", 0.0))
+        max_ms = float(timer.get("max_ms", 0.0))
+        lines.append(f"# TYPE {base}_count counter")
+        lines.append(f"{base}_count {_prometheus_value(count)}")
+        lines.append(f"# TYPE {base}_sum_ms gauge")
+        lines.append(f"{base}_sum_ms {_prometheus_value(sum_ms)}")
+        lines.append(f"# TYPE {base}_max_ms gauge")
+        lines.append(f"{base}_max_ms {_prometheus_value(max_ms)}")
+    if "uptime_seconds" in snap:
+        lines.append("# TYPE stock_tracker_uptime_seconds gauge")
+        lines.append(
+            f"stock_tracker_uptime_seconds "
+            f"{_prometheus_value(snap['uptime_seconds'])}")
+    return "\n".join(lines) + ("\n" if lines else "")

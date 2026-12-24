@@ -3,7 +3,13 @@ import tempfile
 import unittest
 from unittest import mock
 
-from observability import MetricsRegistry, log_slow_query, redact_secrets, redact_text
+from observability import (
+    MetricsRegistry,
+    log_slow_query,
+    prometheus_text,
+    redact_secrets,
+    redact_text,
+)
 
 
 class ObservabilityTests(unittest.TestCase):
@@ -61,6 +67,28 @@ class MetricsIntegrationTests(unittest.TestCase):
         self.assertIn("http_request_ms", d["timers"])
         self.assertGreaterEqual(d["counters"].get("http_2xx_total", 0), 1)
         self.assertIn("uptime_seconds", d)
+
+    def test_prometheus_exposition_format(self):
+        self.client.get("/api/stocks/AAPL")
+        resp = self.client.get("/metrics/prometheus")
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("text/plain", resp.headers.get("Content-Type", ""))
+        body = resp.get_data(as_text=True)
+        self.assertIn("# TYPE stock_tracker_http_2xx_total counter", body)
+        self.assertRegex(body, r"stock_tracker_http_2xx_total \d+")
+        self.assertIn("# TYPE stock_tracker_http_request_ms_count counter", body)
+        self.assertIn("stock_tracker_http_request_ms_sum_ms", body)
+        self.assertIn("stock_tracker_uptime_seconds", body)
+        self.assertTrue(body.endswith("\n"))
+
+    def test_prometheus_text_sanitizes_names(self):
+        reg = MetricsRegistry()
+        reg.inc("weird-name/with spaces")
+        reg.observe("9-leading-digit", 5)
+        text = prometheus_text({**reg.snapshot(), "uptime_seconds": 1.5})
+        self.assertIn("stock_tracker_weird_name_with_spaces 1", text)
+        self.assertIn("stock_tracker__9_leading_digit_count", text)
+        self.assertIn("stock_tracker_uptime_seconds 1.5", text)
 
     def test_job_metrics_recorded(self):
         jq = self.app.config["JOB_QUEUE"]

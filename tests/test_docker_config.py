@@ -35,6 +35,34 @@ class DockerConfigTests(unittest.TestCase):
         self.assertIn("healthcheck", dc)
         self.assertIn("/api/health", dc)
 
+    def test_prod_compose_has_postgres_redis_and_health_checks(self):
+        root = Path(__file__).resolve().parent.parent
+        prod = (root / "docker-compose.prod.yml").read_text(encoding="utf-8")
+        self.assertIn("postgres:16", prod)
+        self.assertIn("redis:7", prod)
+        self.assertIn("STOCK_DATABASE_URL", prod)
+        self.assertIn("@postgres:5432/stock", prod)
+        self.assertIn("STOCK_QUEUE_URL", prod)
+        self.assertIn("redis://redis:6379/0", prod)
+        self.assertIn("condition: service_healthy", prod)
+        self.assertIn("pg_isready", prod)
+        self.assertIn("redis-cli", prod)
+        self.assertIn("stock-data:/data", prod)
+        self.assertIn("STOCK_SECRET_KEY", prod)
+        # Secrets must come from the environment, not hardcoded values.
+        self.assertIn("${STOCK_SECRET_KEY:?", prod)
+        self.assertIn("${STOCK_DB_PASSWORD:?", prod)
+        self.assertNotIn("postgres:postgres@", prod)
+        req = (root / "requirements-prod.txt").read_text(encoding="utf-8")
+        self.assertIn("psycopg", req)
+        self.assertIn("redis", req)
+
+    def test_dependency_automation_configured(self):
+        root = Path(__file__).resolve().parent.parent
+        body = (root / ".github" / "dependabot.yml").read_text(encoding="utf-8")
+        for ecosystem in ("pip", "github-actions", "docker"):
+            self.assertIn(f'package-ecosystem: "{ecosystem}"', body)
+
 
 if __name__ == "__main__":
     unittest.main()

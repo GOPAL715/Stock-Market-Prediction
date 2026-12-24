@@ -14,6 +14,7 @@ ENDPOINTS = [
     ("Notifications", "POST", "/api/webhooks/deliveries/<int:delivery_id>/replay", "Replay a failed/dead-letter webhook delivery"),
     ("Portfolio", "GET", "/api/paper-trades/tax?jurisdiction=", "FIFO realized gains: India STCG/LTCG by FY or US-style annual summary"),
     ("Market", "GET", "/metrics", "Process metrics: HTTP/job counters and timings (JSON)"),
+    ("Market", "GET", "/metrics/prometheus", "Process metrics in Prometheus text exposition format"),
     ("Market", "GET", "/api/stocks/<symbol>/seasonality?mode=&permutations=", "Significance+stability gated month/weekday seasonality (descriptive)"),
     ("Portfolio", "GET", "/api/paper-trades/stress?scenario=", "Beta/sector stress scenarios for the paper portfolio"),
     ("Market", "GET", "/api/stocks?q=&sort=&order=&market=", "All quotes (market=ALL|US|IN)"),
