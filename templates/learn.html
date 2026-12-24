@@ -53,6 +53,8 @@
 <p>An option's price embeds the market's expected move: the ATM straddle ≈ expected move over the option's life. Our <strong>IV percentile</strong> records where today's ATM IV sits inside its own history — buying options at the 90th percentile means paying peak insurance; selling premium there is the opposite bet. Greeks summarize sensitivities: <strong>Δ</strong> (direction), <strong>γ</strong> (Δ's acceleration), <strong>θ</strong> (daily time decay — long options bleed θ), <strong>vega</strong> (IV sensitivity). The <a href="/stock/AAPL">strategy builder</a> shows payoff at expiry for multi-leg combos; remember real P&amp;L also includes the path (early assignment, IV changes), not just expiry.</p>
 <p><strong>Pitfall:</strong> max-pain and put/call ratios are positioning trivia, not predictions.</p>
 
+<h2 id="security">Account security &amp; two-factor auth</h2>
+<p>Passwords are stored as salted PBKDF2 hashes, and API keys are hashed at rest and shown once. You can enable optional TOTP two-factor authentication from the <a href="/account">Account page</a>: scan or copy the setup secret into an authenticator app, confirm a 6-digit code, and future logins require both your password and a fresh code (each code is single-use). Disabling MFA requires your password and a valid code. Resetting your password or revoking sessions invalidates existing browser sessions, but not API keys — revoke a key you no longer use.</p>
 <h2 id="risk">Risk &amp; portfolio basics</h2>
 <ul>
   <li><strong>Diversification:</strong> correlated holdings are one bet wearing costumes. The <a href="/portfolio">portfolio page</a> shows sector drift, concentration (HHI), and pairwise-correlation benefit.</li>

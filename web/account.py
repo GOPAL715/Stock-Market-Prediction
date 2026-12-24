@@ -4,10 +4,29 @@ import os
 from datetime import datetime
 from pathlib import Path
 
-from flask import Blueprint, jsonify, render_template, request, send_from_directory, session
+from flask import (
+    Blueprint,
+    current_app,
+    jsonify,
+    render_template,
+    request,
+    send_from_directory,
+    session,
+)
 
 from auth import generate_api_key, hash_password, verify_password
 from i18n import SUPPORTED_CURRENCIES, SUPPORTED_LOCALES
+from mfa import (
+    TOTP_DIGITS,
+    TOTP_ISSUER,
+    TOTP_PERIOD,
+    TOTP_WINDOW,
+    decrypt_totp_secret,
+    encrypt_totp_secret,
+    generate_totp_secret,
+    provisioning_uri,
+    verify_totp,
+)
 from web.helpers import audit, current_user_id, plan_limit
 
 SETTING_KEYS = {
@@ -172,6 +191,82 @@ def create_account_blueprint(*, store, backup_writer, restore_backup,
         session["sv"] = store.bump_session_version(uid)
         audit("sessions_revoked")
         return jsonify(ok=True)
+
+    @bp.get("/api/account/mfa")
+    def api_mfa_status():
+        uid = current_user_id()
+        user = store.get_user(uid)
+        if user is None:
+            return jsonify(error="Login required"), 401
+        state = store.user_mfa(uid) or {}
+        return jsonify(
+            enabled=bool(state.get("enabled")),
+            pending=bool(state.get("secret_enc") and not state.get("enabled")),
+        )
+
+    @bp.post("/api/account/mfa/setup")
+    def api_mfa_setup():
+        uid = current_user_id()
+        user = store.get_user(uid)
+        if user is None:
+            return jsonify(error="Login required"), 401
+        state = store.user_mfa(uid) or {}
+        if state.get("enabled"):
+            return jsonify(error="MFA is already enabled; disable it first"), 409
+        secret = generate_totp_secret()
+        store.set_user_mfa_secret(
+            uid, encrypt_totp_secret(secret, current_app.secret_key))
+        audit("mfa_setup_started")
+        return jsonify(
+            secret=secret,
+            otpauth_uri=provisioning_uri(secret, user["username"]),
+            digits=TOTP_DIGITS,
+            period=TOTP_PERIOD,
+            issuer=TOTP_ISSUER,
+        )
+
+    @bp.post("/api/account/mfa/enable")
+    def api_mfa_enable():
+        uid = current_user_id()
+        if store.get_user(uid) is None:
+            return jsonify(error="Login required"), 401
+        data = request.get_json(silent=True) or {}
+        state = store.user_mfa(uid) or {}
+        if state.get("enabled"):
+            return jsonify(error="MFA is already enabled"), 400
+        secret = decrypt_totp_secret(state.get("secret_enc"),
+                                     current_app.secret_key)
+        if not secret:
+            return jsonify(error="MFA setup has not been started"), 400
+        step = verify_totp(secret, data.get("code"), window=TOTP_WINDOW)
+        if step is None:
+            return jsonify(error="Invalid authenticator code"), 400
+        store.enable_user_mfa(uid, step)
+        audit("mfa_enabled")
+        return jsonify(ok=True, enabled=True)
+
+    @bp.post("/api/account/mfa/disable")
+    def api_mfa_disable():
+        uid = current_user_id()
+        user = store.get_user(uid)
+        if user is None:
+            return jsonify(error="Login required"), 401
+        data = request.get_json(silent=True) or {}
+        full = store.get_user_by_name(user["username"])
+        if not full or not verify_password(
+                str(data.get("password", "")), full["password_hash"]):
+            return jsonify(error="Password is incorrect"), 400
+        state = store.user_mfa(uid) or {}
+        if not state.get("enabled"):
+            return jsonify(error="MFA is not enabled"), 400
+        secret = decrypt_totp_secret(state.get("secret_enc"),
+                                     current_app.secret_key)
+        if not secret or verify_totp(secret, data.get("code"),
+                                     window=TOTP_WINDOW) is None:
+            return jsonify(error="Invalid authenticator code"), 400
+        store.disable_user_mfa(uid)
+        audit("mfa_disabled")
+        return jsonify(ok=True, enabled=False)
 
     @bp.delete("/api/account")
     def api_account_delete():

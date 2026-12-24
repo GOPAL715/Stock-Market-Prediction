@@ -80,6 +80,9 @@ CREATE TABLE IF NOT EXISTS users (
     username TEXT NOT NULL UNIQUE,
     password_hash TEXT NOT NULL,
     session_version INTEGER NOT NULL DEFAULT 1,
+    totp_secret_enc TEXT,
+    totp_enabled INTEGER NOT NULL DEFAULT 0,
+    totp_last_step INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS alerts (
@@ -515,6 +518,11 @@ class Store:
         if "session_version" not in cols("users"):
             conn.execute(
                 "ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 1")
+        for _col, _typ in (("totp_secret_enc", "TEXT"),
+                           ("totp_enabled", "INTEGER NOT NULL DEFAULT 0"),
+                           ("totp_last_step", "INTEGER NOT NULL DEFAULT 0")):
+            if _col not in cols("users"):
+                conn.execute(f"ALTER TABLE users ADD COLUMN {_col} {_typ}")
         for _col, _typ in (("closed_trades", "INTEGER"), ("win_rate_pct", "REAL"),
                            ("avg_win_pct", "REAL"), ("avg_loss_pct", "REAL"),
                            ("sharpe_ratio", "REAL"), ("sortino_ratio", "REAL"),
@@ -704,6 +712,49 @@ class Store:
                 "SELECT id, username, session_version FROM users WHERE id = ?",
                 (user_id,)).fetchone()
         return dict(row) if row else None
+
+    # -- TOTP two-factor authentication --------------------------------------
+    def user_mfa(self, user_id):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT totp_secret_enc, totp_enabled, totp_last_step "
+                "FROM users WHERE id = ?", (user_id,)).fetchone()
+        if not row:
+            return None
+        return {
+            "secret_enc": row["totp_secret_enc"],
+            "enabled": bool(row["totp_enabled"]),
+            "last_step": int(row["totp_last_step"] or 0),
+        }
+
+    def set_user_mfa_secret(self, user_id, secret_enc):
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE users SET totp_secret_enc = ?, totp_enabled = 0, "
+                "totp_last_step = 0 WHERE id = ?", (secret_enc, user_id))
+            return cur.rowcount > 0
+
+    def enable_user_mfa(self, user_id, last_step=0):
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE users SET totp_enabled = 1, totp_last_step = ? "
+                "WHERE id = ?", (int(last_step or 0), user_id))
+            return cur.rowcount > 0
+
+    def record_user_mfa_step(self, user_id, step):
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE users SET totp_last_step = ? "
+                "WHERE id = ? AND totp_last_step < ?",
+                (int(step), user_id, int(step)))
+            return cur.rowcount > 0
+
+    def disable_user_mfa(self, user_id):
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE users SET totp_secret_enc = NULL, totp_enabled = 0, "
+                "totp_last_step = 0 WHERE id = ?", (user_id,))
+            return cur.rowcount > 0
 
     # -- watchlist -------------------------------------------------------
     def watchlist(self, user_id=0):

@@ -30,7 +30,7 @@ fallback per symbol.
   snapshots, correlations, momentum leaderboards, compare, earnings calendar,
   index options, seasonality, market breadth, peer comparison and segment
   revenue.
-- **Platform** - accounts with hashed API keys and per-key daily quotas,
+- **Platform** - accounts with TOTP two-factor auth, hashed API keys and per-key daily quotas,
   workspaces/roles, hash-chained audit log, sandbox plans/billing, durable
   background jobs, SSE live streaming, PWA offline support, Docker deployment,
   optional Postgres backend and Redis queue, i18n/multi-currency and a JSON
@@ -221,15 +221,15 @@ experiment records its SHIP or REJECT verdict in its module docstring.
 ```powershell
 # targeted suite
 python -m unittest tests.test_backtest
-# fast CI gate (25 suites, see .github/workflows/tests.yml)
+# fast CI gate (26 suites, see .github/workflows/tests.yml)
 python -m unittest tests.test_alerts tests.test_api_docs tests.test_api_keys `
   tests.test_audit tests.test_auth tests.test_backtest tests.test_brokerdata `
   tests.test_compare tests.test_docker_config tests.test_formula_alerts `
   tests.test_import_export tests.test_jobs tests.test_market_status `
-  tests.test_notification_prefs tests.test_notifications tests.test_observability `
-  tests.test_paper_trades tests.test_planner tests.test_prediction `
-  tests.test_realdata tests.test_settings tests.test_strategy_alerts `
-  tests.test_stream tests.test_webhooks tests.test_webpush
+  tests.test_mfa tests.test_notification_prefs tests.test_notifications `
+  tests.test_observability tests.test_paper_trades tests.test_planner `
+  tests.test_prediction tests.test_realdata tests.test_settings `
+  tests.test_strategy_alerts tests.test_stream tests.test_webhooks tests.test_webpush
 # end-to-end offline proof
 python scripts/smoke.py
 ```
@@ -250,6 +250,11 @@ Every JSON route is available under both `/api/...` and the versioned
 `GET /api/docs.json` and the rendered docs at `/api-docs`. Authentication is a
 session cookie or an `X-API-Key` header (keys are created on the Account page;
 each key has a daily quota with `429` + `Retry-After` when exhausted).
+
+Optional TOTP two-factor authentication is managed on the Account page or via
+`/api/account/mfa/setup`, `/enable` and `/disable`: the secret is stored
+encrypted with `STOCK_SECRET_KEY`, login requires a 6-digit authenticator code
+once enabled, and accepted codes cannot be replayed.
 
 Starters:
 
@@ -283,6 +288,7 @@ brokerdata.py     BYOK providers, encryption, masking, Upstox client
 alerts.py         Alert condition evaluation
 planner.py        SIP / goal planner math
 auth.py           Password hashing, API keys, VAPID keypairs
+mfa.py            TOTP two-factor authentication (RFC 6238, stdlib only)
 db.py             SQLite schema, migrations and Store methods
 jobs.py           Durable background job queue
 security.py       Rate limiting and CSRF helpers
