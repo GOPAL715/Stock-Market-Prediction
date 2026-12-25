@@ -511,6 +511,25 @@ CREATE TABLE IF NOT EXISTS nifty_options_observations (
     source TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_nifty_opts_lookup ON nifty_options_observations (instrument, expiry, strike, option_type, source_ts);
+CREATE TABLE IF NOT EXISTS nifty_prediction_snapshots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    idempotency_key TEXT UNIQUE NOT NULL,
+    instrument TEXT NOT NULL,
+    origin_ts TEXT NOT NULL,
+    eval_ts TEXT NOT NULL,
+    horizon TEXT NOT NULL,
+    origin_price REAL NOT NULL,
+    regime TEXT NOT NULL,
+    score INTEGER NOT NULL,
+    classification TEXT NOT NULL,
+    confidence TEXT NOT NULL,
+    expected_low REAL,
+    expected_high REAL,
+    invalidation_rule TEXT NOT NULL DEFAULT '',
+    model_version TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_nifty_pred_origin ON nifty_prediction_snapshots (instrument, origin_ts);
 """
 
 # User-content tables that will be scoped to a workspace. Account, auth,
