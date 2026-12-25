@@ -41,6 +41,44 @@ fallback per symbol.
 Account data exports include only the account ID and username in their `user`
 field; internal session state and credentials are not exported.
 
+## Stock project execution plan
+
+This roadmap starts with a dependable Indian-market workflow for NIFTY, BANKNIFTY, and options. Follow the order below; each phase depends on earlier data, interface, and safety work. Detailed tasks and acceptance criteria live in the linked issues.
+
+| Order | Issue | Phase outcome | Main owners |
+|---:|---|---|---|
+| 1 | [#188 — Confirm product scope and audit current features](https://github.com/GOPAL715/Stock-Market-Prediction/issues/188) | Agreed v1 users/markets, feature matrix, and five priority gaps | Sarath: finance/product; GOPAL715: engineering audit; both approve |
+| 2 | [#189 — Make market data provenance and freshness trustworthy](https://github.com/GOPAL715/Stock-Market-Prediction/issues/189) | Source, timestamp, freshness, fallback, validation, and provider health | GOPAL715: implementation; Sarath: data validation |
+| 3 | [#190 — Upgrade the chart workspace](https://github.com/GOPAL715/Stock-Market-Prediction/issues/190) | Reliable history/timeframes, interactions, drawings, indicators, layouts, replay, export | GOPAL715: implementation; Sarath: workflow review |
+| 4 | [#191 — Connect Indian market context to charts](https://github.com/GOPAL715/Stock-Market-Prediction/issues/191) | Options, VIX, breadth, sectors, events, futures, and portfolio context | Sarath: interpretation; GOPAL715: integration |
+| 5 | [#192 — Unify indicators, strategies, and backtesting](https://github.com/GOPAL715/Stock-Market-Prediction/issues/192) | Shared strategy logic across chart, screener, alerts, and realistic backtests | GOPAL715: implementation; Sarath: rules/examples |
+| 6 | [#193 — Improve multi-condition alerts and watchlist scanning](https://github.com/GOPAL715/Stock-Market-Prediction/issues/193) | Explainable, freshness-aware alerts and reusable watchlist scans | GOPAL715: implementation; Sarath: product review |
+| 7 | [#194 — Complete workspace isolation and production readiness](https://github.com/GOPAL715/Stock-Market-Prediction/issues/194) | Verified tenant boundaries, permissions, backup/restore, and operational readiness | GOPAL715: engineering/security; Sarath: data-boundary review |
+| 8 | [#195 — Add safe chart and strategy sharing](https://github.com/GOPAL715/Stock-Market-Prediction/issues/195) | Revocable chart/script sharing and a moderated path to public community features | Both |
+
+### Related NIFTY v1.0 implementation issues
+
+These existing issues remain focused implementation work. Link the relevant one in a PR; don’t duplicate its tasks in a new ticket.
+
+- [#173 — Data reliability and Upstox intraday feed](https://github.com/GOPAL715/Stock-Market-Prediction/issues/173): supports Phase 2.
+- [#174 — Financial logic and regime engine](https://github.com/GOPAL715/Stock-Market-Prediction/issues/174): supports market-context and strategy work in Phases 4–5.
+- [#175 — Intraday prediction workflow and immutable snapshots](https://github.com/GOPAL715/Stock-Market-Prediction/issues/175) and [#176 — Live monitoring and outcome evaluation](https://github.com/GOPAL715/Stock-Market-Prediction/issues/176): support prediction and evaluation workflows in Phases 5–6.
+- [#177 — NIFTY dashboard UI](https://github.com/GOPAL715/Stock-Market-Prediction/issues/177): coordinates with the chart/context work in Phases 3–4.
+- [#178 — Historical validation (mandatory A/B gate)](https://github.com/GOPAL715/Stock-Market-Prediction/issues/178): applies to model/scoring changes in Phase 5.
+- [#179 — 20-day live paper audit](https://github.com/GOPAL715/Stock-Market-Prediction/issues/179): complete the live audit before publishing public performance claims.
+
+### How to execute the work
+
+1. Start with the earliest open issue whose dependencies are merged. Read its acceptance criteria and inspect the relevant code and tests.
+2. Claim the issue in GitHub and assign yourself. Sarath owns finance/product rules, reference examples, and market validation. GOPAL715 owns engineering implementation, tests, security, and deployment. Both review acceptance criteria.
+3. Create a branch from the latest main using codex/<issue>-<short-description>, for example codex/189-data-freshness.
+4. Keep each PR focused on one issue. If an issue is too large for one reviewable PR, split it into smaller issues before implementation.
+5. Add/update tests for the acceptance criteria. Inject fetchers/transports; tests must not call live market or broker APIs.
+6. Run the targeted tests, the fast CI gate, and python scripts/smoke.py. For JavaScript changes, verify the CI node --check step too.
+7. Open a PR with Closes #N, exact verification results, migration/risk notes, and reviewer request. The maintainer merges it; do not push directly to main.
+8. Don’t start dependent work until its prerequisite PR is merged. Model changes require an origins-matched A/B experiment and recorded SHIP verdict before production behavior changes.
+9. Never place broker orders from tests or development changes. Preserve user data; database changes must be additive and idempotent.
+
 ## Quick start
 
 ```bash
