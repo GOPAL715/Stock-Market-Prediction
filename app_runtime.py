@@ -26,7 +26,8 @@ from web.extensions import init_extensions
 # their richer contracts; this projection keeps the full-universe list small.
 STOCK_LIST_FIELDS = (
     "symbol", "name", "country", "currency", "price", "change",
-    "change_pct", "updated_at", "sparkline", "real",
+    "change_pct", "updated_at", "data_source", "source_timestamp",
+    "received_at", "freshness_state", "age_seconds", "sparkline", "real",
 )
 
 
