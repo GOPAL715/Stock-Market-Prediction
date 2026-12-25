@@ -86,12 +86,12 @@ server snapshot is rejected and recorded as a conflict.
 | `STOCK_OAUTH_AUTO_REGISTER` | `1` | Create a local account on first external OIDC login (`0` requires an existing linked account) |
 | `STOCK_BASE_URL` | `http://127.0.0.1:5000` | Base URL used to build default OAuth redirect URIs |
 | `STRIPE_SECRET_KEY` / `STRIPE_PRICE_PRO` / `STRIPE_WEBHOOK_SECRET` | unset | Live Stripe Checkout + Billing Portal and HMAC-verified, replay-guarded webhooks; unset keeps offline sandbox checkout |
+| `STOCK_FEED_WS_URL` / `STOCK_FEED_SYMBOLS` / `STOCK_FEED_STALE_S` | unset / `30` | Optional WebSocket real-time feed with exponential-backoff reconnect and stale-feed status via `/api/feed/status` |
 
 The public job endpoint accepts `ping` and `screener_digest` only. Digest
 output is written to the server-configured `STOCK_DIGEST_DIR` (default
 `backups`); clients cannot choose a filesystem directory. Backup, warehouse,
 and delivery jobs remain available to trusted internal scheduling code.
-| `STOCK_FEED_WS_URL` / `STOCK_FEED_SYMBOLS` / `STOCK_FEED_STALE_S` | unset / `30` | Optional WebSocket real-time feed with exponential-backoff reconnect and stale-feed status via `/api/feed/status` |
 
 More options (rate limits, CSRF, quotas, read replica, Redis queue, LLM
 narratives, exports, logging) are documented in [AGENTS.md](AGENTS.md) and
