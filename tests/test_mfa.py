@@ -165,7 +165,11 @@ class MfaApiTests(unittest.TestCase):
         for marker in ('id="mfaCard"', 'id="mfaEnableForm"',
                        'id="mfaDisableForm"', "/static/js/account.js"):
             self.assertIn(marker, body)
-        js = self.client.get("/static/js/account.js").get_data(as_text=True)
+        response = self.client.get("/static/js/account.js")
+        try:
+            js = response.get_data(as_text=True)
+        finally:
+            response.close()
         self.assertIn("/api/account/mfa/setup", js)
         self.assertIn("/api/account/mfa/enable", js)
 
