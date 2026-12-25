@@ -530,27 +530,6 @@ CREATE TABLE IF NOT EXISTS nifty_prediction_snapshots (
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_nifty_pred_origin ON nifty_prediction_snapshots (instrument, origin_ts);
-CREATE TABLE IF NOT EXISTS nifty_prediction_events (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    snapshot_id INTEGER NOT NULL,
-    event_ts TEXT NOT NULL,
-    event_type TEXT NOT NULL,
-    observed_price REAL NOT NULL,
-    details TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-CREATE INDEX IF NOT EXISTS idx_nifty_events_snap ON nifty_prediction_events (snapshot_id, event_ts);
-CREATE TABLE IF NOT EXISTS nifty_prediction_outcomes (
-    snapshot_id INTEGER PRIMARY KEY,
-    eval_ts TEXT NOT NULL,
-    actual_price REAL,
-    outcome_status TEXT NOT NULL,
-    range_hit INTEGER NOT NULL DEFAULT 0,
-    mfe_pts REAL,
-    mae_pts REAL,
-    eval_method TEXT NOT NULL DEFAULT 'close_price',
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
 """
 
 # User-content tables that will be scoped to a workspace. Account, auth,

@@ -1,7 +1,7 @@
 """NIFTY 50 intraday prediction workflow and immutable snapshot persistence."""
 
-import sqlite3
 from datetime import datetime, timedelta, timezone
+import sqlite3
 
 from nifty_logic import NiftySignals, score_nifty_intraday
 
