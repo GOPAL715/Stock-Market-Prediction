@@ -69,6 +69,7 @@ jobs:
           tests.test_planner
           tests.test_prediction
           tests.test_realdata
+          tests.test_route_split
           tests.test_settings
           tests.test_strategy_alerts
           tests.test_stream

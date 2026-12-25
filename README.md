@@ -30,11 +30,13 @@ fallback per symbol.
   snapshots, correlations, momentum leaderboards, compare, earnings calendar,
   index options, seasonality, market breadth, peer comparison and segment
   revenue.
-- **Platform** - accounts with TOTP two-factor auth, hashed API keys and per-key daily quotas,
-  workspaces/roles, hash-chained audit log, sandbox plans/billing, durable
-  background jobs, SSE live streaming, PWA offline support, Docker deployment,
-  optional Postgres backend and Redis queue, i18n/multi-currency and a JSON
-  metrics endpoint.
+- **Platform** - accounts with TOTP two-factor auth and optional external
+  OIDC login/account linking, hashed API keys and per-key daily quotas,
+  workspaces/roles, hash-chained audit log, sandbox or live Stripe billing with
+  verified webhooks, durable background jobs, SSE live streaming plus optional
+  reconnecting real-time feeds with stale detection, PWA offline support,
+  Docker deployment, optional Postgres backend and Redis queue,
+  i18n/multi-currency and a JSON metrics endpoint.
 
 ## Quick start
 
@@ -80,6 +82,11 @@ server snapshot is rejected and recorded as a conflict.
 | `STOCK_REPLICA_URL` | unset | Optional read-replica database URL |
 | `STOCK_BACKUP_DIR` | `backups` | Backup output directory |
 | `UPSTOX_CLIENT_ID` / `UPSTOX_CLIENT_SECRET` / `UPSTOX_REDIRECT_URI` | unset | Upstox OAuth (server-side only) |
+| `STOCK_OIDC_PROVIDERS` | unset | Comma-separated external OIDC login providers (e.g. `friends`); set `STOCK_OIDC_<NAME>_ISSUER`, `_CLIENT_ID`, `_CLIENT_SECRET`, optional `_REDIRECT_URI` / `_DISCOVERY_URL` / `_SCOPES` |
+| `STOCK_OAUTH_AUTO_REGISTER` | `1` | Create a local account on first external OIDC login (`0` requires an existing linked account) |
+| `STOCK_BASE_URL` | `http://127.0.0.1:5000` | Base URL used to build default OAuth redirect URIs |
+| `STRIPE_SECRET_KEY` / `STRIPE_PRICE_PRO` / `STRIPE_WEBHOOK_SECRET` | unset | Live Stripe Checkout + Billing Portal and HMAC-verified, replay-guarded webhooks; unset keeps offline sandbox checkout |
+| `STOCK_FEED_WS_URL` / `STOCK_FEED_SYMBOLS` / `STOCK_FEED_STALE_S` | unset / `30` | Optional WebSocket real-time feed with exponential-backoff reconnect and stale-feed status via `/api/feed/status` |
 
 More options (rate limits, CSRF, quotas, read replica, Redis queue, LLM
 narratives, exports, logging) are documented in [AGENTS.md](AGENTS.md) and
@@ -227,22 +234,24 @@ experiment records its SHIP or REJECT verdict in its module docstring.
 ```powershell
 # targeted suite
 python -m unittest tests.test_backtest
-# fast CI gate (28 suites, see .github/workflows/tests.yml)
+# fast CI gate (32 suites, see .github/workflows/tests.yml)
 python -m unittest tests.test_a11y tests.test_alerts tests.test_api_docs `
   tests.test_api_keys tests.test_audit tests.test_auth tests.test_backtest `
-  tests.test_brokerdata tests.test_compare tests.test_docker_config `
-  tests.test_formula_alerts tests.test_import_export tests.test_jobs `
+  tests.test_billing tests.test_brokerdata tests.test_compare tests.test_docker_config `
+  tests.test_feed tests.test_formula_alerts tests.test_import_export tests.test_jobs `
   tests.test_market_status tests.test_mfa tests.test_notification_prefs `
-  tests.test_notifications tests.test_observability tests.test_paper_trades `
-  tests.test_planner tests.test_prediction tests.test_realdata `
-  tests.test_settings tests.test_strategy_alerts tests.test_stream `
+  tests.test_notifications tests.test_observability tests.test_oidc `
+  tests.test_paper_trades tests.test_planner tests.test_prediction tests.test_realdata `
+  tests.test_route_split tests.test_settings tests.test_strategy_alerts tests.test_stream `
   tests.test_webhooks tests.test_webpush tests.test_workspace_data_model
 # end-to-end offline proof
 python scripts/smoke.py
 ```
 
-CI also runs `ruff check .` (`.ruff.toml`), `node --check` on every
-`static/js/*.js`, and the fast suite under `coverage` with a minimum threshold.
+CI also runs `ruff check .` (`.ruff.toml`), `mypy` (`mypy.ini`: typed foundation
+modules require full annotations; legacy modules are grandfathered for
+incremental migration), `node --check` on every `static/js/*.js`, and the fast
+suite under `coverage` with a minimum threshold.
 The `postgres-parity` CI job starts a disposable Postgres 16 service, installs
 the optional `psycopg` driver, and runs `tests.test_db_backend` with
 `STOCK_TEST_DATABASE_URL`; SQLite remains the default local backend.
@@ -284,7 +293,6 @@ curl localhost:5000/api/paper-trades
 
 ```
 app.py            App factory, wiring and remaining routes
-web/              Blueprints: docs, account, brokers, portfolio, backtests
 market.py         Symbol universe, simulated engine, market hours
 realdata.py       Yahoo fetch + SQLite price cache + bhavcopy import
 prediction.py     Ensemble model, intervals, walk-forward backtest
@@ -307,7 +315,11 @@ workspaces.py     Workspace role matrix
 i18n.py           Translation catalogue and FX helpers
 seasonality.py    Permutation-tested calendar effects
 narratives.py     Grounded narrative generation (local LLM opt-in)
-billing.py        Plans, Stripe signature verification, sandbox checkout
+billing.py        Plans, Stripe live/sandbox checkout, portal, verified webhooks
+oidc.py           External OIDC discovery, PKCE, JWKS/ID-token verification
+feed.py           Real-time feed reconnect/backoff and stale detection
+web/              Blueprints: docs, account, brokers, portfolio, backtests,
+                  billing, oauth, feed, runtime_handlers
 templates/        Server-rendered pages (27)
 static/js, css/   Frontend modules and styles (no bundler)
 tests/            73 unittest modules
