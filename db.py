@@ -472,6 +472,45 @@ CREATE TABLE IF NOT EXISTS stripe_webhook_events (
     event_type TEXT NOT NULL DEFAULT '',
     received_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS nifty_market_observations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    instrument TEXT NOT NULL,
+    price REAL NOT NULL,
+    source_ts TEXT NOT NULL,
+    receive_ts TEXT NOT NULL,
+    source TEXT NOT NULL,
+    is_simulated INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_nifty_obs_inst_ts ON nifty_market_observations (instrument, source_ts);
+CREATE TABLE IF NOT EXISTS nifty_intraday_candles (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    instrument TEXT NOT NULL,
+    interval TEXT NOT NULL,
+    candle_ts TEXT NOT NULL,
+    open REAL NOT NULL,
+    high REAL NOT NULL,
+    low REAL NOT NULL,
+    close REAL NOT NULL,
+    volume INTEGER NOT NULL DEFAULT 0,
+    source TEXT NOT NULL,
+    UNIQUE(instrument, interval, candle_ts, source)
+);
+CREATE INDEX IF NOT EXISTS idx_nifty_candles_lookup ON nifty_intraday_candles (instrument, interval, candle_ts);
+CREATE TABLE IF NOT EXISTS nifty_options_observations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    instrument TEXT NOT NULL,
+    expiry TEXT NOT NULL,
+    strike REAL NOT NULL,
+    option_type TEXT NOT NULL,
+    ltp REAL NOT NULL DEFAULT 0.0,
+    oi INTEGER NOT NULL DEFAULT 0,
+    iv REAL NOT NULL DEFAULT 0.0,
+    source_ts TEXT NOT NULL,
+    receive_ts TEXT NOT NULL,
+    source TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_nifty_opts_lookup ON nifty_options_observations (instrument, expiry, strike, option_type, source_ts);
 """
 
 # User-content tables that will be scoped to a workspace. Account, auth,
