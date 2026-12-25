@@ -1,7 +1,7 @@
 """NIFTY 50 live monitoring events, outcome evaluation (MFE/MAE), and accuracy ledger."""
 
 import sqlite3
-from collections.abc import Iterable
+from typing import Iterable
 
 
 def log_monitoring_event(
@@ -25,10 +25,7 @@ def log_monitoring_event(
             (snapshot_id, event_ts, event_type, float(observed_price), details),
         )
         conn.commit()
-        lastrowid = cur.lastrowid
-        if lastrowid is None:
-            raise RuntimeError("Failed to insert nifty_prediction_events row")
-        return int(lastrowid)
+        return int(cur.lastrowid)
     finally:
         conn.close()
 
