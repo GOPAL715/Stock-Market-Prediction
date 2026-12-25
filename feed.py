@@ -11,6 +11,7 @@ import json
 import random
 import threading
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -19,8 +20,9 @@ DEFAULT_BASE_BACKOFF_S = 1.0
 DEFAULT_MAX_BACKOFF_S = 30.0
 
 
-def backoff_delay(attempt, base_s=DEFAULT_BASE_BACKOFF_S,
-                  max_s=DEFAULT_MAX_BACKOFF_S, jitter=0.0):
+def backoff_delay(attempt: int, base_s: float = DEFAULT_BASE_BACKOFF_S,
+                  max_s: float = DEFAULT_MAX_BACKOFF_S,
+                  jitter: float = 0.0) -> float:
     """Exponential backoff with optional deterministic jitter."""
     delay = min(float(max_s), float(base_s) * (2 ** max(0, int(attempt) - 1)))
     if jitter:
@@ -28,7 +30,9 @@ def backoff_delay(attempt, base_s=DEFAULT_BASE_BACKOFF_S,
     return delay
 
 
-def feed_stale(last_message_at, stale_after_s=DEFAULT_STALE_AFTER_S, now=None):
+def feed_stale(last_message_at: Any,
+               stale_after_s: float = DEFAULT_STALE_AFTER_S,
+               now: float | None = None) -> bool:
     """True when no message arrived within ``stale_after_s``."""
     if not last_message_at:
         return True
@@ -43,7 +47,8 @@ def feed_stale(last_message_at, stale_after_s=DEFAULT_STALE_AFTER_S, now=None):
     return (current - ts) > float(stale_after_s)
 
 
-def websocket_reader(url, headers=None, timeout_s=10.0):
+def websocket_reader(url: str, headers: dict[str, str] | None = None,
+                     timeout_s: float = 10.0) -> Any:
     """Yield quote dicts from a live WebSocket JSON feed."""
     from websockets.sync.client import connect
 
@@ -57,11 +62,15 @@ def websocket_reader(url, headers=None, timeout_s=10.0):
 class RealtimeFeed:
     """One reconnecting feed with observable status."""
 
-    def __init__(self, name, symbols, reader_factory, *, on_quote=None,
-                 on_status=None, stale_after_s=DEFAULT_STALE_AFTER_S,
-                 base_backoff_s=DEFAULT_BASE_BACKOFF_S,
-                 max_backoff_s=DEFAULT_MAX_BACKOFF_S, jitter=0.25,
-                 max_attempts=None, clock=time.time):
+    def __init__(self, name: str, symbols: list[str] | tuple[str, ...],
+                 reader_factory: Callable[[list[str]], Any], *,
+                 on_quote: Callable[[dict[str, Any]], None] | None = None,
+                 on_status: Callable[[dict[str, Any]], None] | None = None,
+                 stale_after_s: float = DEFAULT_STALE_AFTER_S,
+                 base_backoff_s: float = DEFAULT_BASE_BACKOFF_S,
+                 max_backoff_s: float = DEFAULT_MAX_BACKOFF_S,
+                 jitter: float = 0.25, max_attempts: int | None = None,
+                 clock: Callable[[], float] = time.time) -> None:
         self.name = str(name)
         self.symbols = list(symbols or [])
         self._reader_factory = reader_factory
@@ -76,7 +85,7 @@ class RealtimeFeed:
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
-        self._reader_close = None
+        self._reader_close: Callable[[], Any] | None = None
         self._lock = threading.Lock()
         self._state: dict[str, Any] = {
             "provider": self.name, "symbols": self.symbols,
@@ -86,14 +95,14 @@ class RealtimeFeed:
             "messages_received": 0, "quotes": {},
         }
 
-    def _notify_status(self):
+    def _notify_status(self) -> None:
         if self._on_status:
             try:
                 self._on_status(self.status())
             except Exception:
                 pass
 
-    def status(self):
+    def status(self) -> dict[str, Any]:
         with self._lock:
             snap = dict(self._state)
             snap["quotes"] = dict(self._state["quotes"])
@@ -101,7 +110,7 @@ class RealtimeFeed:
                                    now=self._clock())
         return snap
 
-    def start(self):
+    def start(self) -> "RealtimeFeed":
         if self._thread and self._thread.is_alive():
             return self
         self._stop.clear()
@@ -114,7 +123,7 @@ class RealtimeFeed:
         self._thread.start()
         return self
 
-    def stop(self):
+    def stop(self) -> None:
         self._stop.set()
         self._wake.set()
         closer = self._reader_close
@@ -131,7 +140,7 @@ class RealtimeFeed:
             self._state["reconnecting"] = False
         self._notify_status()
 
-    def reconnect(self):
+    def reconnect(self) -> None:
         """Drop the current connection and retry immediately with reset backoff."""
         with self._lock:
             self._state["attempts"] = 0
@@ -146,7 +155,7 @@ class RealtimeFeed:
         self._wake.set()
         self._notify_status()
 
-    def _close_reader(self):
+    def _close_reader(self) -> None:
         closer = self._reader_close
         self._reader_close = None
         if closer:
@@ -155,7 +164,7 @@ class RealtimeFeed:
             except Exception:
                 pass
 
-    def _wait(self, seconds):
+    def _wait(self, seconds: float) -> None:
         # Interruptible wait so stop()/reconnect() take effect immediately.
         end = time.monotonic() + seconds
         while not self._stop.is_set() and not self._wake.is_set():
@@ -165,7 +174,7 @@ class RealtimeFeed:
             self._wake.wait(timeout=min(remaining, 0.2))
         self._wake.clear()
 
-    def _run(self):
+    def _run(self) -> None:
         attempt = 0
         while not self._stop.is_set():
             self._wake.clear()
@@ -242,17 +251,17 @@ class RealtimeFeed:
 class FeedManager:
     """Registry of real-time feeds attached to an app."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.feeds: dict[str, RealtimeFeed] = {}
 
-    def add(self, feed):
+    def add(self, feed: RealtimeFeed) -> "FeedManager":
         self.feeds[feed.name] = feed
         return self
 
-    def status(self):
+    def status(self) -> dict[str, dict[str, Any]]:
         return {name: feed.status() for name, feed in self.feeds.items()}
 
-    def reconnect(self, name=None):
+    def reconnect(self, name: str | None = None) -> bool:
         if name is not None and name not in self.feeds:
             return False
         targets = [self.feeds[name]] if name is not None else list(self.feeds.values())
@@ -260,6 +269,6 @@ class FeedManager:
             feed.reconnect()
         return True
 
-    def stop_all(self):
+    def stop_all(self) -> None:
         for feed in self.feeds.values():
             feed.stop()

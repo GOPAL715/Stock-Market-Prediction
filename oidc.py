@@ -47,7 +47,8 @@ class OIDCProviderConfig:
     auto_register: bool = True
 
 
-def default_transport(url: str, method: str, data=None, headers=None):
+def default_transport(url: str, method: str, data: Any = None,
+                      headers: dict[str, str] | None = None) -> dict[str, Any]:
     """HTTP JSON transport using requests (the project's existing dependency)."""
     import requests
 
@@ -57,7 +58,8 @@ def default_transport(url: str, method: str, data=None, headers=None):
     return resp.json()
 
 
-def providers_from_env(env=None, base_url=""):
+def providers_from_env(env: dict[str, str] | None = None,
+                       base_url: str = "") -> dict[str, OIDCProviderConfig]:
     """Build provider configs from ``STOCK_OIDC_*`` environment variables.
 
     ``STOCK_OIDC_PROVIDERS=google,github`` selects provider names; for each
@@ -90,7 +92,7 @@ def providers_from_env(env=None, base_url=""):
     return out
 
 
-def generate_pkce():
+def generate_pkce() -> tuple[str, str]:
     """Return ``(verifier, S256_challenge)`` for PKCE."""
     verifier = secrets.token_urlsafe(48)
     challenge = base64.urlsafe_b64encode(
@@ -101,14 +103,15 @@ def generate_pkce():
 class OIDCClient:
     """Single OIDC provider client with discovery, PKCE and ID-token checks."""
 
-    def __init__(self, config: OIDCProviderConfig, transport=None, now=None):
+    def __init__(self, config: OIDCProviderConfig, transport: Transport | None = None,
+                 now: Callable[[], float] | None = None) -> None:
         self.config = config
         self.transport: Transport = transport or default_transport
         self._now = now or time.time
         self._discovery: dict[str, Any] | None = None
         self._jwks_cache: tuple[float, dict[str, Any]] | None = None
 
-    def discover(self, force=False):
+    def discover(self, force: bool = False) -> dict[str, Any]:
         if self._discovery is not None and not force:
             return self._discovery
         url = self.config.discovery_url or (
@@ -124,7 +127,8 @@ class OIDCClient:
         self._discovery = doc
         return doc
 
-    def authorization_url(self, state, nonce, code_challenge=None):
+    def authorization_url(self, state: str, nonce: str,
+                          code_challenge: str | None = None) -> str:
         doc = self.discover()
         params = {
             "response_type": "code",
@@ -140,7 +144,8 @@ class OIDCClient:
         sep = "&" if "?" in doc["authorization_endpoint"] else "?"
         return doc["authorization_endpoint"] + sep + urlencode(params)
 
-    def exchange_code(self, code, code_verifier=None):
+    def exchange_code(self, code: str,
+                      code_verifier: str | None = None) -> dict[str, Any]:
         doc = self.discover()
         data = {
             "grant_type": "authorization_code",
@@ -158,7 +163,7 @@ class OIDCClient:
             raise OIDCError("Token endpoint did not return an access token")
         return tokens
 
-    def _jwks(self, force=False):
+    def _jwks(self, force: bool = False) -> dict[str, Any]:
         now = self._now()
         if self._jwks_cache and not force and now - self._jwks_cache[0] < JWKS_CACHE_S:
             return self._jwks_cache[1]
@@ -182,7 +187,8 @@ class OIDCClient:
         self._jwks_cache = (now, by_kid)
         return by_kid
 
-    def verify_id_token(self, id_token, nonce, leeway_s=30):
+    def verify_id_token(self, id_token: str, nonce: str,
+                        leeway_s: float = 30) -> dict[str, Any]:
         """Verify signature, issuer, audience, expiry and nonce; return claims."""
         if not id_token or not nonce:
             raise OIDCError("Missing ID token or nonce")
@@ -213,7 +219,7 @@ class OIDCClient:
             raise OIDCError("Nonce mismatch")
         return claims
 
-    def userinfo(self, access_token):
+    def userinfo(self, access_token: str) -> dict[str, Any]:
         """Best-effort userinfo lookup for profile fields missing in the ID token."""
         doc = self.discover()
         endpoint = doc.get("userinfo_endpoint")

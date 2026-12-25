@@ -3,6 +3,8 @@
 import re
 import secrets
 import time
+from collections.abc import Callable
+from typing import Any
 
 from flask import Blueprint, current_app, jsonify, redirect, request, session
 
@@ -12,7 +14,9 @@ from web.helpers import audit, current_user_id
 USERNAME_RE = re.compile(r"[A-Za-z0-9_]{3,32}")
 
 
-def create_oauth_blueprint(*, store, providers, start_session, safe_next):
+def create_oauth_blueprint(*, store: Any, providers: dict[str, Any],
+                           start_session: Callable[[Any], None],
+                           safe_next: Callable[[Any], str]) -> Blueprint:
     """Create the OIDC blueprint from configured providers and app hooks.
 
     ``providers`` maps provider name -> ``OIDCClient``. ``start_session(user)``
@@ -20,15 +24,15 @@ def create_oauth_blueprint(*, store, providers, start_session, safe_next):
     """
     bp = Blueprint("oauth", __name__)
 
-    def _client(provider):
+    def _client(provider: Any) -> Any:
         return providers.get(str(provider or "").lower())
 
-    def _config(provider):
+    def _config(provider: Any) -> Any:
         client = _client(provider)
         return client.config if client else None
 
     @bp.get("/api/oauth/providers")
-    def oauth_providers():
+    def oauth_providers() -> Any:
         return jsonify(providers=[{
             "name": name,
             "url": f"/oauth/{name}/login",
@@ -36,7 +40,7 @@ def create_oauth_blueprint(*, store, providers, start_session, safe_next):
         } for name, client in sorted(providers.items())])
 
     @bp.get("/oauth/<provider>/login")
-    def oauth_login(provider):
+    def oauth_login(provider: str) -> Any:
         client = _client(provider)
         if client is None:
             return jsonify(error="Unknown OAuth provider"), 404
@@ -58,7 +62,7 @@ def create_oauth_blueprint(*, store, providers, start_session, safe_next):
         return redirect(url)
 
     @bp.get("/oauth/<provider>/callback")
-    def oauth_callback(provider):
+    def oauth_callback(provider: str) -> Any:
         client = _client(provider)
         if client is None:
             return jsonify(error="Unknown OAuth provider"), 404
@@ -121,12 +125,12 @@ def create_oauth_blueprint(*, store, providers, start_session, safe_next):
         return redirect(safe_next(pending.get("next")))
 
     @bp.get("/api/account/oauth-links")
-    def oauth_links():
+    def oauth_links() -> Any:
         uid = current_user_id()
         return jsonify(links=store.oauth_accounts_for_user(uid))
 
     @bp.delete("/api/account/oauth-links/<provider>")
-    def oauth_unlink(provider):
+    def oauth_unlink(provider: str) -> Any:
         name = str(provider or "").lower()
         if name not in providers:
             return jsonify(error="Unknown OAuth provider"), 404
@@ -139,7 +143,8 @@ def create_oauth_blueprint(*, store, providers, start_session, safe_next):
     return bp
 
 
-def _create_linked_user(store, provider, sub, email=""):
+def _create_linked_user(store: Any, provider: str, sub: str,
+                        email: str = "") -> int:
     """Create a local user for a new external identity with an unusable password."""
     from auth import hash_password
 

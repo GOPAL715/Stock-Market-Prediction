@@ -1,6 +1,8 @@
 """Billing routes: plan, live/sandbox checkout, portal, verified webhooks."""
 
 import os
+from collections.abc import Callable
+from typing import Any
 
 from flask import Blueprint, current_app, jsonify, request
 
@@ -17,25 +19,26 @@ from billing import (
 from web.helpers import audit, current_user_id
 
 
-def create_billing_blueprint(*, store, audit_fn=audit, stripe_client=None,
-                             webhook_secret=""):
+def create_billing_blueprint(*, store: Any, audit_fn: Callable[..., None] = audit,
+                             stripe_client: Any = None,
+                             webhook_secret: str = "") -> Blueprint:
     """Create the billing blueprint; ``stripe_client`` is injectable for tests."""
     bp = Blueprint("billing", __name__)
 
-    def _client():
+    def _client() -> Any:
         return stripe_client if stripe_client is not None else current_app.config.get("STRIPE_CLIENT")
 
-    def _secret():
+    def _secret() -> str:
         return (current_app.config.get("STRIPE_WEBHOOK_SECRET")
                 or webhook_secret or os.environ.get("STRIPE_WEBHOOK_SECRET", ""))
 
     @bp.get("/api/billing/plan")
-    def api_billing_plan():
+    def api_billing_plan() -> Any:
         plan = get_user_plan(store, current_user_id())
         return jsonify(plan=plan, limits=PLANS[plan])
 
     @bp.post("/api/billing/checkout")
-    def api_billing_checkout():
+    def api_billing_checkout() -> Any:
         data = request.get_json(silent=True) or {}
         plan = str(data.get("plan") or "pro")
         if plan not in PLANS or plan == "free":
@@ -55,7 +58,7 @@ def create_billing_blueprint(*, store, audit_fn=audit, stripe_client=None,
         return jsonify(session=checkout), 201
 
     @bp.post("/api/billing/portal")
-    def api_billing_portal():
+    def api_billing_portal() -> Any:
         try:
             portal = create_portal_session(store, current_user_id(),
                                            request.host_url, client=_client())
@@ -68,7 +71,7 @@ def create_billing_blueprint(*, store, audit_fn=audit, stripe_client=None,
         return jsonify(portal=portal), 201
 
     @bp.post("/api/billing/webhook")
-    def api_billing_webhook():
+    def api_billing_webhook() -> Any:
         raw = request.get_data()
         sig = request.headers.get("Stripe-Signature", "")
         if not verify_stripe_signature(raw, sig, _secret()):

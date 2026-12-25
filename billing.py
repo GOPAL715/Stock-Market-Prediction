@@ -11,6 +11,8 @@ import json
 import os
 import secrets
 import time
+from collections.abc import Callable
+from typing import Any
 from urllib.parse import urlencode
 
 PLANS = {
@@ -26,8 +28,10 @@ class StripeAPIError(RuntimeError):
     """Stripe API failure; never contains secret key material."""
 
 
-def verify_stripe_signature(payload_bytes, sig_header, webhook_secret,
-                            tolerance_s=DEFAULT_TOLERANCE_S, now=None):
+def verify_stripe_signature(payload_bytes: bytes, sig_header: str,
+                            webhook_secret: str,
+                            tolerance_s: float | None = DEFAULT_TOLERANCE_S,
+                            now: float | None = None) -> bool:
     """Verify Stripe-Signature (`t=...,v1=...`) HMAC-SHA256 and timestamp age.
 
     Rejects unsigned payloads and stale/replayed timestamps outside
@@ -35,12 +39,12 @@ def verify_stripe_signature(payload_bytes, sig_header, webhook_secret,
     """
     if not sig_header or not webhook_secret:
         return False
-    parts = {}
+    parts: dict[str, list[str]] = {}
     for item in str(sig_header).split(","):
         if "=" in item:
             k, v = item.strip().split("=", 1)
             parts.setdefault(k, []).append(v)
-    ts = (parts.get("t") or [None])[0]
+    ts = (parts.get("t") or [""])[0]
     sigs = parts.get("v1") or []
     if not ts or not sigs:
         return False
@@ -56,7 +60,8 @@ def verify_stripe_signature(payload_bytes, sig_header, webhook_secret,
     return any(hmac.compare_digest(s, expected) for s in sigs)
 
 
-def sign_stripe_payload(payload_bytes, webhook_secret, ts=None):
+def sign_stripe_payload(payload_bytes: bytes, webhook_secret: str,
+                        ts: float | None = None) -> str:
     """Build a Stripe-Signature header for tests / local webhook simulation."""
     ts = int(time.time() if ts is None else ts)
     sig = hmac.new(webhook_secret.encode("utf-8"),
@@ -67,13 +72,15 @@ def sign_stripe_payload(payload_bytes, webhook_secret, ts=None):
 class StripeClient:
     """Minimal Stripe REST client for Checkout Sessions and Billing Portal."""
 
-    def __init__(self, secret_key, transport=None, api_base=STRIPE_API_BASE, timeout_s=10.0):
+    def __init__(self, secret_key: str, transport: Callable | None = None,
+                 api_base: str = STRIPE_API_BASE, timeout_s: float = 10.0) -> None:
         self.secret_key = str(secret_key or "").strip()
         self.api_base = str(api_base or STRIPE_API_BASE).rstrip("/")
         self.timeout_s = float(timeout_s)
         self.transport = transport or self._default_transport
 
-    def _default_transport(self, url, method, data=None, headers=None):
+    def _default_transport(self, url: str, method: str, data: Any = None,
+                           headers: dict[str, str] | None = None) -> dict[str, Any]:
         import requests
 
         resp = requests.request(method, url, data=data, headers=headers,
@@ -83,10 +90,11 @@ class StripeClient:
         return resp.json()
 
     @property
-    def configured(self):
+    def configured(self) -> bool:
         return bool(self.secret_key)
 
-    def request(self, method, path, data=None):
+    def request(self, method: str, path: str,
+                data: dict[str, Any] | None = None) -> dict[str, Any]:
         if not self.configured:
             raise StripeAPIError("Stripe is not configured")
         body = urlencode(data or {}) if method.upper() == "POST" else None
@@ -104,8 +112,10 @@ class StripeClient:
             raise StripeAPIError("Stripe returned an error")
         return result
 
-    def create_checkout_session(self, plan, user_id, base_url="", price_id="",
-                                success_url="", cancel_url="", customer=""):
+    def create_checkout_session(self, plan: str, user_id: int, base_url: str = "",
+                                price_id: str = "", success_url: str = "",
+                                cancel_url: str = "", customer: str = "") \
+                                -> dict[str, Any]:
         if plan not in PLANS or plan == "free":
             raise ValueError("Paid plan required")
         base = str(base_url or "").rstrip("/")
@@ -130,7 +140,8 @@ class StripeClient:
         return {"id": session.get("id", ""), "url": session["url"], "plan": plan,
                 "user_id": int(user_id or 0), "mode": "live"}
 
-    def create_portal_session(self, customer_id, return_url):
+    def create_portal_session(self, customer_id: str,
+                              return_url: str = "") -> dict[str, Any]:
         if not customer_id:
             raise StripeAPIError("No Stripe customer for this account")
         payload = {"customer": str(customer_id)}
@@ -142,7 +153,8 @@ class StripeClient:
         return {"id": portal.get("id", ""), "url": portal["url"], "mode": "live"}
 
 
-def stripe_client_from_env(store=None, env=None, transport=None):
+def stripe_client_from_env(store: Any = None, env: dict[str, str] | None = None,
+                           transport: Callable | None = None) -> StripeClient | None:
     """Build a live StripeClient when a real secret key is configured."""
     env = dict(env or os.environ)
     key = env.get("STRIPE_SECRET_KEY", "").strip()
@@ -152,9 +164,12 @@ def stripe_client_from_env(store=None, env=None, transport=None):
                         api_base=env.get("STRIPE_API_BASE", STRIPE_API_BASE))
 
 
-def create_checkout_session(plan, user_id, base_url="", price_usd=None, *,
-                            client=None, store=None, price_id=None,
-                            success_url="", cancel_url=""):
+def create_checkout_session(plan: str, user_id: int, base_url: str = "",
+                            price_usd: float | None = None, *,
+                            client: StripeClient | None = None, store: Any = None,
+                            price_id: str | None = None,
+                            success_url: str = "", cancel_url: str = "") \
+                            -> dict[str, Any]:
     """Create a checkout session (live when Stripe is configured, else sandbox)."""
     if plan not in PLANS:
         raise ValueError(f"Unknown plan: {plan}")
@@ -178,23 +193,26 @@ def create_checkout_session(plan, user_id, base_url="", price_usd=None, *,
     }
 
 
-def create_portal_session(store, user_id, base_url="", *, client=None, return_url=""):
+def create_portal_session(store: Any, user_id: int, base_url: str = "", *,
+                          client: StripeClient | None = None,
+                          return_url: str = "") -> dict[str, Any]:
     """Create a Stripe Billing Portal session for the user's customer."""
     sub = store.get_subscription(user_id) or {}
     customer = sub.get("stripe_customer_id")
     if client is None or not client.configured:
         raise StripeAPIError("Stripe billing is not configured")
-    return client.create_portal_session(customer, return_url or f"{str(base_url).rstrip('/')}/account")
+    return client.create_portal_session(str(customer or ""),
+                                        return_url or f"{str(base_url).rstrip('/')}/account")
 
 
-def parse_webhook_event(raw):
+def parse_webhook_event(raw: Any) -> dict[str, Any] | None:
     try:
         return json.loads(raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else raw)
     except (TypeError, ValueError):
         return None
 
 
-def get_user_plan(store, user_id):
+def get_user_plan(store: Any, user_id: Any) -> str:
     """Current plan from the subscriptions table (legacy setting fallback)."""
     if user_id is None:
         return "free"
@@ -210,7 +228,8 @@ def get_user_plan(store, user_id):
     return "free"
 
 
-def set_user_plan(store, user_id, plan, status="active", **extra):
+def set_user_plan(store: Any, user_id: int, plan: str,
+                  status: str = "active", **extra: Any) -> dict[str, Any]:
     if plan not in PLANS:
         raise ValueError(f"Unknown plan: {plan}")
     store.set_subscription(user_id, plan, status=status, **extra)
@@ -218,7 +237,7 @@ def set_user_plan(store, user_id, plan, status="active", **extra):
     return PLANS[plan]
 
 
-def apply_webhook_event(store, ev):
+def apply_webhook_event(store: Any, ev: Any) -> dict[str, Any]:
     """Apply a verified Stripe event idempotently; return a small result dict."""
     if not isinstance(ev, dict):
         return {"applied": False, "reason": "invalid_event"}
@@ -254,18 +273,19 @@ def apply_webhook_event(store, ev):
         if status not in {"active", "trialing"}:
             return {"applied": False, "reason": "ignored_status"}
         meta = obj.get("metadata") or {}
-        uid = existing["user_id"] if existing else None
-        if uid is None:
+        linked_uid: int | None = existing["user_id"] if existing else None
+        if linked_uid is None:
             try:
-                uid = int(meta.get("user_id") or 0)
+                linked_uid = int(meta.get("user_id") or 0)
             except (TypeError, ValueError):
-                uid = 0
-        plan = meta.get("plan") if meta.get("plan") in PLANS and meta.get("plan") != "free" else "pro"
-        if uid is not None:
-            set_user_plan(store, uid, plan, status="active",
+                linked_uid = 0
+        plan = (str(meta["plan"]) if meta.get("plan") in PLANS
+                and meta.get("plan") != "free" else "pro")
+        if linked_uid is not None:
+            set_user_plan(store, linked_uid, plan, status="active",
                           stripe_customer_id=obj.get("customer"),
                           stripe_subscription_id=sub_id)
-            return {"applied": True, "user_id": uid, "plan": plan}
+            return {"applied": True, "user_id": linked_uid, "plan": plan}
         return {"applied": False, "reason": "unknown_user"}
     if etype == "invoice.payment_failed":
         customer = obj.get("customer")
