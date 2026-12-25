@@ -41,6 +41,34 @@ fallback per symbol.
 Account data exports include only the account ID and username in their `user`
 field; internal session state and credentials are not exported.
 
+## NIFTY Intelligence v1.0 execution plan
+
+The NIFTY work is split into focused issues. Follow the order below because later phases depend on decisions and data produced earlier. Each issue contains its detailed scope and acceptance criteria.
+
+| Order | Issue | Work | Primary owner |
+|---:|---|---|---|
+| 1 | [#173 — Data reliability and Upstox intraday feed](https://github.com/GOPAL715/Stock-Market-Prediction/issues/173) | Source timestamps, stale-data handling, durable observations, and simulated-data guard | Friend: implementation; both: data validation |
+| 2 | [#174 — Financial logic and regime engine](https://github.com/GOPAL715/Stock-Market-Prediction/issues/174) | Define and implement market regimes, options inputs, scoring, and no-signal rules | You: finance rules; friend: implementation |
+| 3 | [#175 — Intraday prediction workflow and immutable snapshots](https://github.com/GOPAL715/Stock-Market-Prediction/issues/175) | Intraday horizons, idempotency, prediction snapshots, and no-signal records | Both |
+| 4 | [#176 — Live monitoring and outcome evaluation](https://github.com/GOPAL715/Stock-Market-Prediction/issues/176) | Monitor active predictions and evaluate outcomes without rewriting snapshots | Friend: implementation; you: validation |
+| 5 | [#177 — NIFTY dashboard UI](https://github.com/GOPAL715/Stock-Market-Prediction/issues/177) | Build the six dashboard sections and connect them to real backend data | Friend: implementation; you: review |
+| 6 | [#178 — Historical validation (mandatory A/B gate)](https://github.com/GOPAL715/Stock-Market-Prediction/issues/178) | Compare the candidate against baseline on matched historical data and record SHIP/REJECT | Both |
+| 7 | [#179 — 20-day live paper audit](https://github.com/GOPAL715/Stock-Market-Prediction/issues/179) | Run the frozen system across at least 20 real market sessions and document failures | Both |
+
+### How to work on each issue
+
+1. Start with the first issue whose dependencies are merged. Read its acceptance criteria and relevant code/tests.
+2. Claim the issue by commenting “I am working on this” and assign yourself in GitHub.
+3. Create a branch from the latest main, for example codex/173-data-reliability.
+4. Keep the change limited to that issue. Don’t begin a dependent phase until the previous phase is merged.
+5. Add or update tests for the acceptance criteria. Use injected transports and fixtures; tests must not call live market or broker APIs.
+6. For every code PR, run the relevant targeted tests, the fast CI gate, and python scripts/smoke.py. For UI JavaScript changes, also ensure the CI node --check step passes.
+7. Open one focused PR per issue, include Closes #N, list exact verification results and risks, and request review. The maintainer merges the PR; do not push directly to main.
+8. For model/scoring changes, do not ship new production constants without the origins-matched A/B experiment and a recorded SHIP verdict required by AGENTS.md.
+9. Keep the paper audit honest: don’t edit historical prediction snapshots or remove unfavorable outcomes.
+
+Finance/product work defines rules and hand-calculated examples. Engineering work implements them and maintains API compatibility. Both owners review the result against the issue’s acceptance criteria.
+
 ## Quick start
 
 ```bash
