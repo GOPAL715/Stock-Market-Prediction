@@ -130,7 +130,9 @@ Back up first with `docker compose exec stock-tracker python scripts/backup.py
 
 For a shared multi-user installation, use the production Compose profile. It
 starts the app with a Postgres 16 database, Redis 7 for the shared job queue
-and rate limiter, and persistent volumes for all three:
+and rate limiter, and persistent volumes for all three. The production profile
+defaults to secure cookies and HSTS; put an HTTPS reverse proxy in front of it
+before using it. For isolated HTTP testing only, set `STOCK_HTTPS=0` explicitly.
 
 ```powershell
 $env:STOCK_SECRET_KEY = "<long random string>"
