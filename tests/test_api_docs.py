@@ -174,11 +174,17 @@ class TestPwa(unittest.TestCase):
         f.close()
         c = create_app(db_path=f.name, market=MarketEngine(), start_live=False).test_client()
         manifest = c.get("/static/manifest.webmanifest")
-        self.assertEqual(manifest.status_code, 200)
-        self.assertEqual(manifest.get_json()["name"], "Stock Tracker")
+        try:
+            self.assertEqual(manifest.status_code, 200)
+            self.assertEqual(manifest.get_json()["name"], "Stock Tracker")
+        finally:
+            manifest.close()
         sw = c.get("/sw.js")
-        self.assertEqual(sw.status_code, 200)
-        self.assertEqual(sw.headers.get("Service-Worker-Allowed"), "/")
+        try:
+            self.assertEqual(sw.status_code, 200)
+            self.assertEqual(sw.headers.get("Service-Worker-Allowed"), "/")
+        finally:
+            sw.close()
         self.assertEqual(c.get("/offline").status_code, 200)  # public even logged out
 
 

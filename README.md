@@ -38,6 +38,9 @@ fallback per symbol.
   Docker deployment, optional Postgres backend and Redis queue,
   i18n/multi-currency and a JSON metrics endpoint.
 
+Account data exports include only the account ID and username in their `user`
+field; internal session state and credentials are not exported.
+
 ## Quick start
 
 ```bash
