@@ -28,25 +28,26 @@ separate steps.
   legacy user-0 records into the first user's personal workspace. New rows
   written by legacy routes still leave `workspace_id` NULL until step 3 wires
   workspace context into writes.
-- [x] 3. Require a workspace context on reads and writes, with membership
+- [ ] 3. Require a workspace context on reads and writes, with membership
   checks at the route boundary. Every `/api/*` request (excluding health,
   docs, billing webhook, auth, and workspace-management paths) resolves the
   active workspace via `X-Workspace-Id` header, query/body param, or session,
   defaulting to the user's personal workspace. Non-members receive 404;
   insufficient roles receive 403. The `before_request` hook in
-  `app_runtime.py` wires this boundary and passes `g.workspace_id` into all
-  scoped `Store` method calls.
-- [x] 4. Add one cross-workspace isolation test for every scoped table.
+  `app_runtime.py` resolves the boundary, but some scoped `Store` calls still
+  omit `g.workspace_id`.
+- [ ] 4. Add one cross-workspace isolation test for every scoped table.
   The existing `tests.test_workspaces.WorkspaceApiTests` suite covers
   viewer/editor/admin role enforcement and 404/403 responses for workspace
-  boundaries. Additional isolation tests are in `tests.test_workspace_data_model`.
-- [x] 5. Keep share links explicitly read-only and scoped to their workspace.
+  boundaries, but does not cover every scoped table.
+- [ ] 5. Keep share links explicitly read-only and scoped to their workspace.
   `share_links` table now includes `workspace_id`; `create_share_link`,
-  `list_share_links`, `get_share_link`, and `revoke_share_link` all filter
-  by workspace membership. Revoked/expired semantics are preserved.
+  `list_share_links`, `get_share_link`, and `revoke_share_link` support
+  workspace checks; route callers still need to pass the workspace context.
 
-All steps 1–5 are complete. The workspace membership layer now makes legacy
-user-owned data visible to workspace members when a workspace context is
-provided, while existing user-scoped routes continue to work when
-`workspace_id` is omitted (preserving backward compatibility for background
-jobs and legacy callers).
+The import route writes watchlists, holdings, alerts, and presets to the
+selected workspace. The rollout is not yet complete: some other routes and
+background jobs still omit the workspace context, and existing user-based
+uniqueness constraints can prevent the same symbol or name from appearing in
+multiple workspaces. Do not rely on the workspace boundary for tenant isolation
+until those paths, constraints, and cross-workspace tests have been completed.

@@ -4977,6 +4977,7 @@ def create_app(db_path=None, market=None, start_live=True,
         if not isinstance(data, dict):
             return jsonify(error="JSON object expected"), 400
         uid = current_user_id()
+        workspace_id = current_workspace_id()
         counts = {"watchlist_added": 0, "holdings_imported": 0,
                   "alerts_imported": 0, "presets_imported": 0, "skipped": 0}
         try:  # safety snapshot before mutating anything
@@ -4988,7 +4989,7 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error="watchlist must be a list"), 400
         for sym in watchlist:
             if isinstance(sym, str) and market.has(sym.upper()):
-                store.watchlist_add(sym.upper(), user_id=uid)
+                store.watchlist_add(sym.upper(), user_id=uid, workspace_id=workspace_id)
                 counts["watchlist_added"] += 1
             else:
                 counts["skipped"] += 1
@@ -5003,7 +5004,7 @@ def create_app(db_path=None, market=None, start_live=True,
                 counts["skipped"] += 1
                 continue
             if market.has(sym) and qty > 0 and buy > 0:
-                store.holding_add(sym, qty, buy, user_id=uid)
+                store.holding_add(sym, qty, buy, user_id=uid, workspace_id=workspace_id)
                 counts["holdings_imported"] += 1
             else:
                 counts["skipped"] += 1
@@ -5020,9 +5021,11 @@ def create_app(db_path=None, market=None, start_live=True,
                 continue
             if market.has(sym) and cond in CONDITIONS and target > 0:
                 created = store.alert_add(sym, cond, target,
-                                          str(a.get("note", ""))[:200], user_id=uid)
+                                          str(a.get("note", ""))[:200], user_id=uid,
+                                          workspace_id=workspace_id)
                 if a.get("active") is False:
-                    store.alert_deactivate(created["id"])
+                    store.alert_deactivate(created["id"], workspace_id=workspace_id,
+                                           user_id=uid)
                 counts["alerts_imported"] += 1
             else:
                 counts["skipped"] += 1
@@ -5035,7 +5038,8 @@ def create_app(db_path=None, market=None, start_live=True,
             params = p.get("params") if isinstance(p, dict) else None
             if name and len(name) <= 60 and isinstance(params, dict):
                 store.save_preset(uid, name,
-                                  {str(k): str(v) for k, v in params.items()})
+                                  {str(k): str(v) for k, v in params.items()},
+                                  workspace_id=workspace_id)
                 counts["presets_imported"] += 1
             else:
                 counts["skipped"] += 1

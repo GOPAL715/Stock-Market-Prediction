@@ -13,6 +13,36 @@ def make_client():
 
 
 class TestImportExport(unittest.TestCase):
+    def test_import_is_scoped_to_selected_workspace(self):
+        from unittest.mock import patch
+
+        client = make_client()
+        store = client.application.config["STORE"]
+        personal = store.default_workspace_for(0)["id"]
+        team = store.create_workspace(0, "Team")["id"]
+        payload = {
+            "watchlist": ["AAPL"],
+            "holdings": [{"symbol": "MSFT", "qty": 2, "avg_buy_price": 100}],
+            "alerts": [{"symbol": "NVDA", "condition": "above",
+                        "target_price": 200, "active": False}],
+            "presets": [{"name": "team", "params": {"sector": "Technology"}}],
+        }
+        with tempfile.TemporaryDirectory() as backup_dir:
+            with patch.dict("os.environ", {"STOCK_BACKUP_DIR": backup_dir}):
+                response = client.post("/api/import", json=payload,
+                                       headers={"X-Workspace-Id": str(team)})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(store.watchlist(0, workspace_id=team), ["AAPL"])
+        self.assertEqual(store.watchlist(0, workspace_id=personal), [])
+        self.assertEqual([h["symbol"] for h in store.holdings(0, workspace_id=team)], ["MSFT"])
+        self.assertEqual(store.holdings(0, workspace_id=personal), [])
+        alerts = store.alerts(user_id=0, workspace_id=team)
+        self.assertEqual(len(alerts), 1)
+        self.assertFalse(alerts[0]["active"])
+        self.assertEqual(store.alerts(user_id=0, workspace_id=personal), [])
+        self.assertEqual([p["name"] for p in store.presets(0, workspace_id=team)], ["team"])
+        self.assertEqual(store.presets(0, workspace_id=personal), [])
+
     def test_roundtrip(self):
         src = make_client()
         src.post("/api/watchlist", json={"symbol": "AAPL"})
