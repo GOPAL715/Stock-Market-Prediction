@@ -17,7 +17,7 @@ import shutil
 import sqlite3
 import threading
 import time
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -161,7 +161,14 @@ from web.brokers import create_brokers_blueprint
 from web.docs import ENDPOINTS
 from web.extensions import get_cache
 from web.feed import create_feed_blueprint
-from web.helpers import audit, current_user_id, plan_limit
+from web.helpers import (
+    WorkspaceAccessError,
+    audit,
+    current_user_id,
+    current_workspace_id,
+    plan_limit,
+    resolve_workspace,
+)
 from web.helpers import paper_prices as _paper_prices
 from web.market import ROUTES as MARKET_ROUTES
 from web.market import create_market_blueprint
@@ -501,6 +508,41 @@ def register_runtime_handlers(app, ctx):
             if path.startswith('/api/'):
                 return (jsonify(error='Login required'), 401)
             return redirect(url_for('login_page', next=path))
+
+    @app.before_request
+    def resolve_workspace_boundary():
+        """Resolve the active workspace and enforce membership/role at the
+        route boundary for every scoped API read/write."""
+        path = request.path
+        if not path.startswith('/api/'):
+            return
+        norm = path.replace('/api/v1/', '/api/', 1) if path.startswith('/api/v1/') else path
+        if norm in {'/api/health', '/api/docs.json', '/api/i18n',
+                    '/api/billing/webhook'} or norm.startswith('/api/docs'):
+            return
+        if request.method in {'GET', 'HEAD', 'OPTIONS', 'TRACE'}:
+            action = 'read'
+        else:
+            write_prefixes = (
+                '/api/watchlist', '/api/portfolio', '/api/alerts',
+                '/api/alert-templates', '/api/screener/presets',
+                '/api/backtests', '/api/fundamental-alerts',
+                '/api/formula-alerts', '/api/strategy-alerts',
+                '/api/oi-alerts', '/api/layouts', '/api/paper-trades',
+                '/api/share', '/api/digests/snapshot', '/api/import',
+            )
+            is_write = norm.startswith(write_prefixes)
+            if not is_write:
+                is_write = bool(re.match(
+                    r'^/api/stocks/[^/]+/backtest/save$', norm))
+            action = 'edit_data' if is_write else 'read'
+        try:
+            ws_ctx = resolve_workspace(ctx.store, current_user_id(), action=action)
+        except WorkspaceAccessError as exc:
+            return exc.response()
+        g.workspace_id = ws_ctx['id']
+        g.workspace_role = ws_ctx['role']
+        g.workspace = ws_ctx['workspace']
 
     @app.before_request
     def csrf_protect():
@@ -1152,7 +1194,7 @@ def register_runtime_handlers(app, ctx):
                 user_ids = set(ctx.store.watchlist_user_ids())
                 user_ids.update(u['id'] for u in ctx.store.users())
                 for uid in user_ids:
-                    watched = ctx.store.watchlist(uid)
+                    watched = ctx.store.watchlist(uid, workspace_id=current_workspace_id())
                     if not watched:
                         continue
                     state = ctx.store.signal_state(uid)
@@ -1818,14 +1860,14 @@ def register_runtime_handlers(app, ctx):
         if rows is None:
             rows = ctx.market.list_all(query=query, sort=sort, order=order, market=market_filter)
             _stocks_cache.set(key, rows)
-        watched = set(ctx.store.watchlist(current_user_id()))
+        watched = set(ctx.store.watchlist(current_user_id(), workspace_id=current_workspace_id()))
         return jsonify([{**trim_payload(row, ctx.STOCK_LIST_FIELDS), 'watched': row['symbol'] in watched, 'atm_iv_pct': (options_data.get(row['symbol']) or {}).get('atm_iv_pct')} for row in rows])
 
     def api_stock(symbol):
         quote = ctx.market.get(symbol)
         if quote is None:
             return (jsonify(error='Unknown symbol'), 404)
-        quote['watched'] = quote['symbol'] in ctx.store.watchlist(current_user_id())
+        quote['watched'] = quote['symbol'] in ctx.store.watchlist(current_user_id(), workspace_id=current_workspace_id())
         quote['atm_iv_pct'] = (options_data.get(quote['symbol']) or {}).get('atm_iv_pct')
         return jsonify(quote)
 
@@ -1911,30 +1953,30 @@ def register_runtime_handlers(app, ctx):
 
     @app.get('/api/watchlist')
     def api_watchlist():
-        return jsonify([ctx.market.get(s) for s in ctx.store.watchlist(current_user_id()) if ctx.market.get(s) is not None])
+        return jsonify([ctx.market.get(s) for s in ctx.store.watchlist(current_user_id(), workspace_id=current_workspace_id()) if ctx.market.get(s) is not None])
 
     @app.post('/api/watchlist')
     def api_watchlist_add():
         symbol = (request.get_json(silent=True) or {}).get('symbol', '')
         if not ctx.market.has(sym := str(symbol).upper()):
             return (jsonify(error='Unknown symbol'), 400)
-        ctx.store.watchlist_add(sym, user_id=current_user_id())
+        ctx.store.watchlist_add(sym, user_id=current_user_id(), workspace_id=current_workspace_id())
         invalidate_screener_digest_cache()
         return (jsonify(symbol=sym, watched=True), 201)
 
     @app.delete('/api/watchlist/<symbol>')
     def api_watchlist_remove(symbol):
-        ctx.store.watchlist_remove(symbol.upper(), user_id=current_user_id())
+        ctx.store.watchlist_remove(symbol.upper(), user_id=current_user_id(), workspace_id=current_workspace_id())
         invalidate_screener_digest_cache()
         return jsonify(symbol=symbol.upper(), watched=False)
 
-    def watchlist_digest_rows(user_id=None, group_id=None):
+    def watchlist_digest_rows(user_id=None, group_id=None, workspace_id=None):
         """One-glance summary of the user's watchlist: live quote, 30d
             forecast, and the nearest active price alert (if any)."""
         uid = current_user_id() if user_id is None else user_id
         evaluate_alerts_now()
         alerts_by_symbol = {}
-        for a in ctx.store.alerts(user_id=uid):
+        for a in ctx.store.alerts(user_id=uid, workspace_id=current_workspace_id()):
             if not a['active']:
                 continue
             q = ctx.market.get(a['symbol'])
@@ -1946,9 +1988,9 @@ def register_runtime_handlers(app, ctx):
             if cur is None or abs(signed) < abs(cur['distance_pct']):
                 alerts_by_symbol[a['symbol']] = cand
         rows = []
-        watched = ctx.store.watchlist(uid)
+        watched = ctx.store.watchlist(uid, workspace_id=current_workspace_id())
         if group_id is not None:
-            grp = ctx.store.group(group_id, uid)
+            grp = ctx.store.group(group_id, uid, workspace_id=current_workspace_id())
             members = set(grp['symbols']) if grp else set()
             watched = [s for s in watched if s in members]
         for sym in watched:
@@ -2002,7 +2044,7 @@ def register_runtime_handlers(app, ctx):
 
     @app.get('/api/watchlist/groups')
     def api_groups():
-        return jsonify(ctx.store.groups(current_user_id()))
+        return jsonify(ctx.store.groups(current_user_id(), workspace_id=current_workspace_id()))
 
     @app.post('/api/watchlist/groups')
     def api_group_create():
@@ -2011,7 +2053,7 @@ def register_runtime_handlers(app, ctx):
         if not name or len(name) > 60:
             return (jsonify(error='name is required (max 60 chars)'), 400)
         uid = current_user_id()
-        if any(g['name'] == name for g in ctx.store.groups(uid)):
+        if any(g['name'] == name for g in ctx.store.groups(uid, workspace_id=current_workspace_id())):
             return (jsonify(error='A group with that name exists'), 400)
         row = ctx.store.create_group(uid, name)
         invalidate_screener_digest_cache()
@@ -2019,7 +2061,7 @@ def register_runtime_handlers(app, ctx):
 
     @app.delete('/api/watchlist/groups/<int:group_id>')
     def api_group_delete(group_id):
-        if ctx.store.group(group_id, current_user_id()) is None:
+        if ctx.store.group(group_id, current_user_id(), workspace_id=current_workspace_id()) is None:
             return (jsonify(error='Unknown group'), 404)
         ctx.store.delete_group(group_id, current_user_id())
         invalidate_screener_digest_cache()
@@ -2029,21 +2071,21 @@ def register_runtime_handlers(app, ctx):
     def api_group_add_member(group_id):
         data = request.get_json(silent=True) or {}
         sym = str(data.get('symbol', '')).upper()
-        if ctx.store.group(group_id, current_user_id()) is None:
+        if ctx.store.group(group_id, current_user_id(), workspace_id=current_workspace_id()) is None:
             return (jsonify(error='Unknown group'), 404)
         if not ctx.market.has(sym):
             return (jsonify(error='Unknown symbol'), 400)
-        ctx.store.group_add_member(group_id, current_user_id(), sym)
+        ctx.store.group_add_member(group_id, current_user_id(), sym, workspace_id=current_workspace_id())
         invalidate_screener_digest_cache()
-        return (jsonify(ctx.store.group(group_id, current_user_id())), 201)
+        return (jsonify(ctx.store.group(group_id, current_user_id(), workspace_id=current_workspace_id())), 201)
 
     @app.delete('/api/watchlist/groups/<int:group_id>/members/<symbol>')
     def api_group_remove_member(group_id, symbol):
-        if ctx.store.group(group_id, current_user_id()) is None:
+        if ctx.store.group(group_id, current_user_id(), workspace_id=current_workspace_id()) is None:
             return (jsonify(error='Unknown group'), 404)
-        ctx.store.group_remove_member(group_id, current_user_id(), symbol.upper())
+        ctx.store.group_remove_member(group_id, current_user_id(), symbol.upper(), workspace_id=current_workspace_id())
         invalidate_screener_digest_cache()
-        return jsonify(ctx.store.group(group_id, current_user_id()))
+        return jsonify(ctx.store.group(group_id, current_user_id(), workspace_id=current_workspace_id()))
 
     @app.post('/api/watchlist/import')
     def api_watchlist_import():
@@ -2052,7 +2094,7 @@ def register_runtime_handlers(app, ctx):
         if not isinstance(csv_text, str) or not csv_text.strip():
             return (jsonify(error='csv text is required'), 400)
         uid = current_user_id()
-        before = set(ctx.store.watchlist(uid))
+        before = set(ctx.store.watchlist(uid, workspace_id=current_workspace_id()))
         added, unknown = (0, [])
         for line in csv_text.splitlines()[:1000]:
             token = line.split(',')[0].strip().strip('"').upper()
@@ -2062,7 +2104,7 @@ def register_runtime_handlers(app, ctx):
                 unknown.append(token)
                 continue
             if token not in before:
-                ctx.store.watchlist_add(token, user_id=uid)
+                ctx.store.watchlist_add(token, user_id=uid, workspace_id=current_workspace_id())
                 before.add(token)
                 added += 1
         if added:
@@ -2077,7 +2119,7 @@ def register_runtime_handlers(app, ctx):
                 group_id = int(group_id)
             except ValueError:
                 return (jsonify(error='group_id must be a number'), 400)
-            if ctx.store.group(group_id, current_user_id()) is None:
+            if ctx.store.group(group_id, current_user_id(), workspace_id=current_workspace_id()) is None:
                 return (jsonify(error='Unknown group'), 404)
         else:
             group_id = None
@@ -2085,7 +2127,7 @@ def register_runtime_handlers(app, ctx):
 
     def portfolio_rows():
         rows = []
-        for h in ctx.store.holdings(current_user_id()):
+        for h in ctx.store.holdings(current_user_id(), workspace_id=current_workspace_id()):
             quote = ctx.market.get(h['symbol'])
             if quote is not None:
                 rows.append((h, quote))
@@ -2121,7 +2163,7 @@ def register_runtime_handlers(app, ctx):
         uid = current_user_id() if user_id is None else user_id
         holdings, by_currency = ([], {})
         conf_wsum, conf_wchange = ({}, {})
-        for h in ctx.store.holdings(uid):
+        for h in ctx.store.holdings(uid, workspace_id=current_workspace_id()):
             quote = ctx.market.get(h['symbol'])
             if quote is None:
                 continue
@@ -2357,7 +2399,7 @@ def register_runtime_handlers(app, ctx):
             return (jsonify(error='qty (number) is required'), 400)
         if qty <= 0 or buy_price <= 0:
             return (jsonify(error='qty and buy_price must be positive'), 400)
-        ctx.store.holding_add(symbol, qty, buy_price, user_id=current_user_id())
+        ctx.store.holding_add(symbol, qty, buy_price, user_id=current_user_id(), workspace_id=current_workspace_id())
         return (jsonify(symbol=symbol, qty=qty, avg_buy_price=buy_price), 201)
 
     def api_holding_remove(symbol):
@@ -2366,7 +2408,7 @@ def register_runtime_handlers(app, ctx):
 
     def enriched_alerts():
         evaluate_alerts_now()
-        return [enrich_alert(a, ctx.market.get(a['symbol'])) for a in ctx.store.alerts(user_id=current_user_id())]
+        return [enrich_alert(a, ctx.market.get(a['symbol'])) for a in ctx.store.alerts(user_id=current_user_id(), workspace_id=current_workspace_id())]
 
     def owned_alert(alert_id):
         alert = ctx.store.alert(alert_id)
@@ -2397,7 +2439,7 @@ def register_runtime_handlers(app, ctx):
             if not 0 < trailing_pct < 90:
                 return (jsonify(error='trailing_pct must be between 0 and 90'), 400)
             current = ctx.market.get(symbol)['price']
-            alert = ctx.store.alert_add(symbol, condition, current, note, user_id=current_user_id(), trailing_pct=trailing_pct, peak_price=current)
+            alert = ctx.store.alert_add(symbol, condition, current, note, user_id=current_user_id(), trailing_pct=trailing_pct, peak_price=current, workspace_id=current_workspace_id())
         else:
             try:
                 target = float(data['target_price'])
@@ -2405,7 +2447,7 @@ def register_runtime_handlers(app, ctx):
                 return (jsonify(error='target_price (number) is required'), 400)
             if target <= 0:
                 return (jsonify(error='target_price must be positive'), 400)
-            alert = ctx.store.alert_add(symbol, condition, target, note, user_id=current_user_id())
+            alert = ctx.store.alert_add(symbol, condition, target, note, user_id=current_user_id(), workspace_id=current_workspace_id())
         audit('alert_created', f'{symbol} {condition}', target=str(alert['id']), after=alert)
         evaluate_alerts_now()
         return (jsonify(enrich_alert(ctx.store.alert(alert['id']), ctx.market.get(symbol))), 201)
@@ -2426,7 +2468,7 @@ def register_runtime_handlers(app, ctx):
                     ctx.store.alert_update_peak(alert_id, _q['price'])
             evaluate_alerts_now()
         else:
-            ctx.store.alert_deactivate(alert_id)
+            ctx.store.alert_deactivate(alert_id, workspace_id=current_workspace_id(), user_id=current_user_id())
         alert = ctx.store.alert(alert_id)
         audit('alert_updated', f"active={data['active']}", target=str(alert_id), after=alert)
         return jsonify(enrich_alert(alert, ctx.market.get(alert['symbol'])))
@@ -2764,6 +2806,22 @@ def register_runtime_handlers(app, ctx):
         payload = data.get('payload') or {}
         if not isinstance(payload, dict):
             return (jsonify(error='payload must be an object'), 400)
+        if kind not in {'ping', 'screener_digest'}:
+            return (jsonify(error='Unknown or unavailable job kind'), 400)
+        if kind == 'screener_digest':
+            if 'out_dir' in payload:
+                return (jsonify(error='Output directory is configured by the server'), 400)
+            market = str(payload.get('market') or 'ALL').upper()
+            if market not in {'ALL', 'US', 'IN'}:
+                return (jsonify(error='market must be ALL, US or IN'), 400)
+            day = payload.get('date')
+            if day is not None:
+                try:
+                    if date.fromisoformat(day).isoformat() != day:
+                        raise ValueError('invalid date')
+                except (TypeError, ValueError):
+                    return (jsonify(error='date must be an ISO date'), 400)
+            payload = {**payload, 'market': market, 'out_dir': app.config.get('SCREENER_DIGEST_OUT_DIR') or os.environ.get('STOCK_DIGEST_DIR', 'backups')}
         try:
             row = job_queue.enqueue(current_user_id(), kind, payload)
         except ValueError as exc:
@@ -3461,7 +3519,7 @@ def register_runtime_handlers(app, ctx):
         uid = current_user_id()
         if tpl['condition'] == 'trailing':
             current = ctx.market.get(symbol)['price']
-            alert = ctx.store.alert_add(symbol, 'trailing', current, tpl['note'], user_id=uid, trailing_pct=tpl['trailing_pct'], peak_price=current)
+            alert = ctx.store.alert_add(symbol, 'trailing', current, tpl['note'], user_id=uid, trailing_pct=tpl['trailing_pct'], peak_price=current, workspace_id=current_workspace_id())
         else:
             try:
                 target = float(data['target_price'])
@@ -3469,7 +3527,7 @@ def register_runtime_handlers(app, ctx):
                 return (jsonify(error='target_price (number) is required for above/below templates'), 400)
             if target <= 0:
                 return (jsonify(error='target_price must be positive'), 400)
-            alert = ctx.store.alert_add(symbol, tpl['condition'], target, tpl['note'], user_id=uid)
+            alert = ctx.store.alert_add(symbol, tpl['condition'], target, tpl['note'], user_id=uid, workspace_id=current_workspace_id())
         evaluate_alerts_now()
         return (jsonify(enrich_alert(ctx.store.alert(alert['id']), ctx.market.get(symbol))), 201)
 
@@ -3541,7 +3599,7 @@ def register_runtime_handlers(app, ctx):
 
     @app.get('/api/screener/presets')
     def api_presets():
-        return jsonify(ctx.store.presets(current_user_id()))
+        return jsonify(ctx.store.presets(current_user_id(), workspace_id=current_workspace_id()))
 
     @app.post('/api/screener/presets')
     def api_preset_save():
@@ -3553,14 +3611,14 @@ def register_runtime_handlers(app, ctx):
         if not isinstance(params, dict):
             return (jsonify(error='params must be an object'), 400)
         clean = {str(k): str(v) for k, v in params.items() if v not in (None, '')}
-        return (jsonify(ctx.store.save_preset(current_user_id(), name, clean)), 201)
+        return (jsonify(ctx.store.save_preset(current_user_id(), name, clean, workspace_id=current_workspace_id())), 201)
 
     @app.delete('/api/screener/presets/<int:preset_id>')
     def api_preset_delete(preset_id):
-        mine = {p['id'] for p in ctx.store.presets(current_user_id())}
+        mine = {p['id'] for p in ctx.store.presets(current_user_id(), workspace_id=current_workspace_id())}
         if preset_id not in mine:
             return (jsonify(error='Unknown preset'), 404)
-        ctx.store.delete_preset(preset_id, current_user_id())
+        ctx.store.delete_preset(preset_id, current_user_id(), workspace_id=current_workspace_id())
         return jsonify(id=preset_id, removed=True)
 
     def _backtest_params(get):
@@ -3875,7 +3933,7 @@ def register_runtime_handlers(app, ctx):
         user = ctx.store.get_user(uid) if uid else None
         if user is not None:
             user = {'id': user['id'], 'username': user['username']}
-        payload = {'app': 'stock-tracker', 'version': 1, 'exported_at': datetime.now().isoformat(timespec='seconds'), 'user': user, 'watchlist': ctx.store.watchlist(uid), 'holdings': ctx.store.holdings(uid), 'alerts': [{k: a[k] for k in ('symbol', 'condition', 'target_price', 'note', 'active')} for a in ctx.store.alerts(user_id=uid)], 'presets': [{'name': p['name'], 'params': p['params']} for p in ctx.store.presets(uid)]}
+        payload = {'app': 'stock-tracker', 'version': 1, 'exported_at': datetime.now().isoformat(timespec='seconds'), 'user': user, 'watchlist': ctx.store.watchlist(uid, workspace_id=current_workspace_id()), 'holdings': ctx.store.holdings(uid, workspace_id=current_workspace_id()), 'alerts': [{k: a[k] for k in ('symbol', 'condition', 'target_price', 'note', 'active')} for a in ctx.store.alerts(user_id=uid, workspace_id=current_workspace_id())], 'presets': [{'name': p['name'], 'params': p['params']} for p in ctx.store.presets(uid, workspace_id=current_workspace_id())]}
         return Response(json.dumps(payload, indent=2), mimetype='application/json', headers={'Content-Disposition': 'attachment; filename="stock-export.json"'})
 
     @app.post('/api/import')
@@ -3894,7 +3952,7 @@ def register_runtime_handlers(app, ctx):
             return (jsonify(error='watchlist must be a list'), 400)
         for sym in watchlist:
             if isinstance(sym, str) and ctx.market.has(sym.upper()):
-                ctx.store.watchlist_add(sym.upper(), user_id=uid)
+                ctx.store.watchlist_add(sym.upper(), user_id=uid, workspace_id=current_workspace_id())
                 counts['watchlist_added'] += 1
             else:
                 counts['skipped'] += 1
@@ -3910,7 +3968,7 @@ def register_runtime_handlers(app, ctx):
                 counts['skipped'] += 1
                 continue
             if ctx.market.has(sym) and qty > 0 and (buy > 0):
-                ctx.store.holding_add(sym, qty, buy, user_id=uid)
+                ctx.store.holding_add(sym, qty, buy, user_id=uid, workspace_id=current_workspace_id())
                 counts['holdings_imported'] += 1
             else:
                 counts['skipped'] += 1
@@ -3926,9 +3984,9 @@ def register_runtime_handlers(app, ctx):
                 counts['skipped'] += 1
                 continue
             if ctx.market.has(sym) and cond in CONDITIONS and (target > 0):
-                created = ctx.store.alert_add(sym, cond, target, str(a.get('note', ''))[:200], user_id=uid)
+                created = ctx.store.alert_add(sym, cond, target, str(a.get('note', ''))[:200], user_id=uid, workspace_id=current_workspace_id())
                 if a.get('active') is False:
-                    ctx.store.alert_deactivate(created['id'])
+                    ctx.store.alert_deactivate(created['id'], workspace_id=current_workspace_id(), user_id=uid)
                 counts['alerts_imported'] += 1
             else:
                 counts['skipped'] += 1
@@ -3939,7 +3997,7 @@ def register_runtime_handlers(app, ctx):
             name = str((p or {}).get('name', '')).strip() if isinstance(p, dict) else ''
             params = p.get('params') if isinstance(p, dict) else None
             if name and len(name) <= 60 and isinstance(params, dict):
-                ctx.store.save_preset(uid, name, {str(k): str(v) for k, v in params.items()})
+                ctx.store.save_preset(uid, name, {str(k): str(v) for k, v in params.items()}, workspace_id=current_workspace_id())
                 counts['presets_imported'] += 1
             else:
                 counts['skipped'] += 1

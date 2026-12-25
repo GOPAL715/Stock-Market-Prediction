@@ -608,6 +608,41 @@ class Store:
                         "WHERE user_id = ? AND workspace_id IS NULL",
                         (int(ws_id), uid))
 
+    @staticmethod
+    def _check_workspace(conn, workspace_id, user_id, action="read"):
+        """Return ``(allowed, ws_id)`` for an explicit workspace scope.
+
+        Legacy callers pass ``workspace_id=None`` and keep their historical
+        user-scoped behaviour. When a workspace is supplied the user must be a
+        member, and writes additionally require the editor role.
+        """
+        if workspace_id is None:
+            return True, None
+        try:
+            ws_id = int(workspace_id)
+        except (TypeError, ValueError):
+            return False, None
+        row = conn.execute(
+            "SELECT role FROM workspace_members "
+            "WHERE workspace_id = ? AND user_id = ?",
+            (ws_id, int(user_id or 0))).fetchone()
+        if row is None:
+            return False, ws_id
+        from workspaces import role_allows
+        return role_allows(row[0], action), ws_id
+
+    def _default_write_workspace(self, conn, user_id):
+        """Personal workspace fallback for new rows written without context."""
+        if user_id is None:
+            return None
+        try:
+            uid = int(user_id)
+        except (TypeError, ValueError):
+            return None
+        if uid < 0:
+            return None
+        return self._personal_workspace_id(conn, uid)
+
     def migrate(self, conn):
         """Apply SCHEMA statements in order exactly once (additive, idempotent).
 
@@ -904,148 +939,330 @@ class Store:
             return cur.rowcount > 0
 
     # -- watchlist -------------------------------------------------------
-    def watchlist(self, user_id=0):
+    def watchlist(self, user_id=0, workspace_id=None):
         with self._connect() as conn:
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "read")
+                if not allowed:
+                    return []
+                return [r["symbol"] for r in conn.execute(
+                    "SELECT symbol FROM watchlist WHERE workspace_id = ? "
+                    "GROUP BY symbol ORDER BY MIN(added_at), symbol", (ws_id,))]
             return [r["symbol"] for r in conn.execute(
                 "SELECT symbol FROM watchlist WHERE user_id = ? "
                 "ORDER BY added_at, symbol", (user_id,))]
 
-    def watchlist_add(self, symbol, user_id=0):
+    def watchlist_add(self, symbol, user_id=0, workspace_id=None):
         with self._connect() as conn:
-            conn.execute(
-                "INSERT OR IGNORE INTO watchlist (user_id, symbol) VALUES (?, ?)",
-                (user_id, symbol))
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "edit_data")
+                if not allowed:
+                    return False
+            else:
+                ws_id = self._default_write_workspace(conn, user_id)
+            if ws_id is not None:
+                exists = conn.execute(
+                    "SELECT 1 FROM watchlist WHERE workspace_id = ? AND symbol = ?",
+                    (ws_id, symbol)).fetchone()
+                if exists:
+                    return True
+                conn.execute(
+                    "INSERT OR IGNORE INTO watchlist (user_id, symbol, workspace_id) "
+                    "VALUES (?, ?, ?)", (user_id, symbol, ws_id))
+            else:
+                conn.execute(
+                    "INSERT OR IGNORE INTO watchlist (user_id, symbol) VALUES (?, ?)",
+                    (user_id, symbol))
+        return True
 
-    def watchlist_remove(self, symbol, user_id=0):
+    def watchlist_remove(self, symbol, user_id=0, workspace_id=None):
         with self._connect() as conn:
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "edit_data")
+                if not allowed:
+                    return False
+                conn.execute(
+                    "DELETE FROM watchlist WHERE workspace_id = ? AND symbol = ?",
+                    (ws_id, symbol))
+                return True
             conn.execute(
                 "DELETE FROM watchlist WHERE user_id = ? AND symbol = ?",
                 (user_id, symbol))
+        return True
 
     # -- portfolio ---------------------------------------------------------
-    def holdings(self, user_id=0):
+    def holdings(self, user_id=0, workspace_id=None):
         with self._connect() as conn:
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "read")
+                if not allowed:
+                    return []
+                rows = [dict(r) for r in conn.execute(
+                    "SELECT symbol, qty, avg_buy_price, bought_at FROM holdings "
+                    "WHERE workspace_id = ? ORDER BY symbol", (ws_id,))]
+                seen, out = set(), []
+                for r in rows:
+                    if r["symbol"] not in seen:
+                        seen.add(r["symbol"])
+                        out.append(r)
+                return out
             return [dict(r) for r in conn.execute(
                 "SELECT symbol, qty, avg_buy_price, bought_at FROM holdings "
                 "WHERE user_id = ? ORDER BY symbol", (user_id,))]
 
-    def holding_add(self, symbol, qty, buy_price, user_id=0):
+    def holding_add(self, symbol, qty, buy_price, user_id=0, workspace_id=None):
         """Insert a holding, or average it into an existing one."""
         with self._connect() as conn:
-            row = conn.execute(
-                "SELECT qty, avg_buy_price FROM holdings "
-                "WHERE user_id = ? AND symbol = ?", (user_id, symbol)).fetchone()
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "edit_data")
+                if not allowed:
+                    return False
+                row = conn.execute(
+                    "SELECT qty, avg_buy_price FROM holdings "
+                    "WHERE workspace_id = ? AND symbol = ? LIMIT 1",
+                    (ws_id, symbol)).fetchone()
+            else:
+                ws_id = self._default_write_workspace(conn, user_id)
+                if ws_id is not None:
+                    row = conn.execute(
+                        "SELECT qty, avg_buy_price FROM holdings "
+                        "WHERE workspace_id = ? AND symbol = ? LIMIT 1",
+                        (ws_id, symbol)).fetchone()
+                else:
+                    row = conn.execute(
+                        "SELECT qty, avg_buy_price FROM holdings "
+                        "WHERE user_id = ? AND symbol = ?", (user_id, symbol)).fetchone()
             if row is None:
                 conn.execute(
-                    "INSERT INTO holdings (user_id, symbol, qty, avg_buy_price, bought_at) "
-                    "VALUES (?, ?, ?, ?, ?)",
-                    (user_id, symbol, qty, buy_price, date.today().isoformat()))
+                    "INSERT INTO holdings (user_id, symbol, qty, avg_buy_price, "
+                    "bought_at, workspace_id) VALUES (?, ?, ?, ?, ?, ?)",
+                    (user_id, symbol, qty, buy_price, date.today().isoformat(), ws_id))
             else:
                 total_qty = row["qty"] + qty
                 avg = (row["qty"] * row["avg_buy_price"] + qty * buy_price) / total_qty
-                conn.execute(
-                    "UPDATE holdings SET qty = ?, avg_buy_price = ?, "
-                    "updated_at = CURRENT_TIMESTAMP WHERE user_id = ? AND symbol = ?",
-                    (total_qty, round(avg, 4), user_id, symbol))
+                if ws_id is not None:
+                    conn.execute(
+                        "UPDATE holdings SET qty = ?, avg_buy_price = ?, "
+                        "updated_at = CURRENT_TIMESTAMP "
+                        "WHERE workspace_id = ? AND symbol = ?",
+                        (total_qty, round(avg, 4), ws_id, symbol))
+                else:
+                    conn.execute(
+                        "UPDATE holdings SET qty = ?, avg_buy_price = ?, "
+                        "updated_at = CURRENT_TIMESTAMP WHERE user_id = ? AND symbol = ?",
+                        (total_qty, round(avg, 4), user_id, symbol))
+        return True
 
-    def holding_remove(self, symbol, user_id=0):
+    def holding_remove(self, symbol, user_id=0, workspace_id=None):
         with self._connect() as conn:
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "edit_data")
+                if not allowed:
+                    return False
+                conn.execute(
+                    "DELETE FROM holdings WHERE workspace_id = ? AND symbol = ?",
+                    (ws_id, symbol))
+                return True
             conn.execute(
                 "DELETE FROM holdings WHERE user_id = ? AND symbol = ?",
                 (user_id, symbol))
+        return True
 
     # -- alerts ------------------------------------------------------------
     _ALERT_COLS = ("id, symbol, condition, target_price, note, user_id, "
                    "trailing_pct, peak_price, active, "
-                   "triggered_at, triggered_price, created_at")
+                   "triggered_at, triggered_price, created_at, workspace_id")
 
-    def alerts(self, active_only=False, user_id=None):
+    def alerts(self, active_only=False, user_id=None, workspace_id=None):
         clauses, params = [], []
         if active_only:
             clauses.append("active = 1")
-        if user_id is not None:
-            clauses.append("user_id = ?")
-            params.append(user_id)
         sql = f"SELECT {self._ALERT_COLS} FROM alerts"
-        if clauses:
-            sql += " WHERE " + " AND ".join(clauses)
-        sql += " ORDER BY active DESC, created_at DESC, id DESC"
         with self._connect() as conn:
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "read")
+                if not allowed:
+                    return []
+                clauses.append("workspace_id = ?")
+                params.append(ws_id)
+            elif user_id is not None:
+                clauses.append("user_id = ?")
+                params.append(user_id)
+            if clauses:
+                sql += " WHERE " + " AND ".join(clauses)
+            sql += " ORDER BY active DESC, created_at DESC, id DESC"
             rows = [dict(r) for r in conn.execute(sql, params)]
         for r in rows:
             r["active"] = bool(r["active"])
         return rows
 
     def alert_add(self, symbol, condition, target_price, note="", user_id=0,
-                  trailing_pct=None, peak_price=None):
+                  trailing_pct=None, peak_price=None, workspace_id=None):
         with self._connect() as conn:
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "edit_data")
+                if not allowed:
+                    return None
+            else:
+                ws_id = self._default_write_workspace(conn, user_id)
             cur = conn.execute(
                 "INSERT INTO alerts (symbol, condition, target_price, note, user_id, "
-                "trailing_pct, peak_price) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "trailing_pct, peak_price, workspace_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (symbol, condition, target_price, note, user_id,
-                 trailing_pct, peak_price))
+                 trailing_pct, peak_price, ws_id))
             alert_id = cur.lastrowid
         return self.alert(alert_id)
 
-    def alert_update_peak(self, alert_id, peak_price):
+    def alert_update_peak(self, alert_id, peak_price, workspace_id=None, user_id=None):
         with self._connect() as conn:
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "edit_data")
+                if not allowed:
+                    return False
+                conn.execute(
+                    "UPDATE alerts SET peak_price = ? "
+                    "WHERE id = ? AND workspace_id = ?",
+                    (peak_price, alert_id, ws_id))
+                return True
             conn.execute(
                 "UPDATE alerts SET peak_price = ? WHERE id = ?",
                 (peak_price, alert_id))
+        return True
 
-    def alert(self, alert_id):
+    def alert(self, alert_id, workspace_id=None, user_id=None):
         with self._connect() as conn:
-            row = conn.execute(
-                f"SELECT {self._ALERT_COLS} FROM alerts WHERE id = ?",
-                (alert_id,)).fetchone()
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "read")
+                if not allowed:
+                    return None
+                row = conn.execute(
+                    f"SELECT {self._ALERT_COLS} FROM alerts "
+                    "WHERE id = ? AND workspace_id = ?",
+                    (alert_id, ws_id)).fetchone()
+            else:
+                row = conn.execute(
+                    f"SELECT {self._ALERT_COLS} FROM alerts WHERE id = ?",
+                    (alert_id,)).fetchone()
         if row is None:
             return None
         out = dict(row)
         out["active"] = bool(out["active"])
         return out
 
-    def alert_remove(self, alert_id):
+    def alert_remove(self, alert_id, workspace_id=None, user_id=None):
         with self._connect() as conn:
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "edit_data")
+                if not allowed:
+                    return False
+                conn.execute(
+                    "DELETE FROM alerts WHERE id = ? AND workspace_id = ?",
+                    (alert_id, ws_id))
+                return True
             conn.execute("DELETE FROM alerts WHERE id = ?", (alert_id,))
+        return True
 
-    def alert_mark_triggered(self, alert_id, price):
+    def alert_mark_triggered(self, alert_id, price, workspace_id=None, user_id=None):
         with self._connect() as conn:
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "edit_data")
+                if not allowed:
+                    return False
+                conn.execute(
+                    "UPDATE alerts SET active = 0, triggered_at = CURRENT_TIMESTAMP, "
+                    "triggered_price = ? WHERE id = ? AND workspace_id = ?",
+                    (price, alert_id, ws_id))
+                return True
             conn.execute(
                 "UPDATE alerts SET active = 0, triggered_at = CURRENT_TIMESTAMP, "
                 "triggered_price = ? WHERE id = ?", (price, alert_id))
+        return True
 
-    def alert_deactivate(self, alert_id):
+    def alert_deactivate(self, alert_id, workspace_id=None, user_id=None):
         with self._connect() as conn:
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "edit_data")
+                if not allowed:
+                    return False
+                conn.execute(
+                    "UPDATE alerts SET active = 0 "
+                    "WHERE id = ? AND workspace_id = ?", (alert_id, ws_id))
+                return True
             conn.execute("UPDATE alerts SET active = 0 WHERE id = ?", (alert_id,))
+        return True
 
     # -- prediction log -----------------------------------------------------
-    def log_predictions(self, rows):
-        rows = [{**r, "user_id": r.get("user_id", 0),
-                 "relative_change_pct": r.get("relative_change_pct"),
-                 "relative_signal": r.get("relative_signal")} for r in rows]
+    def log_predictions(self, rows, workspace_id=None):
         with self._connect() as conn:
-            conn.executemany(
-                "INSERT OR IGNORE INTO prediction_log "
-                "(symbol, as_of_date, horizon_days, base_price, predicted_price, "
-                "signal, confidence, source, user_id, relative_change_pct, "
-                "relative_signal) VALUES "
-                "(:symbol, :as_of_date, :horizon_days, :base_price, "
-                ":predicted_price, :signal, :confidence, :source, :user_id, "
-                ":relative_change_pct, :relative_signal)", rows)
+            scoped_rows = []
+            for r in rows:
+                row = {**r, "user_id": r.get("user_id", 0),
+                       "relative_change_pct": r.get("relative_change_pct"),
+                       "relative_signal": r.get("relative_signal")}
+                ws_id = row.get("workspace_id")
+                if ws_id is None:
+                    ws_id = workspace_id
+                if ws_id is not None:
+                    allowed, ws_id = self._check_workspace(
+                        conn, ws_id, row["user_id"], "edit_data")
+                    if not allowed:
+                        continue
+                else:
+                    uid = row["user_id"]
+                    if uid not in (0, -1):
+                        ws_id = self._default_write_workspace(conn, uid)
+                row["workspace_id"] = ws_id
+                scoped_rows.append(row)
+            if scoped_rows:
+                conn.executemany(
+                    "INSERT OR IGNORE INTO prediction_log "
+                    "(symbol, as_of_date, horizon_days, base_price, predicted_price, "
+                    "signal, confidence, source, user_id, relative_change_pct, "
+                    "relative_signal, workspace_id) VALUES "
+                    "(:symbol, :as_of_date, :horizon_days, :base_price, "
+                    ":predicted_price, :signal, :confidence, :source, :user_id, "
+                    ":relative_change_pct, :relative_signal, :workspace_id)",
+                    scoped_rows)
 
-    def prediction_log(self, user_id=None):
-        """Rows visible to a user: own live rows plus legacy(0)/system(-1).
-        user_id=None returns every row (internal/admin use)."""
+    def prediction_log(self, user_id=None, workspace_id=None):
+        """Rows visible to a user/workspace.
+
+        Legacy user callers see their own live rows plus shared legacy(0) and
+        system(-1) rows. Workspace callers see the workspace's rows plus the
+        same shared system rows. Both None returns every row.
+        """
         sql = ("SELECT symbol, as_of_date, horizon_days, base_price, "
                "predicted_price, signal, confidence, source, user_id, "
                "relative_change_pct, relative_signal "
                "FROM prediction_log")
         params = ()
-        if user_id is not None:
-            sql += " WHERE user_id IN (?, 0, -1)"
-            params = (user_id,)
-        sql += " ORDER BY as_of_date, symbol, horizon_days"
         with self._connect() as conn:
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "read")
+                if not allowed:
+                    return []
+                sql += (" WHERE (workspace_id = ? OR "
+                        "(workspace_id IS NULL AND user_id IN (0, -1)))")
+                params = (ws_id,)
+            elif user_id is not None:
+                sql += " WHERE user_id IN (?, 0, -1)"
+                params = (user_id,)
+            sql += " ORDER BY as_of_date, symbol, horizon_days"
             return [dict(r) for r in conn.execute(sql, params)]
 
     def clear_backfill(self):
@@ -1054,41 +1271,79 @@ class Store:
         with self._connect() as conn:
             conn.execute("DELETE FROM prediction_log WHERE source = 'backfill'")
 
-    def prediction_log_count(self, user_id=None):
+    def prediction_log_count(self, user_id=None, workspace_id=None):
         sql = "SELECT COUNT(*) FROM prediction_log"
         params = ()
-        if user_id is not None:
-            sql += " WHERE user_id IN (?, 0, -1)"
-            params = (user_id,)
         with self._connect() as conn:
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "read")
+                if not allowed:
+                    return 0
+                sql += (" WHERE (workspace_id = ? OR "
+                        "(workspace_id IS NULL AND user_id IN (0, -1)))")
+                params = (ws_id,)
+            elif user_id is not None:
+                sql += " WHERE user_id IN (?, 0, -1)"
+                params = (user_id,)
             return conn.execute(sql, params).fetchone()[0]
 
     # -- digest snapshots -----------------------------------------------------
-    def save_digest_snapshot(self, user_id, horizon_days, payload):
+    def save_digest_snapshot(self, user_id, horizon_days, payload,
+                             workspace_id=None):
         with self._connect() as conn:
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "edit_data")
+                if not allowed:
+                    return None
+            else:
+                ws_id = self._default_write_workspace(conn, user_id)
             cur = conn.execute(
-                "INSERT INTO digest_snapshots (user_id, horizon_days, payload) "
-                "VALUES (?, ?, ?)", (user_id, horizon_days, json.dumps(payload)))
+                "INSERT INTO digest_snapshots "
+                "(user_id, horizon_days, payload, workspace_id) "
+                "VALUES (?, ?, ?, ?)",
+                (user_id, horizon_days, json.dumps(payload), ws_id))
             snap_id = cur.lastrowid
         return self.digest_snapshot(snap_id)
 
-    def digest_snapshot(self, snap_id):
+    def digest_snapshot(self, snap_id, workspace_id=None, user_id=None):
         with self._connect() as conn:
-            row = conn.execute(
-                "SELECT id, user_id, horizon_days, payload, created_at "
-                "FROM digest_snapshots WHERE id = ?", (snap_id,)).fetchone()
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "read")
+                if not allowed:
+                    return None
+                row = conn.execute(
+                    "SELECT id, user_id, horizon_days, payload, created_at "
+                    "FROM digest_snapshots WHERE id = ? AND workspace_id = ?",
+                    (snap_id, ws_id)).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT id, user_id, horizon_days, payload, created_at "
+                    "FROM digest_snapshots WHERE id = ?", (snap_id,)).fetchone()
         if row is None:
             return None
         out = dict(row)
         out["payload"] = json.loads(out["payload"])
         return out
 
-    def digest_snapshots(self, user_id, limit=10):
+    def digest_snapshots(self, user_id, limit=10, workspace_id=None):
         with self._connect() as conn:
-            rows = [dict(r) for r in conn.execute(
-                "SELECT id, user_id, horizon_days, payload, created_at "
-                "FROM digest_snapshots WHERE user_id = ? ORDER BY id DESC LIMIT ?",
-                (user_id, limit))]
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "read")
+                if not allowed:
+                    return []
+                rows = [dict(r) for r in conn.execute(
+                    "SELECT id, user_id, horizon_days, payload, created_at "
+                    "FROM digest_snapshots WHERE workspace_id = ? "
+                    "ORDER BY id DESC LIMIT ?", (ws_id, limit))]
+            else:
+                rows = [dict(r) for r in conn.execute(
+                    "SELECT id, user_id, horizon_days, payload, created_at "
+                    "FROM digest_snapshots WHERE user_id = ? "
+                    "ORDER BY id DESC LIMIT ?", (user_id, limit))]
         for r in rows:
             r["payload"] = json.loads(r["payload"])
         return rows
@@ -1146,28 +1401,84 @@ class Store:
                 "WHERE user_id = ? AND read_at IS NULL", (user_id,))
 
     # -- screener presets -------------------------------------------------------
-    def presets(self, user_id):
+    def presets(self, user_id, workspace_id=None):
         with self._connect() as conn:
-            rows = [dict(r) for r in conn.execute(
-                "SELECT id, name, params, created_at FROM screener_presets "
-                "WHERE user_id = ? ORDER BY name", (user_id,))]
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "read")
+                if not allowed:
+                    return []
+                rows = [dict(r) for r in conn.execute(
+                    "SELECT id, name, params, created_at FROM screener_presets "
+                    "WHERE workspace_id = ? ORDER BY name", (ws_id,))]
+            else:
+                rows = [dict(r) for r in conn.execute(
+                    "SELECT id, name, params, created_at FROM screener_presets "
+                    "WHERE user_id = ? ORDER BY name", (user_id,))]
         for r in rows:
             r["params"] = json.loads(r["params"])
         return rows
 
-    def save_preset(self, user_id, name, params):
+    def save_preset(self, user_id, name, params, workspace_id=None):
+        payload = json.dumps(params)
         with self._connect() as conn:
-            conn.execute(
-                "INSERT INTO screener_presets (user_id, name, params) VALUES (?, ?, ?) "
-                "ON CONFLICT(user_id, name) DO UPDATE SET params = excluded.params",
-                (user_id, name, json.dumps(params)))
-        return [p for p in self.presets(user_id) if p["name"] == name][0]
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "edit_data")
+                if not allowed:
+                    return None
+                existing = conn.execute(
+                    "SELECT id FROM screener_presets "
+                    "WHERE workspace_id = ? AND name = ?", (ws_id, name)).fetchone()
+                if existing:
+                    conn.execute(
+                        "UPDATE screener_presets SET params = ? WHERE id = ?",
+                        (payload, existing[0]))
+                else:
+                    conn.execute(
+                        "INSERT INTO screener_presets "
+                        "(user_id, name, params, workspace_id) VALUES (?, ?, ?, ?)",
+                        (user_id, name, payload, ws_id))
+            else:
+                ws_id = self._default_write_workspace(conn, user_id)
+                if ws_id is not None:
+                    existing = conn.execute(
+                        "SELECT id FROM screener_presets "
+                        "WHERE workspace_id = ? AND name = ?",
+                        (ws_id, name)).fetchone()
+                    if existing:
+                        conn.execute(
+                            "UPDATE screener_presets SET params = ? WHERE id = ?",
+                            (payload, existing[0]))
+                    else:
+                        conn.execute(
+                            "INSERT INTO screener_presets "
+                            "(user_id, name, params, workspace_id) VALUES (?, ?, ?, ?)",
+                            (user_id, name, payload, ws_id))
+                else:
+                    conn.execute(
+                        "INSERT INTO screener_presets (user_id, name, params) "
+                        "VALUES (?, ?, ?) ON CONFLICT(user_id, name) DO UPDATE "
+                        "SET params = excluded.params",
+                        (user_id, name, payload))
+        rows = self.presets(user_id, workspace_id=workspace_id)
+        return next((p for p in rows if p["name"] == name), None)
 
-    def delete_preset(self, preset_id, user_id):
+    def delete_preset(self, preset_id, user_id, workspace_id=None):
         with self._connect() as conn:
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "edit_data")
+                if not allowed:
+                    return False
+                conn.execute(
+                    "DELETE FROM screener_presets WHERE id = ? AND workspace_id = ?",
+                    (preset_id, ws_id))
+                return True
             conn.execute(
                 "DELETE FROM screener_presets WHERE id = ? AND user_id = ?",
                 (preset_id, user_id))
+        return True
 
     # -- API keys ---------------------------------------------------------------
     def create_api_key(self, user_id, name, key_hash, prefix):
@@ -1426,19 +1737,36 @@ class Store:
                 (kid,))
 
     # -- watchlist groups ---------------------------------------------------------
-    def create_group(self, user_id, name):
+    def create_group(self, user_id, name, workspace_id=None):
         with self._connect() as conn:
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "edit_data")
+                if not allowed:
+                    return None
+            else:
+                ws_id = self._default_write_workspace(conn, user_id)
             cur = conn.execute(
-                "INSERT INTO watchlist_groups (user_id, name) VALUES (?, ?)",
-                (user_id, name))
+                "INSERT INTO watchlist_groups (user_id, name, workspace_id) "
+                "VALUES (?, ?, ?)", (user_id, name, ws_id))
             gid = cur.lastrowid
-        return self.group(gid, user_id)
+        return self.group(gid, user_id, workspace_id=workspace_id)
 
-    def group(self, group_id, user_id):
+    def group(self, group_id, user_id, workspace_id=None):
         with self._connect() as conn:
-            row = conn.execute(
-                "SELECT id, name, created_at FROM watchlist_groups "
-                "WHERE id = ? AND user_id = ?", (group_id, user_id)).fetchone()
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "read")
+                if not allowed:
+                    return None
+                row = conn.execute(
+                    "SELECT id, name, created_at FROM watchlist_groups "
+                    "WHERE id = ? AND workspace_id = ?",
+                    (group_id, ws_id)).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT id, name, created_at FROM watchlist_groups "
+                    "WHERE id = ? AND user_id = ?", (group_id, user_id)).fetchone()
             if row is None:
                 return None
             symbols = [r[0] for r in conn.execute(
@@ -1446,18 +1774,36 @@ class Store:
                 "ORDER BY symbol", (group_id,))]
         return {**dict(row), "symbols": symbols}
 
-    def groups(self, user_id):
+    def groups(self, user_id, workspace_id=None):
         with self._connect() as conn:
-            ids = [r[0] for r in conn.execute(
-                "SELECT id FROM watchlist_groups WHERE user_id = ? ORDER BY name",
-                (user_id,))]
-        return [self.group(gid, user_id) for gid in ids]
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "read")
+                if not allowed:
+                    return []
+                ids = [r[0] for r in conn.execute(
+                    "SELECT id FROM watchlist_groups WHERE workspace_id = ? "
+                    "ORDER BY name", (ws_id,))]
+            else:
+                ids = [r[0] for r in conn.execute(
+                    "SELECT id FROM watchlist_groups WHERE user_id = ? ORDER BY name",
+                    (user_id,))]
+        return [self.group(gid, user_id, workspace_id=workspace_id) for gid in ids]
 
-    def group_add_member(self, group_id, user_id, symbol):
+    def group_add_member(self, group_id, user_id, symbol, workspace_id=None):
         with self._connect() as conn:
-            exists = conn.execute(
-                "SELECT 1 FROM watchlist_groups WHERE id = ? AND user_id = ?",
-                (group_id, user_id)).fetchone()
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "edit_data")
+                if not allowed:
+                    return False
+                exists = conn.execute(
+                    "SELECT 1 FROM watchlist_groups "
+                    "WHERE id = ? AND workspace_id = ?", (group_id, ws_id)).fetchone()
+            else:
+                exists = conn.execute(
+                    "SELECT 1 FROM watchlist_groups WHERE id = ? AND user_id = ?",
+                    (group_id, user_id)).fetchone()
             if not exists:
                 return False
             conn.execute(
@@ -1465,15 +1811,40 @@ class Store:
                 "VALUES (?, ?)", (group_id, symbol))
         return True
 
-    def group_remove_member(self, group_id, user_id, symbol):
+    def group_remove_member(self, group_id, user_id, symbol, workspace_id=None):
         with self._connect() as conn:
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "edit_data")
+                if not allowed:
+                    return False
+                conn.execute(
+                    "DELETE FROM watchlist_group_members WHERE group_id = ? "
+                    "AND symbol = ? AND group_id IN "
+                    "(SELECT id FROM watchlist_groups WHERE workspace_id = ?)",
+                    (group_id, symbol, ws_id))
+                return True
             conn.execute(
                 "DELETE FROM watchlist_group_members WHERE group_id = ? AND symbol = ? "
                 "AND group_id IN (SELECT id FROM watchlist_groups WHERE user_id = ?)",
                 (group_id, symbol, user_id))
+        return True
 
-    def delete_group(self, group_id, user_id):
+    def delete_group(self, group_id, user_id, workspace_id=None):
         with self._connect() as conn:
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "edit_data")
+                if not allowed:
+                    return False
+                conn.execute(
+                    "DELETE FROM watchlist_group_members WHERE group_id = ? AND "
+                    "group_id IN (SELECT id FROM watchlist_groups "
+                    "WHERE workspace_id = ?)", (group_id, ws_id))
+                conn.execute(
+                    "DELETE FROM watchlist_groups WHERE id = ? AND workspace_id = ?",
+                    (group_id, ws_id))
+                return True
             conn.execute(
                 "DELETE FROM watchlist_group_members WHERE group_id = ? AND "
                 "group_id IN (SELECT id FROM watchlist_groups WHERE user_id = ?)",
@@ -1481,20 +1852,67 @@ class Store:
             conn.execute(
                 "DELETE FROM watchlist_groups WHERE id = ? AND user_id = ?",
                 (group_id, user_id))
+        return True
 
     # -- signal state (for flip alerts) -----------------------------------------
-    def signal_state(self, user_id):
+    def signal_state(self, user_id, workspace_id=None):
         with self._connect() as conn:
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "read")
+                if not allowed:
+                    return {}
+                return {r["symbol"]: r["signal"] for r in conn.execute(
+                    "SELECT symbol, signal FROM signal_state "
+                    "WHERE workspace_id = ?", (ws_id,))}
             return {r["symbol"]: r["signal"] for r in conn.execute(
                 "SELECT symbol, signal FROM signal_state WHERE user_id = ?",
                 (user_id,))}
 
-    def set_signal_state(self, user_id, symbol, signal):
+    def set_signal_state(self, user_id, symbol, signal, workspace_id=None):
         with self._connect() as conn:
-            conn.execute(
-                "INSERT INTO signal_state (user_id, symbol, signal) VALUES (?, ?, ?) "
-                "ON CONFLICT(user_id, symbol) DO UPDATE SET signal = excluded.signal, "
-                "updated_at = CURRENT_TIMESTAMP", (user_id, symbol, signal))
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "edit_data")
+                if not allowed:
+                    return False
+                exists = conn.execute(
+                    "SELECT 1 FROM signal_state "
+                    "WHERE workspace_id = ? AND symbol = ?", (ws_id, symbol)).fetchone()
+                if exists:
+                    conn.execute(
+                        "UPDATE signal_state SET signal = ?, "
+                        "updated_at = CURRENT_TIMESTAMP "
+                        "WHERE workspace_id = ? AND symbol = ?",
+                        (signal, ws_id, symbol))
+                else:
+                    conn.execute(
+                        "INSERT INTO signal_state "
+                        "(user_id, symbol, signal, workspace_id) VALUES (?, ?, ?, ?)",
+                        (user_id, symbol, signal, ws_id))
+                return True
+            ws_id = self._default_write_workspace(conn, user_id)
+            if ws_id is not None:
+                exists = conn.execute(
+                    "SELECT 1 FROM signal_state "
+                    "WHERE user_id = ? AND symbol = ?", (user_id, symbol)).fetchone()
+                if exists:
+                    conn.execute(
+                        "UPDATE signal_state SET signal = ?, workspace_id = ?, "
+                        "updated_at = CURRENT_TIMESTAMP "
+                        "WHERE user_id = ? AND symbol = ?",
+                        (signal, ws_id, user_id, symbol))
+                else:
+                    conn.execute(
+                        "INSERT INTO signal_state "
+                        "(user_id, symbol, signal, workspace_id) VALUES (?, ?, ?, ?)",
+                        (user_id, symbol, signal, ws_id))
+            else:
+                conn.execute(
+                    "INSERT INTO signal_state (user_id, symbol, signal) VALUES (?, ?, ?) "
+                    "ON CONFLICT(user_id, symbol) DO UPDATE SET signal = excluded.signal, "
+                    "updated_at = CURRENT_TIMESTAMP", (user_id, symbol, signal))
+        return True
 
     def watchlist_user_ids(self):
         with self._connect() as conn:
@@ -1779,79 +2197,260 @@ class Store:
         return [self._webhook_row(r) for r in rows]
 
     # -- alert templates ---------------------------------------------------------
-    def templates(self, user_id):
+    def templates(self, user_id, workspace_id=None):
         with self._connect() as conn:
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "read")
+                if not allowed:
+                    return []
+                return [dict(r) for r in conn.execute(
+                    "SELECT id, name, condition, trailing_pct, note, created_at "
+                    "FROM alert_templates WHERE workspace_id = ? ORDER BY name",
+                    (ws_id,))]
             return [dict(r) for r in conn.execute(
                 "SELECT id, name, condition, trailing_pct, note, created_at "
                 "FROM alert_templates WHERE user_id = ? ORDER BY name", (user_id,))]
 
-    def template(self, tpl_id, user_id):
+    def template(self, tpl_id, user_id, workspace_id=None):
         with self._connect() as conn:
-            row = conn.execute(
-                "SELECT id, name, condition, trailing_pct, note, created_at "
-                "FROM alert_templates WHERE id = ? AND user_id = ?",
-                (tpl_id, user_id)).fetchone()
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "read")
+                if not allowed:
+                    return None
+                row = conn.execute(
+                    "SELECT id, name, condition, trailing_pct, note, created_at "
+                    "FROM alert_templates WHERE id = ? AND workspace_id = ?",
+                    (tpl_id, ws_id)).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT id, name, condition, trailing_pct, note, created_at "
+                    "FROM alert_templates WHERE id = ? AND user_id = ?",
+                    (tpl_id, user_id)).fetchone()
         return dict(row) if row else None
 
-    def save_template(self, user_id, name, condition, trailing_pct=None, note=""):
+    def save_template(self, user_id, name, condition, trailing_pct=None, note="",
+                      workspace_id=None):
         with self._connect() as conn:
-            conn.execute(
-                "INSERT INTO alert_templates (user_id, name, condition, trailing_pct, note) "
-                "VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id, name) DO UPDATE SET "
-                "condition = excluded.condition, trailing_pct = excluded.trailing_pct, "
-                "note = excluded.note",
-                (user_id, name, condition, trailing_pct, note))
-        return [t for t in self.templates(user_id) if t["name"] == name][0]
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "edit_data")
+                if not allowed:
+                    return None
+                existing = conn.execute(
+                    "SELECT id FROM alert_templates "
+                    "WHERE workspace_id = ? AND name = ?", (ws_id, name)).fetchone()
+                if existing:
+                    conn.execute(
+                        "UPDATE alert_templates SET condition = ?, trailing_pct = ?, "
+                        "note = ? WHERE id = ?",
+                        (condition, trailing_pct, note, existing[0]))
+                else:
+                    conn.execute(
+                        "INSERT INTO alert_templates "
+                        "(user_id, name, condition, trailing_pct, note, workspace_id) "
+                        "VALUES (?, ?, ?, ?, ?, ?)",
+                        (user_id, name, condition, trailing_pct, note, ws_id))
+            else:
+                ws_id = self._default_write_workspace(conn, user_id)
+                if ws_id is not None:
+                    existing = conn.execute(
+                        "SELECT id FROM alert_templates "
+                        "WHERE workspace_id = ? AND name = ?",
+                        (ws_id, name)).fetchone()
+                    if existing:
+                        conn.execute(
+                            "UPDATE alert_templates SET condition = ?, trailing_pct = ?, "
+                            "note = ? WHERE id = ?",
+                            (condition, trailing_pct, note, existing[0]))
+                    else:
+                        conn.execute(
+                            "INSERT INTO alert_templates "
+                            "(user_id, name, condition, trailing_pct, note, workspace_id) "
+                            "VALUES (?, ?, ?, ?, ?, ?)",
+                            (user_id, name, condition, trailing_pct, note, ws_id))
+                else:
+                    conn.execute(
+                        "INSERT INTO alert_templates "
+                        "(user_id, name, condition, trailing_pct, note) "
+                        "VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id, name) "
+                        "DO UPDATE SET condition = excluded.condition, "
+                        "trailing_pct = excluded.trailing_pct, note = excluded.note",
+                        (user_id, name, condition, trailing_pct, note))
+        rows = self.templates(user_id, workspace_id=workspace_id)
+        return next((t for t in rows if t["name"] == name), None)
 
-    def delete_template(self, tpl_id, user_id):
+    def delete_template(self, tpl_id, user_id, workspace_id=None):
         with self._connect() as conn:
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "edit_data")
+                if not allowed:
+                    return False
+                conn.execute(
+                    "DELETE FROM alert_templates "
+                    "WHERE id = ? AND workspace_id = ?", (tpl_id, ws_id))
+                return True
             conn.execute(
                 "DELETE FROM alert_templates WHERE id = ? AND user_id = ?",
                 (tpl_id, user_id))
+        return True
 
     # -- analyst-target crossing state ------------------------------------------
-    def target_state(self, user_id, symbol):
+    def target_state(self, user_id, symbol, workspace_id=None):
         with self._connect() as conn:
-            row = conn.execute(
-                "SELECT above_target FROM analyst_target_state "
-                "WHERE user_id = ? AND symbol = ?", (user_id, symbol)).fetchone()
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "read")
+                if not allowed:
+                    return None
+                row = conn.execute(
+                    "SELECT above_target FROM analyst_target_state "
+                    "WHERE workspace_id = ? AND symbol = ?",
+                    (ws_id, symbol)).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT above_target FROM analyst_target_state "
+                    "WHERE user_id = ? AND symbol = ?", (user_id, symbol)).fetchone()
         return (bool(row[0]) if row else None)
 
-    def set_target_state(self, user_id, symbol, above):
+    def set_target_state(self, user_id, symbol, above, workspace_id=None):
         with self._connect() as conn:
-            conn.execute(
-                "INSERT INTO analyst_target_state (user_id, symbol, above_target) "
-                "VALUES (?, ?, ?) ON CONFLICT(user_id, symbol) DO UPDATE SET "
-                "above_target = excluded.above_target, "
-                "updated_at = CURRENT_TIMESTAMP",
-                (user_id, symbol, 1 if above else 0))
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "edit_data")
+                if not allowed:
+                    return False
+                ws_row = conn.execute(
+                    "SELECT 1 FROM analyst_target_state "
+                    "WHERE workspace_id = ? AND symbol = ?",
+                    (ws_id, symbol)).fetchone()
+                if ws_row:
+                    conn.execute(
+                        "UPDATE analyst_target_state SET above_target = ?, "
+                        "updated_at = CURRENT_TIMESTAMP "
+                        "WHERE workspace_id = ? AND symbol = ?",
+                        (1 if above else 0, ws_id, symbol))
+                else:
+                    conn.execute(
+                        "INSERT INTO analyst_target_state "
+                        "(user_id, symbol, above_target, workspace_id) "
+                        "VALUES (?, ?, ?, ?)",
+                        (user_id, symbol, 1 if above else 0, ws_id))
+                return True
+            ws_id = self._default_write_workspace(conn, user_id)
+            if ws_id is not None:
+                exists = conn.execute(
+                    "SELECT 1 FROM analyst_target_state "
+                    "WHERE user_id = ? AND symbol = ?",
+                    (user_id, symbol)).fetchone()
+                if exists:
+                    conn.execute(
+                        "UPDATE analyst_target_state SET above_target = ?, "
+                        "workspace_id = ?, updated_at = CURRENT_TIMESTAMP "
+                        "WHERE user_id = ? AND symbol = ?",
+                        (1 if above else 0, ws_id, user_id, symbol))
+                else:
+                    conn.execute(
+                        "INSERT INTO analyst_target_state "
+                        "(user_id, symbol, above_target, workspace_id) "
+                        "VALUES (?, ?, ?, ?)",
+                        (user_id, symbol, 1 if above else 0, ws_id))
+            else:
+                conn.execute(
+                    "INSERT INTO analyst_target_state (user_id, symbol, above_target) "
+                    "VALUES (?, ?, ?) ON CONFLICT(user_id, symbol) DO UPDATE SET "
+                    "above_target = excluded.above_target, "
+                    "updated_at = CURRENT_TIMESTAMP",
+                    (user_id, symbol, 1 if above else 0))
+        return True
 
     # -- prediction-shift state ---------------------------------------------------
-    def pred_state(self, user_id):
+    def pred_state(self, user_id, workspace_id=None):
         with self._connect() as conn:
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "read")
+                if not allowed:
+                    return {}
+                return {r["symbol"]: r["change_pct"] for r in conn.execute(
+                    "SELECT symbol, change_pct FROM prediction_state "
+                    "WHERE workspace_id = ?", (ws_id,))}
             return {r["symbol"]: r["change_pct"] for r in conn.execute(
                 "SELECT symbol, change_pct FROM prediction_state WHERE user_id = ?",
                 (user_id,))}
 
-    def set_pred_state(self, user_id, symbol, change_pct):
+    def set_pred_state(self, user_id, symbol, change_pct, workspace_id=None):
         with self._connect() as conn:
-            conn.execute(
-                "INSERT INTO prediction_state (user_id, symbol, change_pct) "
-                "VALUES (?, ?, ?) ON CONFLICT(user_id, symbol) DO UPDATE SET "
-                "change_pct = excluded.change_pct, "
-                "updated_at = CURRENT_TIMESTAMP",
-                (user_id, symbol, change_pct))
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "edit_data")
+                if not allowed:
+                    return False
+                exists = conn.execute(
+                    "SELECT 1 FROM prediction_state "
+                    "WHERE workspace_id = ? AND symbol = ?", (ws_id, symbol)).fetchone()
+                if exists:
+                    conn.execute(
+                        "UPDATE prediction_state SET change_pct = ?, "
+                        "updated_at = CURRENT_TIMESTAMP "
+                        "WHERE workspace_id = ? AND symbol = ?",
+                        (change_pct, ws_id, symbol))
+                else:
+                    conn.execute(
+                        "INSERT INTO prediction_state "
+                        "(user_id, symbol, change_pct, workspace_id) "
+                        "VALUES (?, ?, ?, ?)",
+                        (user_id, symbol, change_pct, ws_id))
+                return True
+            ws_id = self._default_write_workspace(conn, user_id)
+            if ws_id is not None:
+                exists = conn.execute(
+                    "SELECT 1 FROM prediction_state "
+                    "WHERE user_id = ? AND symbol = ?", (user_id, symbol)).fetchone()
+                if exists:
+                    conn.execute(
+                        "UPDATE prediction_state SET change_pct = ?, "
+                        "workspace_id = ?, updated_at = CURRENT_TIMESTAMP "
+                        "WHERE user_id = ? AND symbol = ?",
+                        (change_pct, ws_id, user_id, symbol))
+                else:
+                    conn.execute(
+                        "INSERT INTO prediction_state "
+                        "(user_id, symbol, change_pct, workspace_id) "
+                        "VALUES (?, ?, ?, ?)",
+                        (user_id, symbol, change_pct, ws_id))
+            else:
+                conn.execute(
+                    "INSERT INTO prediction_state (user_id, symbol, change_pct) "
+                    "VALUES (?, ?, ?) ON CONFLICT(user_id, symbol) DO UPDATE SET "
+                    "change_pct = excluded.change_pct, "
+                    "updated_at = CURRENT_TIMESTAMP",
+                    (user_id, symbol, change_pct))
+        return True
 
     # -- fundamental-value alerts ---------------------------------------------------
-    def fund_alerts(self, user_id, active_only=False):
-        sql = ("SELECT id, symbol, metric, threshold, direction, active, "
-               "last_value, triggered_at, created_at FROM fundamental_alerts "
-               "WHERE user_id = ?")
-        if active_only:
-            sql += " AND active = 1"
-        sql += " ORDER BY id DESC"
+    def fund_alerts(self, user_id, active_only=False, workspace_id=None):
         with self._connect() as conn:
-            rows = [dict(r) for r in conn.execute(sql, (user_id,))]
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "read")
+                if not allowed:
+                    return []
+                sql = ("SELECT id, symbol, metric, threshold, direction, active, "
+                       "last_value, triggered_at, created_at FROM fundamental_alerts "
+                       "WHERE workspace_id = ?")
+                params = (ws_id,)
+            else:
+                sql = ("SELECT id, symbol, metric, threshold, direction, active, "
+                       "last_value, triggered_at, created_at FROM fundamental_alerts "
+                       "WHERE user_id = ?")
+                params = (user_id,)
+            if active_only:
+                sql += " AND active = 1"
+            sql += " ORDER BY id DESC"
+            rows = [dict(r) for r in conn.execute(sql, params)]
         for r in rows:
             r["active"] = bool(r["active"])
         return rows
@@ -1863,12 +2462,23 @@ class Store:
                 "last_value FROM fundamental_alerts WHERE active = 1 ORDER BY id")]
         return rows
 
-    def fund_alert(self, fid):
+    def fund_alert(self, fid, workspace_id=None, user_id=None):
         with self._connect() as conn:
-            row = conn.execute(
-                "SELECT id, user_id, symbol, metric, threshold, direction, active, "
-                "last_value, triggered_at, created_at FROM fundamental_alerts "
-                "WHERE id = ?", (fid,)).fetchone()
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "read")
+                if not allowed:
+                    return None
+                row = conn.execute(
+                    "SELECT id, user_id, symbol, metric, threshold, direction, active, "
+                    "last_value, triggered_at, created_at, workspace_id "
+                    "FROM fundamental_alerts WHERE id = ? AND workspace_id = ?",
+                    (fid, ws_id)).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT id, user_id, symbol, metric, threshold, direction, active, "
+                    "last_value, triggered_at, created_at, workspace_id "
+                    "FROM fundamental_alerts WHERE id = ?", (fid,)).fetchone()
         if row is None:
             return None
         out = dict(row)
@@ -1876,43 +2486,81 @@ class Store:
         return out
 
     def create_fund_alert(self, user_id, symbol, metric, threshold, direction,
-                          last_value=None):
+                          last_value=None, workspace_id=None):
         with self._connect() as conn:
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "edit_data")
+                if not allowed:
+                    return None
+            else:
+                ws_id = self._default_write_workspace(conn, user_id)
             cur = conn.execute(
                 "INSERT INTO fundamental_alerts "
-                "(user_id, symbol, metric, threshold, direction, last_value) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                (user_id, symbol, metric, threshold, direction, last_value))
+                "(user_id, symbol, metric, threshold, direction, last_value, "
+                "workspace_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (user_id, symbol, metric, threshold, direction, last_value, ws_id))
             fid = cur.lastrowid
         return self.fund_alert(fid)
 
-    def fund_alert_update(self, fid, last_value, triggered=False):
+    def fund_alert_update(self, fid, last_value, triggered=False,
+                          workspace_id=None, user_id=None):
         with self._connect() as conn:
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "edit_data")
+                if not allowed:
+                    return False
+                scope_sql, scope_val = " AND workspace_id = ?", (ws_id,)
+            else:
+                scope_sql, scope_val = "", ()
             if triggered:
                 conn.execute(
                     "UPDATE fundamental_alerts SET last_value = ?, active = 0, "
-                    "triggered_at = CURRENT_TIMESTAMP WHERE id = ?",
-                    (last_value, fid))
+                    "triggered_at = CURRENT_TIMESTAMP WHERE id = ?" + scope_sql,
+                    (last_value, fid, *scope_val))
             else:
                 conn.execute(
-                    "UPDATE fundamental_alerts SET last_value = ? WHERE id = ?",
-                    (last_value, fid))
+                    "UPDATE fundamental_alerts SET last_value = ? "
+                    "WHERE id = ?" + scope_sql,
+                    (last_value, fid, *scope_val))
+        return True
 
-    def delete_fund_alert(self, fid, user_id):
+    def delete_fund_alert(self, fid, user_id, workspace_id=None):
         with self._connect() as conn:
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "edit_data")
+                if not allowed:
+                    return False
+                conn.execute(
+                    "DELETE FROM fundamental_alerts "
+                    "WHERE id = ? AND workspace_id = ?", (fid, ws_id))
+                return True
             conn.execute(
                 "DELETE FROM fundamental_alerts WHERE id = ? AND user_id = ?",
                 (fid, user_id))
+        return True
 
     # -- formula alerts -------------------------------------------------------
-    def formula_alerts(self, user_id, active_only=False):
-        sql = ("SELECT id, symbol, formula, active, last_value, triggered_at, "
-               "created_at FROM formula_alerts WHERE user_id = ?")
-        if active_only:
-            sql += " AND active = 1"
-        sql += " ORDER BY id DESC"
+    def formula_alerts(self, user_id, active_only=False, workspace_id=None):
         with self._connect() as conn:
-            rows = [dict(r) for r in conn.execute(sql, (user_id,))]
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "read")
+                if not allowed:
+                    return []
+                sql = ("SELECT id, symbol, formula, active, last_value, triggered_at, "
+                       "created_at FROM formula_alerts WHERE workspace_id = ?")
+                params = (ws_id,)
+            else:
+                sql = ("SELECT id, symbol, formula, active, last_value, triggered_at, "
+                       "created_at FROM formula_alerts WHERE user_id = ?")
+                params = (user_id,)
+            if active_only:
+                sql += " AND active = 1"
+            sql += " ORDER BY id DESC"
+            rows = [dict(r) for r in conn.execute(sql, params)]
         for r in rows:
             r["active"] = bool(r["active"])
         return rows
@@ -1923,55 +2571,105 @@ class Store:
                 "SELECT id, user_id, symbol, formula, last_value "
                 "FROM formula_alerts WHERE active = 1 ORDER BY id")]
 
-    def formula_alert(self, fid):
+    def formula_alert(self, fid, workspace_id=None, user_id=None):
         with self._connect() as conn:
-            row = conn.execute(
-                "SELECT id, user_id, symbol, formula, active, last_value, "
-                "triggered_at, created_at FROM formula_alerts WHERE id = ?",
-                (fid,)).fetchone()
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "read")
+                if not allowed:
+                    return None
+                row = conn.execute(
+                    "SELECT id, user_id, symbol, formula, active, last_value, "
+                    "triggered_at, created_at, workspace_id FROM formula_alerts "
+                    "WHERE id = ? AND workspace_id = ?", (fid, ws_id)).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT id, user_id, symbol, formula, active, last_value, "
+                    "triggered_at, created_at, workspace_id FROM formula_alerts "
+                    "WHERE id = ?", (fid,)).fetchone()
         if row is None:
             return None
         out = dict(row)
         out["active"] = bool(out["active"])
         return out
 
-    def create_formula_alert(self, user_id, symbol, formula, last_value=None):
+    def create_formula_alert(self, user_id, symbol, formula, last_value=None,
+                             workspace_id=None):
         with self._connect() as conn:
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "edit_data")
+                if not allowed:
+                    return None
+            else:
+                ws_id = self._default_write_workspace(conn, user_id)
             cur = conn.execute(
-                "INSERT INTO formula_alerts (user_id, symbol, formula, last_value) "
-                "VALUES (?, ?, ?, ?)",
-                (user_id, symbol, formula, last_value))
+                "INSERT INTO formula_alerts "
+                "(user_id, symbol, formula, last_value, workspace_id) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (user_id, symbol, formula, last_value, ws_id))
             fid = cur.lastrowid
         return self.formula_alert(fid)
 
-    def formula_alert_update(self, fid, last_value, triggered=False):
+    def formula_alert_update(self, fid, last_value, triggered=False,
+                             workspace_id=None, user_id=None):
         with self._connect() as conn:
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "edit_data")
+                if not allowed:
+                    return False
+                scope_sql, scope_val = " AND workspace_id = ?", (ws_id,)
+            else:
+                scope_sql, scope_val = "", ()
             if triggered:
                 conn.execute(
                     "UPDATE formula_alerts SET last_value = ?, active = 0, "
-                    "triggered_at = CURRENT_TIMESTAMP WHERE id = ?",
-                    (last_value, fid))
+                    "triggered_at = CURRENT_TIMESTAMP WHERE id = ?" + scope_sql,
+                    (last_value, fid, *scope_val))
             else:
                 conn.execute(
-                    "UPDATE formula_alerts SET last_value = ? WHERE id = ?",
-                    (last_value, fid))
+                    "UPDATE formula_alerts SET last_value = ? WHERE id = ?" + scope_sql,
+                    (last_value, fid, *scope_val))
+        return True
 
-    def delete_formula_alert(self, fid, user_id):
+    def delete_formula_alert(self, fid, user_id, workspace_id=None):
         with self._connect() as conn:
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "edit_data")
+                if not allowed:
+                    return False
+                conn.execute(
+                    "DELETE FROM formula_alerts "
+                    "WHERE id = ? AND workspace_id = ?", (fid, ws_id))
+                return True
             conn.execute(
                 "DELETE FROM formula_alerts WHERE id = ? AND user_id = ?",
                 (fid, user_id))
+        return True
 
     # -- strategy alerts (custom-DSL signal alerts) -----------------------------
-    def strategy_alerts(self, user_id, active_only=False):
-        sql = ("SELECT id, symbol, entry_expr, exit_expr, active, last_signal, "
-               "last_trade_date, triggered_at, created_at FROM strategy_alerts "
-               "WHERE user_id = ?")
-        if active_only:
-            sql += " AND active = 1"
-        sql += " ORDER BY id DESC"
+    def strategy_alerts(self, user_id, active_only=False, workspace_id=None):
         with self._connect() as conn:
-            rows = [dict(r) for r in conn.execute(sql, (user_id,))]
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "read")
+                if not allowed:
+                    return []
+                sql = ("SELECT id, symbol, entry_expr, exit_expr, active, last_signal, "
+                       "last_trade_date, triggered_at, created_at FROM strategy_alerts "
+                       "WHERE workspace_id = ?")
+                params = (ws_id,)
+            else:
+                sql = ("SELECT id, symbol, entry_expr, exit_expr, active, last_signal, "
+                       "last_trade_date, triggered_at, created_at FROM strategy_alerts "
+                       "WHERE user_id = ?")
+                params = (user_id,)
+            if active_only:
+                sql += " AND active = 1"
+            sql += " ORDER BY id DESC"
+            rows = [dict(r) for r in conn.execute(sql, params)]
         for r in rows:
             r["active"] = bool(r["active"])
         return rows
@@ -1982,12 +2680,23 @@ class Store:
                 "SELECT id, user_id, symbol, entry_expr, exit_expr, last_signal, "
                 "last_trade_date FROM strategy_alerts WHERE active = 1 ORDER BY id")]
 
-    def strategy_alert(self, sid):
+    def strategy_alert(self, sid, workspace_id=None, user_id=None):
         with self._connect() as conn:
-            row = conn.execute(
-                "SELECT id, user_id, symbol, entry_expr, exit_expr, active, "
-                "last_signal, last_trade_date, triggered_at, created_at "
-                "FROM strategy_alerts WHERE id = ?", (sid,)).fetchone()
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "read")
+                if not allowed:
+                    return None
+                row = conn.execute(
+                    "SELECT id, user_id, symbol, entry_expr, exit_expr, active, "
+                    "last_signal, last_trade_date, triggered_at, created_at, "
+                    "workspace_id FROM strategy_alerts "
+                    "WHERE id = ? AND workspace_id = ?", (sid, ws_id)).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT id, user_id, symbol, entry_expr, exit_expr, active, "
+                    "last_signal, last_trade_date, triggered_at, created_at, "
+                    "workspace_id FROM strategy_alerts WHERE id = ?", (sid,)).fetchone()
         if row is None:
             return None
         out = dict(row)
@@ -1995,19 +2704,27 @@ class Store:
         return out
 
     def create_strategy_alert(self, user_id, symbol, entry_expr, exit_expr="",
-                              last_signal=None, last_trade_date=None):
+                              last_signal=None, last_trade_date=None,
+                              workspace_id=None):
         with self._connect() as conn:
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "edit_data")
+                if not allowed:
+                    return None
+            else:
+                ws_id = self._default_write_workspace(conn, user_id)
             cur = conn.execute(
                 "INSERT INTO strategy_alerts "
-                "(user_id, symbol, entry_expr, exit_expr, last_signal, last_trade_date) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
+                "(user_id, symbol, entry_expr, exit_expr, last_signal, "
+                "last_trade_date, workspace_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (user_id, symbol, entry_expr, exit_expr or "",
-                 last_signal, last_trade_date))
+                 last_signal, last_trade_date, ws_id))
             sid = cur.lastrowid
         return self.strategy_alert(sid)
 
     def strategy_alert_update(self, sid, last_signal=None, last_trade_date=None,
-                              triggered=False):
+                              triggered=False, workspace_id=None, user_id=None):
         sets, vals = [], []
         if last_signal is not None:
             sets.append("last_signal = ?"); vals.append(last_signal)
@@ -2016,28 +2733,59 @@ class Store:
         if triggered:
             sets.append("triggered_at = CURRENT_TIMESTAMP")
         if not sets:
-            return
-        vals.append(sid)
+            return False
         with self._connect() as conn:
+            scope_sql = ""
+            where_vals = [sid]
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "edit_data")
+                if not allowed:
+                    return False
+                scope_sql = " AND workspace_id = ?"
+                where_vals.append(ws_id)
             conn.execute(
-                f"UPDATE strategy_alerts SET {', '.join(sets)} WHERE id = ?", vals)
+                f"UPDATE strategy_alerts SET {', '.join(sets)} "
+                f"WHERE id = ?{scope_sql}", vals + where_vals)
+        return True
 
-    def delete_strategy_alert(self, sid, user_id):
+    def delete_strategy_alert(self, sid, user_id, workspace_id=None):
         with self._connect() as conn:
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "edit_data")
+                if not allowed:
+                    return False
+                conn.execute(
+                    "DELETE FROM strategy_alerts "
+                    "WHERE id = ? AND workspace_id = ?", (sid, ws_id))
+                return True
             conn.execute(
                 "DELETE FROM strategy_alerts WHERE id = ? AND user_id = ?",
                 (sid, user_id))
+        return True
 
     # -- OI-change alerts ---------------------------------------------------------
-    def oi_alerts(self, user_id, active_only=False):
-        sql = ("SELECT id, symbol, strike, kind, threshold_pct, direction, "
-               "active, last_batch, triggered_at, created_at FROM oi_alerts "
-               "WHERE user_id = ?")
-        if active_only:
-            sql += " AND active = 1"
-        sql += " ORDER BY id DESC"
+    def oi_alerts(self, user_id, active_only=False, workspace_id=None):
         with self._connect() as conn:
-            rows = [dict(r) for r in conn.execute(sql, (user_id,))]
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "read")
+                if not allowed:
+                    return []
+                sql = ("SELECT id, symbol, strike, kind, threshold_pct, direction, "
+                       "active, last_batch, triggered_at, created_at FROM oi_alerts "
+                       "WHERE workspace_id = ?")
+                params = (ws_id,)
+            else:
+                sql = ("SELECT id, symbol, strike, kind, threshold_pct, direction, "
+                       "active, last_batch, triggered_at, created_at FROM oi_alerts "
+                       "WHERE user_id = ?")
+                params = (user_id,)
+            if active_only:
+                sql += " AND active = 1"
+            sql += " ORDER BY id DESC"
+            rows = [dict(r) for r in conn.execute(sql, params)]
         for r in rows:
             r["active"] = bool(r["active"])
         return rows
@@ -2047,12 +2795,23 @@ class Store:
             return [r[0] for r in conn.execute(
                 "SELECT DISTINCT user_id FROM oi_alerts WHERE active = 1")]
 
-    def oi_alert(self, oid):
+    def oi_alert(self, oid, workspace_id=None, user_id=None):
         with self._connect() as conn:
-            row = conn.execute(
-                "SELECT id, user_id, symbol, strike, kind, threshold_pct, "
-                "direction, active, last_batch, triggered_at, created_at "
-                "FROM oi_alerts WHERE id = ?", (oid,)).fetchone()
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "read")
+                if not allowed:
+                    return None
+                row = conn.execute(
+                    "SELECT id, user_id, symbol, strike, kind, threshold_pct, "
+                    "direction, active, last_batch, triggered_at, created_at, "
+                    "workspace_id FROM oi_alerts "
+                    "WHERE id = ? AND workspace_id = ?", (oid, ws_id)).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT id, user_id, symbol, strike, kind, threshold_pct, "
+                    "direction, active, last_batch, triggered_at, created_at, "
+                    "workspace_id FROM oi_alerts WHERE id = ?", (oid,)).fetchone()
         if row is None:
             return None
         out = dict(row)
@@ -2060,32 +2819,62 @@ class Store:
         return out
 
     def create_oi_alert(self, user_id, symbol, strike, kind, threshold_pct,
-                        direction, last_batch=None):
+                        direction, last_batch=None, workspace_id=None):
         with self._connect() as conn:
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "edit_data")
+                if not allowed:
+                    return None
+            else:
+                ws_id = self._default_write_workspace(conn, user_id)
             cur = conn.execute(
                 "INSERT INTO oi_alerts "
-                "(user_id, symbol, strike, kind, threshold_pct, direction, last_batch) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (user_id, symbol, strike, kind, threshold_pct, direction, last_batch))
+                "(user_id, symbol, strike, kind, threshold_pct, direction, "
+                "last_batch, workspace_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (user_id, symbol, strike, kind, threshold_pct, direction,
+                 last_batch, ws_id))
             oid = cur.lastrowid
         return self.oi_alert(oid)
 
-    def oi_alert_update(self, oid, last_batch=None, triggered=False):
+    def oi_alert_update(self, oid, last_batch=None, triggered=False,
+                        workspace_id=None, user_id=None):
         sets, vals = [], []
         if last_batch is not None:
             sets.append("last_batch = ?"); vals.append(last_batch)
         if triggered:
             sets.append("triggered_at = CURRENT_TIMESTAMP")
         if not sets:
-            return
-        vals.append(oid)
+            return False
         with self._connect() as conn:
-            conn.execute(f"UPDATE oi_alerts SET {', '.join(sets)} WHERE id = ?", vals)
+            scope_sql = ""
+            where_vals = [oid]
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "edit_data")
+                if not allowed:
+                    return False
+                scope_sql = " AND workspace_id = ?"
+                where_vals.append(ws_id)
+            conn.execute(
+                f"UPDATE oi_alerts SET {', '.join(sets)} WHERE id = ?{scope_sql}",
+                vals + where_vals)
+        return True
 
-    def delete_oi_alert(self, oid, user_id):
+    def delete_oi_alert(self, oid, user_id, workspace_id=None):
         with self._connect() as conn:
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "edit_data")
+                if not allowed:
+                    return False
+                conn.execute(
+                    "DELETE FROM oi_alerts WHERE id = ? AND workspace_id = ?",
+                    (oid, ws_id))
+                return True
             conn.execute("DELETE FROM oi_alerts WHERE id = ? AND user_id = ?",
                          (oid, user_id))
+        return True
 
     # -- BYOK broker credentials (encrypted secrets) -----------------------------
     def save_broker_cred(self, user_id, provider, api_key_enc, token_enc,
@@ -2180,20 +2969,37 @@ class Store:
             conn.execute(f"UPDATE jobs SET {', '.join(sets)} WHERE id = ?", vals)
 
     # -- saved chart layouts -----------------------------------------------------
-    def save_layout(self, user_id, name, params):
+    def save_layout(self, user_id, name, params, workspace_id=None):
         with self._connect() as conn:
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "edit_data")
+                if not allowed:
+                    return None
+            else:
+                ws_id = self._default_write_workspace(conn, user_id)
             cur = conn.execute(
-                "INSERT INTO saved_layouts (user_id, name, params_json) "
-                "VALUES (?, ?, ?)",
-                (user_id, name, json.dumps(params or {})))
+                "INSERT INTO saved_layouts (user_id, name, params_json, workspace_id) "
+                "VALUES (?, ?, ?, ?)",
+                (user_id, name, json.dumps(params or {}), ws_id))
             lid = cur.lastrowid
         return self.layout(lid)
 
-    def layout(self, lid):
+    def layout(self, lid, workspace_id=None, user_id=None):
         with self._connect() as conn:
-            row = conn.execute(
-                "SELECT id, user_id, name, params_json, created_at "
-                "FROM saved_layouts WHERE id = ?", (lid,)).fetchone()
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "read")
+                if not allowed:
+                    return None
+                row = conn.execute(
+                    "SELECT id, user_id, name, params_json, created_at, workspace_id "
+                    "FROM saved_layouts WHERE id = ? AND workspace_id = ?",
+                    (lid, ws_id)).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT id, user_id, name, params_json, created_at, workspace_id "
+                    "FROM saved_layouts WHERE id = ?", (lid,)).fetchone()
         if row is None:
             return None
         out = dict(row)
@@ -2203,29 +3009,57 @@ class Store:
             out["params"] = {}
         return out
 
-    def layouts(self, user_id):
+    def layouts(self, user_id, workspace_id=None):
         with self._connect() as conn:
-            ids = [r[0] for r in conn.execute(
-                "SELECT id FROM saved_layouts WHERE user_id = ? ORDER BY id DESC",
-                (user_id,))]
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "read")
+                if not allowed:
+                    return []
+                ids = [r[0] for r in conn.execute(
+                    "SELECT id FROM saved_layouts WHERE workspace_id = ? "
+                    "ORDER BY id DESC", (ws_id,))]
+            else:
+                ids = [r[0] for r in conn.execute(
+                    "SELECT id FROM saved_layouts WHERE user_id = ? ORDER BY id DESC",
+                    (user_id,))]
         return [self.layout(i) for i in ids]
 
-    def delete_layout(self, lid, user_id):
+    def delete_layout(self, lid, user_id, workspace_id=None):
         with self._connect() as conn:
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "edit_data")
+                if not allowed:
+                    return False
+                conn.execute(
+                    "DELETE FROM saved_layouts WHERE id = ? AND workspace_id = ?",
+                    (lid, ws_id))
+                return True
             conn.execute(
                 "DELETE FROM saved_layouts WHERE id = ? AND user_id = ?",
                 (lid, user_id))
+        return True
 
     # -- saved backtests ---------------------------------------------------------
-    def save_backtest(self, user_id, symbol, fast, slow, fee, result, strategy="sma"):
+    def save_backtest(self, user_id, symbol, fast, slow, fee, result,
+                      strategy="sma", workspace_id=None):
         with self._connect() as conn:
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "edit_data")
+                if not allowed:
+                    return None
+            else:
+                ws_id = self._default_write_workspace(conn, user_id)
             cur = conn.execute(
                 "INSERT INTO saved_backtests (user_id, symbol, fast, slow, fee, "
                 "final_value, total_return_pct, buyhold_return_pct, "
                 "max_drawdown_pct, n_trades, strategy, closed_trades, "
                 "win_rate_pct, avg_win_pct, avg_loss_pct, sharpe_ratio, "
-                "sortino_ratio, cagr_pct, exposure_pct, max_dd_duration_bars) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "sortino_ratio, cagr_pct, exposure_pct, max_dd_duration_bars, "
+                "workspace_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (user_id, symbol, fast, slow, fee, result.get("final_value"),
                  result.get("total_return_pct"), result.get("buyhold_return_pct"),
                  result.get("max_drawdown_pct"), result.get("n_trades"), strategy,
@@ -2233,28 +3067,55 @@ class Store:
                  result.get("avg_win_pct"), result.get("avg_loss_pct"),
                  result.get("sharpe_ratio"), result.get("sortino_ratio"),
                  result.get("cagr_pct"), result.get("exposure_pct"),
-                 result.get("max_dd_duration_bars")))
+                 result.get("max_dd_duration_bars"), ws_id))
             bid = cur.lastrowid
         return self.backtest(bid, user_id)
 
-    def backtest(self, bid, user_id):
+    def backtest(self, bid, user_id, workspace_id=None):
         with self._connect() as conn:
-            row = conn.execute(
-                "SELECT * FROM saved_backtests WHERE id = ? AND user_id = ?",
-                (bid, user_id)).fetchone()
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "read")
+                if not allowed:
+                    return None
+                row = conn.execute(
+                    "SELECT * FROM saved_backtests "
+                    "WHERE id = ? AND workspace_id = ?", (bid, ws_id)).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT * FROM saved_backtests WHERE id = ? AND user_id = ?",
+                    (bid, user_id)).fetchone()
         return dict(row) if row else None
 
-    def backtests(self, user_id):
+    def backtests(self, user_id, workspace_id=None):
         with self._connect() as conn:
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "read")
+                if not allowed:
+                    return []
+                return [dict(r) for r in conn.execute(
+                    "SELECT * FROM saved_backtests WHERE workspace_id = ? "
+                    "ORDER BY id DESC", (ws_id,))]
             return [dict(r) for r in conn.execute(
                 "SELECT * FROM saved_backtests WHERE user_id = ? ORDER BY id DESC",
                 (user_id,))]
 
-    def delete_backtest(self, bid, user_id):
+    def delete_backtest(self, bid, user_id, workspace_id=None):
         with self._connect() as conn:
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "edit_data")
+                if not allowed:
+                    return False
+                conn.execute(
+                    "DELETE FROM saved_backtests WHERE id = ? AND workspace_id = ?",
+                    (bid, ws_id))
+                return True
             conn.execute(
                 "DELETE FROM saved_backtests WHERE id = ? AND user_id = ?",
                 (bid, user_id))
+        return True
 
     def prune_logs(self, prediction_days=400, audit_days=365):
         """Delete aged live prediction rows and audit rows (backfill rows
@@ -2276,31 +3137,69 @@ class Store:
         return {"predictions_pruned": pred_deleted, "audit_pruned": audit_deleted}
 
     # -- paper trades ---------------------------------------------------------------
-    def paper_trade_add(self, user_id, symbol, side, qty, price, source="manual", note=""):
+    def paper_trade_add(self, user_id, symbol, side, qty, price, source="manual",
+                        note="", workspace_id=None):
         with self._connect() as conn:
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "edit_data")
+                if not allowed:
+                    return None
+            else:
+                ws_id = self._default_write_workspace(conn, user_id)
             cur = conn.execute(
-                "INSERT INTO paper_trades (user_id, symbol, side, qty, price, source, note) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (user_id, symbol.upper(), side, float(qty), float(price), source, note or ""))
+                "INSERT INTO paper_trades (user_id, symbol, side, qty, price, "
+                "source, note, workspace_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (user_id, symbol.upper(), side, float(qty), float(price), source,
+                 note or "", ws_id))
             tid = cur.lastrowid
         return self.paper_trade(tid, user_id)
 
-    def paper_trade(self, tid, user_id):
+    def paper_trade(self, tid, user_id, workspace_id=None):
         with self._connect() as conn:
-            row = conn.execute(
-                "SELECT * FROM paper_trades WHERE id = ? AND user_id = ?",
-                (tid, user_id)).fetchone()
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "read")
+                if not allowed:
+                    return None
+                row = conn.execute(
+                    "SELECT * FROM paper_trades "
+                    "WHERE id = ? AND workspace_id = ?", (tid, ws_id)).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT * FROM paper_trades WHERE id = ? AND user_id = ?",
+                    (tid, user_id)).fetchone()
         return dict(row) if row else None
 
-    def paper_trades(self, user_id):
+    def paper_trades(self, user_id, workspace_id=None):
         with self._connect() as conn:
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "read")
+                if not allowed:
+                    return []
+                return [dict(r) for r in conn.execute(
+                    "SELECT * FROM paper_trades WHERE workspace_id = ? ORDER BY id",
+                    (ws_id,))]
             return [dict(r) for r in conn.execute(
-                "SELECT * FROM paper_trades WHERE user_id = ? ORDER BY id", (user_id,))]
+                "SELECT * FROM paper_trades WHERE user_id = ? ORDER BY id",
+                (user_id,))]
 
-    def paper_trade_delete(self, tid, user_id):
+    def paper_trade_delete(self, tid, user_id, workspace_id=None):
         with self._connect() as conn:
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "edit_data")
+                if not allowed:
+                    return False
+                conn.execute(
+                    "DELETE FROM paper_trades WHERE id = ? AND workspace_id = ?",
+                    (tid, ws_id))
+                return True
             conn.execute(
-                "DELETE FROM paper_trades WHERE id = ? AND user_id = ?", (tid, user_id))
+                "DELETE FROM paper_trades WHERE id = ? AND user_id = ?",
+                (tid, user_id))
+        return True
 
     # -- push subscriptions -------------------------------------------------------
     def save_subscription(self, user_id, endpoint, p256dh, auth):
@@ -2325,25 +3224,47 @@ class Store:
                 "DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?",
                 (user_id, endpoint))
 
-    def alert_reactivate(self, alert_id):
+    def alert_reactivate(self, alert_id, workspace_id=None, user_id=None):
         with self._connect() as conn:
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "edit_data")
+                if not allowed:
+                    return False
+                conn.execute(
+                    "UPDATE alerts SET active = 1, triggered_at = NULL, "
+                    "triggered_price = NULL WHERE id = ? AND workspace_id = ?",
+                    (alert_id, ws_id))
+                return True
             conn.execute(
                 "UPDATE alerts SET active = 1, triggered_at = NULL, "
                 "triggered_price = NULL WHERE id = ?", (alert_id,))
+        return True
 
-    def create_share_link(self, token_id, user_id, kind, payload, expires_at):
+    def create_share_link(self, token_id, user_id, kind, payload, expires_at,
+                          workspace_id=None):
         with self._connect() as conn:
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "create_share")
+                if not allowed:
+                    return False
+            else:
+                ws_id = self._default_write_workspace(conn, user_id)
             conn.execute(
-                "INSERT INTO share_links (token_id, user_id, kind, payload_json, expires_at) "
-                "VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO share_links "
+                "(token_id, user_id, kind, payload_json, expires_at, workspace_id) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
                 (token_id, int(user_id or 0), str(kind or "snapshot"),
-                 json.dumps(payload), str(expires_at)),
+                 json.dumps(payload), str(expires_at), ws_id),
             )
+        return True
 
     def get_share_link(self, token_id):
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT token_id, kind, payload_json, expires_at, revoked, created_at "
+                "SELECT token_id, kind, payload_json, expires_at, revoked, "
+                "created_at, workspace_id "
                 "FROM share_links WHERE token_id = ?", (token_id,)
             ).fetchone()
         if not row:
@@ -2355,20 +3276,45 @@ class Store:
             "expires_at": row[3],
             "revoked": bool(row[4]),
             "created_at": row[5],
+            "workspace_id": row[6],
         }
 
-    def list_share_links(self, user_id, limit=50):
+    def list_share_links(self, user_id, limit=50, workspace_id=None):
         with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT token_id, kind, expires_at, revoked, created_at FROM share_links "
-                "WHERE user_id = ? ORDER BY created_at DESC LIMIT ?",
-                (int(user_id or 0), int(limit)),
-            ).fetchall()
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "read")
+                if not allowed:
+                    return []
+                rows = conn.execute(
+                    "SELECT token_id, kind, expires_at, revoked, created_at "
+                    "FROM share_links WHERE workspace_id = ? "
+                    "ORDER BY created_at DESC LIMIT ?",
+                    (ws_id, int(limit)),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT token_id, kind, expires_at, revoked, created_at "
+                    "FROM share_links WHERE user_id = ? "
+                    "ORDER BY created_at DESC LIMIT ?",
+                    (int(user_id or 0), int(limit)),
+                ).fetchall()
         return [{"token_id": r[0], "kind": r[1], "expires_at": r[2],
                  "revoked": bool(r[3]), "created_at": r[4]} for r in rows]
 
-    def revoke_share_link(self, token_id, user_id=None):
+    def revoke_share_link(self, token_id, user_id=None, workspace_id=None):
         with self._connect() as conn:
+            if workspace_id is not None:
+                allowed, ws_id = self._check_workspace(
+                    conn, workspace_id, user_id, "create_share")
+                if not allowed:
+                    return False
+                cur = conn.execute(
+                    "UPDATE share_links SET revoked = 1 "
+                    "WHERE token_id = ? AND workspace_id = ?",
+                    (token_id, ws_id),
+                )
+                return cur.rowcount > 0
             if user_id is not None:
                 cur = conn.execute(
                     "UPDATE share_links SET revoked = 1 WHERE token_id = ? AND user_id = ?",
