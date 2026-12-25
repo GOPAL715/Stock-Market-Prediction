@@ -91,6 +91,11 @@ server snapshot is rejected and recorded as a conflict.
 | `STRIPE_SECRET_KEY` / `STRIPE_PRICE_PRO` / `STRIPE_WEBHOOK_SECRET` | unset | Live Stripe Checkout + Billing Portal and HMAC-verified, replay-guarded webhooks; unset keeps offline sandbox checkout |
 | `STOCK_FEED_WS_URL` / `STOCK_FEED_SYMBOLS` / `STOCK_FEED_STALE_S` | unset / `30` | Optional WebSocket real-time feed with exponential-backoff reconnect and stale-feed status via `/api/feed/status` |
 
+Checkout return URLs are set by the server; clients must not supply
+`success_url` or `cancel_url` when creating a checkout session. Configure the
+reverse proxy to reject untrusted Host headers because the server constructs
+return URLs from the request host.
+
 More options (rate limits, CSRF, quotas, read replica, Redis queue, LLM
 narratives, exports, logging) are documented in [AGENTS.md](AGENTS.md) and
 `.env.example`. Copy `.env.example` to `.env` and replace the placeholders -

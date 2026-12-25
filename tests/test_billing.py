@@ -163,6 +163,14 @@ class LiveStripeTests(unittest.TestCase):
         from urllib.parse import parse_qs
         self.assertEqual(parse_qs(self.calls[-1][2])["customer"], ["cus_123"])
 
+    def test_checkout_rejects_client_return_urls(self):
+        for field in ("success_url", "cancel_url"):
+            with self.subTest(field=field):
+                response = self.c.post("/api/billing/checkout", json={
+                    "plan": "pro", field: "https://attacker.example/"})
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(self.calls, [])
+
     def test_webhook_idempotency_and_plan_limit_integration(self):
         secret = "whsec_test_123"
         ev = {
