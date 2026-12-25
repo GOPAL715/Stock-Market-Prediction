@@ -43,13 +43,13 @@ def create_billing_blueprint(*, store: Any, audit_fn: Callable[..., None] = audi
         plan = str(data.get("plan") or "pro")
         if plan not in PLANS or plan == "free":
             return jsonify(error=f"plan must be one of {[p for p in PLANS if p != 'free']}"), 400
+        if "success_url" in data or "cancel_url" in data:
+            return jsonify(error="Checkout return URLs are set by the server"), 400
         try:
             checkout = create_checkout_session(
                 plan, current_user_id(), request.host_url,
                 client=_client(), store=store,
-                price_id=current_app.config.get("STRIPE_PRICE_PRO"),
-                success_url=str(data.get("success_url") or ""),
-                cancel_url=str(data.get("cancel_url") or ""))
+                price_id=current_app.config.get("STRIPE_PRICE_PRO"))
         except StripeAPIError:
             return jsonify(error="Stripe checkout unavailable"), 502
         except ValueError as exc:
