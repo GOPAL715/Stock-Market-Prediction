@@ -1,17 +1,20 @@
 """Shared Flask helpers used by route modules."""
 
 import functools
+from collections.abc import Callable
+from typing import Any
 
 from flask import current_app, g, jsonify, session
 
 from .extensions import get_extension
 
 
-def current_user_id():
+def current_user_id() -> int:
     return getattr(g, "user_id", None) or session.get("user_id", 0)
 
 
-def audit(action, detail="", target="", before=None, after=None):
+def audit(action: str, detail: str = "", target: str = "",
+          before: Any = None, after: Any = None) -> None:
     """Record both the legacy audit event and the tamper-evident entry."""
     store = get_extension("store") or current_app.config["STORE"]
     try:
@@ -34,21 +37,21 @@ def audit(action, detail="", target="", before=None, after=None):
                                    exc_info=True)
 
 
-def plan_limit(kind):
+def plan_limit(kind: str) -> Callable[[Callable], Callable]:
     """Server-side plan gate: over-limit alert/key creation -> 402."""
-    def deco(fn):
+    def deco(fn: Callable) -> Callable:
         @functools.wraps(fn)
-        def wrapper(*args, **kwargs):
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
             from billing import PLANS, get_user_plan
 
             store = get_extension("store") or current_app.config["STORE"]
             uid = current_user_id()
             plan = get_user_plan(store, uid)
-            limits = PLANS.get(plan, PLANS["free"])
+            limits: dict[str, Any] = PLANS.get(plan, PLANS["free"])
             if kind == "alerts":
-                used, cap = len(store.alerts(user_id=uid)), limits["max_alerts"]
+                used, cap = len(store.alerts(user_id=uid)), int(limits["max_alerts"])
             elif kind == "api_keys":
-                used, cap = len(store.api_keys(uid)), limits["max_api_keys"]
+                used, cap = len(store.api_keys(uid)), int(limits["max_api_keys"])
             else:
                 used, cap = 0, 0
             if used >= cap:
@@ -67,10 +70,10 @@ def plan_limit(kind):
     return deco
 
 
-def paper_prices(symbols):
+def paper_prices(symbols: list[str] | set[str]) -> dict[str, dict[str, Any]]:
     """Return current prices for the supplied symbols from the app market."""
     market = get_extension("market") or current_app.config["MARKET"]
-    out = {}
+    out: dict[str, dict[str, Any]] = {}
     for symbol in symbols:
         quote = market.get(symbol)
         if quote:

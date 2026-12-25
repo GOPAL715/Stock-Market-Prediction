@@ -110,5 +110,96 @@ class BillingTests(unittest.TestCase):
                                      json={"plan": "free"}).status_code, 400)
 
 
+class LiveStripeTests(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+
+        from billing import StripeClient
+        tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        tmp.close()
+        self.app = create_app(db_path=tmp.name, market=MarketEngine(mode="simulated"),
+                              start_live=False, auth_required=False)
+        self.calls = []
+
+        def transport(url, method, data=None, headers=None):
+            self.calls.append((url, method, data, headers))
+            if url.endswith("/checkout/sessions"):
+                return {"id": "cs_live_1", "url": "https://checkout.stripe.com/c/pay/cs_live_1"}
+            if url.endswith("/billing_portal/sessions"):
+                return {"id": "bps_1", "url": "https://billing.stripe.com/session/bps_1"}
+            raise AssertionError(url)
+
+        self.client_obj = StripeClient("sk_live_example", transport=transport)
+        self.app.config["STRIPE_CLIENT"] = self.client_obj
+        self.app.config["STRIPE_PRICE_PRO"] = "price_pro_monthly"
+        self.app.config["STRIPE_WEBHOOK_SECRET"] = "whsec_test_123"
+        self.c = self.app.test_client()
+        self.store = self.app.config["STORE"]
+        self.store.set_subscription(0, "pro", stripe_customer_id="cus_123")
+
+    def test_live_checkout_posts_real_price_and_metadata(self):
+        with self.app.test_request_context():
+            res = self.c.post("/api/billing/checkout", json={"plan": "pro"})
+        self.assertEqual(res.status_code, 201)
+        self.assertEqual(res.get_json()["session"]["mode"], "live")
+        self.assertEqual(res.get_json()["session"]["url"],
+                         "https://checkout.stripe.com/c/pay/cs_live_1")
+        url, method, data, headers = self.calls[-1]
+        self.assertTrue(url.endswith("/checkout/sessions"))
+        self.assertEqual(method, "POST")
+        self.assertIn("Bearer sk_live_example", headers["Authorization"])
+        from urllib.parse import parse_qs
+        parsed = parse_qs(data)
+        self.assertEqual(parsed["metadata[user_id]"], ["0"])
+        self.assertEqual(parsed["customer"], ["cus_123"])
+        self.assertEqual(parsed["line_items[0][price]"], ["price_pro_monthly"])
+
+    def test_live_billing_portal(self):
+        res = self.c.post("/api/billing/portal")
+        self.assertEqual(res.status_code, 201)
+        portal = res.get_json()["portal"]
+        self.assertEqual(portal["mode"], "live")
+        self.assertEqual(portal["url"], "https://billing.stripe.com/session/bps_1")
+        from urllib.parse import parse_qs
+        self.assertEqual(parse_qs(self.calls[-1][2])["customer"], ["cus_123"])
+
+    def test_webhook_idempotency_and_plan_limit_integration(self):
+        secret = "whsec_test_123"
+        ev = {
+            "id": "evt_1", "type": "checkout.session.completed",
+            "data": {"object": {"metadata": {"user_id": "0", "plan": "free"},
+                                "customer": "cus_123", "subscription": "sub_1"}},
+        }
+        payload = json.dumps(ev).encode()
+        hdr = {"Stripe-Signature": _signed(payload, secret)}
+        first = self.c.post("/api/billing/webhook", data=payload, headers=hdr)
+        self.assertEqual(first.status_code, 200)
+        self.assertTrue(first.get_json()["applied"])
+        self.assertEqual(self.c.get("/api/billing/plan").get_json()["plan"], "free")
+        second = self.c.post("/api/billing/webhook", data=payload, headers=hdr)
+        self.assertTrue(second.get_json().get("duplicate"))
+        # Free plan enforces the API-key cap; a verified upgrade lifts it.
+        self.assertEqual(self.c.post("/api/account/api-keys",
+                                     json={"name": "k1"}).status_code, 201)
+        self.assertEqual(self.c.post("/api/account/api-keys",
+                                     json={"name": "k2"}).status_code, 402)
+        upgrade = {
+            "id": "evt_2", "type": "customer.subscription.updated",
+            "data": {"object": {"id": "sub_1", "customer": "cus_123",
+                                "status": "active", "metadata": {"user_id": "0", "plan": "pro"}}},
+        }
+        body = json.dumps(upgrade).encode()
+        self.assertEqual(self.c.post("/api/billing/webhook", data=body,
+                                     headers={"Stripe-Signature": _signed(body, secret)}
+                                     ).status_code, 200)
+        self.assertEqual(self.c.get("/api/billing/plan").get_json()["plan"], "pro")
+        self.assertEqual(self.c.post("/api/account/api-keys",
+                                     json={"name": "k2"}).status_code, 201)
+
+    def test_portal_requires_configuration(self):
+        self.app.config["STRIPE_CLIENT"] = None
+        self.assertEqual(self.c.post("/api/billing/portal").status_code, 503)
+
+
 if __name__ == "__main__":
     unittest.main()

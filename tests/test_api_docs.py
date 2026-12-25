@@ -143,7 +143,8 @@ class TestRouteAudit(unittest.TestCase):
                    "/api-docs", "/planner", "/compare", "/earnings-calendar",
                    "/indices/options", "/layouts",
                    "/offline", "/sw.js",
-                   "/login", "/register", "/logout"}
+                   "/login", "/register", "/logout",
+                   "/oauth/<provider>/login", "/oauth/<provider>/callback"}
 
     def test_every_route_documented(self):
         f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
