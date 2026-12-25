@@ -162,6 +162,7 @@ from tracking import backfill as backfill_predictions
 from tracking import evaluate as evaluate_log
 from web.account import create_account_blueprint
 from web.backtests import create_backtests_blueprint
+from web.billing import create_billing_blueprint
 from web.brokers import create_brokers_blueprint
 from web.docs import ENDPOINTS, docs_bp
 from web.extensions import get_cache, init_extensions
@@ -373,6 +374,13 @@ def create_app(db_path=None, market=None, start_live=True,
                               _plan["max_alerts"], _plan["max_api_keys"])
         except Exception:
             pass  # plan seeding is best-effort; defaults still apply
+
+    from billing import stripe_client_from_env
+    app.config.setdefault(
+        "STRIPE_CLIENT",
+        stripe_client_from_env(store, os.environ, app.config.get("STRIPE_TRANSPORT")))
+    app.config["CSRF_EXEMPT_ENDPOINTS"] = set(
+        app.config.get("CSRF_EXEMPT_ENDPOINTS") or ()) | {"billing.api_billing_webhook"}
 
     metrics = MetricsRegistry()
     app.config["METRICS"] = metrics
@@ -4716,60 +4724,6 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error="Share link not found"), 404
         audit("share_revoke", token_id)
         return jsonify(revoked=True, token_id=token_id)
-    @app.get("/api/billing/plan")
-    def api_billing_plan():
-        from billing import PLANS, get_user_plan
-        plan = get_user_plan(store, current_user_id())
-        return jsonify(plan=plan, limits=PLANS[plan])
-
-    @app.post("/api/billing/checkout")
-    def api_billing_checkout():
-        from billing import PLANS, create_checkout_session
-        data = request.get_json(silent=True) or {}
-        plan = str(data.get("plan") or "pro")
-        if plan not in PLANS or plan == "free":
-            return jsonify(error=f"plan must be one of {[p for p in PLANS if p != 'free']}"), 400
-        checkout = create_checkout_session(plan, current_user_id(), request.host_url)
-        audit("billing_checkout", f"{plan} {checkout['id']}")
-        return jsonify(session=checkout), 201
-
-    @app.post("/api/billing/webhook")
-    def api_billing_webhook():
-        import os
-
-        from billing import (
-            PLANS,
-            parse_webhook_event,
-            set_user_plan,
-            verify_stripe_signature,
-        )
-        secret = app.config.get("STRIPE_WEBHOOK_SECRET") or os.environ.get("STRIPE_WEBHOOK_SECRET", "")
-        raw = request.get_data()
-        sig = request.headers.get("Stripe-Signature", "")
-        if not verify_stripe_signature(raw, sig, secret):
-            return jsonify(error="Invalid Stripe signature"), 400
-        ev = parse_webhook_event(raw)
-        if ev is None:
-            return jsonify(error="Invalid webhook payload"), 400
-        obj = ((ev.get("data") or {}).get("object") or {})
-        if ev.get("type") == "checkout.session.completed":
-            meta = obj.get("metadata") or {}
-            try:
-                uid = int(meta.get("user_id") or 0)
-            except (TypeError, ValueError):
-                return jsonify(error="Invalid user_id metadata"), 400
-            plan = meta.get("plan") or "pro"
-            if plan not in PLANS:
-                return jsonify(error="Invalid plan metadata"), 400
-            set_user_plan(store, uid, plan,
-                          stripe_customer_id=obj.get("customer"),
-                          stripe_subscription_id=obj.get("subscription"))
-        elif ev.get("type") == "customer.subscription.deleted":
-            sub = store.get_subscription_by_stripe(obj.get("id"))
-            if sub:
-                set_user_plan(store, sub["user_id"], "free", status="canceled")
-        return jsonify(received=True)
-
     def api_strategies_export():
         body = request.get_json(silent=True) or {}
         try:
@@ -6572,6 +6526,7 @@ def create_app(db_path=None, market=None, start_live=True,
     app.register_blueprint(create_oauth_blueprint(
         store=store, providers=_oidc_clients,
         start_session=_start_session, safe_next=_safe_next))
+    app.register_blueprint(create_billing_blueprint(store=store, audit_fn=audit))
 
     # -- API v1 aliases (5.8): additive; legacy /api paths keep working ------
     _v1_rules = []
