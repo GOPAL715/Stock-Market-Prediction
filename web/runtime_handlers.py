@@ -17,7 +17,7 @@ import shutil
 import sqlite3
 import threading
 import time
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -2767,6 +2767,22 @@ def register_runtime_handlers(app, ctx):
         payload = data.get('payload') or {}
         if not isinstance(payload, dict):
             return (jsonify(error='payload must be an object'), 400)
+        if kind not in {'ping', 'screener_digest'}:
+            return (jsonify(error='Unknown or unavailable job kind'), 400)
+        if kind == 'screener_digest':
+            if 'out_dir' in payload:
+                return (jsonify(error='Output directory is configured by the server'), 400)
+            market = str(payload.get('market') or 'ALL').upper()
+            if market not in {'ALL', 'US', 'IN'}:
+                return (jsonify(error='market must be ALL, US or IN'), 400)
+            day = payload.get('date')
+            if day is not None:
+                try:
+                    if date.fromisoformat(day).isoformat() != day:
+                        raise ValueError('invalid date')
+                except (TypeError, ValueError):
+                    return (jsonify(error='date must be an ISO date'), 400)
+            payload = {**payload, 'market': market, 'out_dir': app.config.get('SCREENER_DIGEST_OUT_DIR') or os.environ.get('STOCK_DIGEST_DIR', 'backups')}
         try:
             row = job_queue.enqueue(current_user_id(), kind, payload)
         except ValueError as exc:
