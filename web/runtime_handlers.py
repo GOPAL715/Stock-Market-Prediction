@@ -224,12 +224,9 @@ def register_runtime_handlers(app, ctx):
         for i, kind in enumerate(kinds):
             sql, params = sources[kind]
             path = Path(out_dir) / f'{kind}-{stamp}.csv'
-            try:
-                with ctx.store._connect() as conn:
-                    info = export_query(conn, sql, params, path, EXPORT_SCHEMAS[kind])
-                results[kind] = write_manifest(out_dir, kind, info)
-            except Exception as exc:
-                results[kind] = {'error': str(exc)}
+            with ctx.store._connect() as conn:
+                info = export_query(conn, sql, params, path, EXPORT_SCHEMAS[kind])
+            results[kind] = write_manifest(out_dir, kind, info)
             progress(i + 1, len(kinds))
         results['cleanup_removed'] = cleanup_exports(out_dir, keep=int(payload.get('keep', 5)))
         return results
