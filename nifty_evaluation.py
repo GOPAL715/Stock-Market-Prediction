@@ -1,7 +1,7 @@
 """NIFTY 50 live monitoring events, outcome evaluation (MFE/MAE), and accuracy ledger."""
 
 import sqlite3
-from typing import Iterable
+from collections.abc import Iterable
 
 
 def log_monitoring_event(
