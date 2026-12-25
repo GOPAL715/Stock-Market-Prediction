@@ -484,6 +484,7 @@ class MarketEngine:
         prev_close = closes[-2]
         day_open = round(prev_close * (1 + rng.gauss(0, 0.004)), 2)
         price = round(day_open * (1 + rng.gauss(0, 0.006)), 2)
+        now = datetime.now().isoformat(timespec="seconds")
         self._quotes[symbol] = {
             "symbol": symbol,
             "name": name,
@@ -495,7 +496,9 @@ class MarketEngine:
             "high": max(day_open, price),
             "low": min(day_open, price),
             "volume": rng.randint(900_000, 28_000_000),
-            "updated_at": datetime.now().isoformat(timespec="seconds"),
+            "updated_at": now,
+            "source_timestamp": now,
+            "received_at": now,
             "data_source": "Simulated",
         }
         closes[-1] = price
@@ -527,6 +530,7 @@ class MarketEngine:
             return fetcher(sc) or {}
 
     def _load_real(self, raise_on_error=False, force_fetch=False, period=None):
+        from data_provenance import validate_ohlcv
         from realdata import PERIOD
 
         period = period or PERIOD
@@ -550,6 +554,10 @@ class MarketEngine:
             if raise_on_error and not self._real_symbols:
                 raise
             return  # cached/simulated data already in place
+        data = {
+            str(symbol).upper(): rows for symbol, rows in (data or {}).items()
+            if validate_ohlcv(rows)[0]
+        }
         if self._cache is not None:
             try:
                 self._cache.save_all(data)
@@ -558,10 +566,17 @@ class MarketEngine:
         self._apply_real(data, merge=(period != PERIOD))
 
     def _apply_real(self, data, merge=False):
+        from data_provenance import validate_ohlcv
+
         with self._lock:
             for symbol, rows in (data or {}).items():
                 symbol = str(symbol).upper()
                 if symbol not in UNIVERSE or not rows:
+                    continue
+                valid, _errors = validate_ohlcv(rows)
+                if not valid:
+                    # A malformed provider response must never replace a good
+                    # quote or enter the persistent price cache.
                     continue
                 if symbol not in self._quotes:
                     self._build_quote(symbol)  # lazy quote baseline (lock held)
@@ -601,6 +616,7 @@ class MarketEngine:
                 self._ohlc[symbol] = ohlc_rows
                 if last_is_new:
                     q = self._quotes[symbol]
+                    now = datetime.now().isoformat(timespec="seconds")
                     q.update({
                         "price": closes[-1],
                         "prev_close": closes[-2] if len(closes) > 1 else closes[-1],
@@ -608,7 +624,9 @@ class MarketEngine:
                         "high": round(max(float(last.get("high") or closes[-1]), closes[-1]), 2),
                         "low": round(min(float(last.get("low") or closes[-1]), closes[-1]), 2),
                         "volume": int(last.get("volume") or q["volume"]),
-                        "updated_at": datetime.now().isoformat(timespec="seconds"),
+                        "updated_at": now,
+                        "source_timestamp": str(last.get("date") or now),
+                        "received_at": now,
                         "data_source": "Yahoo Finance (delayed)",
                     })
                 self._real_symbols.add(symbol)
@@ -663,7 +681,10 @@ class MarketEngine:
                 q["high"] = max(q["high"], q["price"])
                 q["low"] = min(q["low"], q["price"])
                 q["volume"] += random.randint(0, 120_000)
-                q["updated_at"] = datetime.now().isoformat(timespec="seconds")
+                now = datetime.now().isoformat(timespec="seconds")
+                q["updated_at"] = now
+                q["source_timestamp"] = now
+                q["received_at"] = now
                 self._closes[symbol][-1] = q["price"]
             self._basket_gen += 1
 

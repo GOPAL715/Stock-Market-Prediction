@@ -62,6 +62,7 @@ from backtest import (
     walk_forward_rsi,
     walk_forward_sma,
 )
+from data_provenance import provenance, quote_provenance
 from fundamentals import (
     FundamentalsCache,
     fetch_segments,
@@ -1861,7 +1862,14 @@ def register_runtime_handlers(app, ctx):
             rows = ctx.market.list_all(query=query, sort=sort, order=order, market=market_filter)
             _stocks_cache.set(key, rows)
         watched = set(ctx.store.watchlist(current_user_id(), workspace_id=current_workspace_id()))
-        return jsonify([{**trim_payload(row, ctx.STOCK_LIST_FIELDS), 'watched': row['symbol'] in watched, 'atm_iv_pct': (options_data.get(row['symbol']) or {}).get('atm_iv_pct')} for row in rows])
+        result = []
+        for row in rows:
+            item = {**trim_payload(row, ctx.STOCK_LIST_FIELDS),
+                    'watched': row['symbol'] in watched,
+                    'atm_iv_pct': (options_data.get(row['symbol']) or {}).get('atm_iv_pct')}
+            item.update(quote_provenance(row))
+            result.append(item)
+        return jsonify(result)
 
     def api_stock(symbol):
         quote = ctx.market.get(symbol)
@@ -1869,6 +1877,9 @@ def register_runtime_handlers(app, ctx):
             return (jsonify(error='Unknown symbol'), 404)
         quote['watched'] = quote['symbol'] in ctx.store.watchlist(current_user_id(), workspace_id=current_workspace_id())
         quote['atm_iv_pct'] = (options_data.get(quote['symbol']) or {}).get('atm_iv_pct')
+        quote['provenance'] = quote_provenance(quote)
+        quote.update({k: v for k, v in quote['provenance'].items()
+                      if k in {'source_timestamp', 'received_at', 'freshness_state', 'age_seconds'}})
         return jsonify(quote)
 
     def api_history(symbol):
@@ -1884,7 +1895,9 @@ def register_runtime_handlers(app, ctx):
             series = ctx.market.history(symbol, request.args.get('range', '1M'))
         if series is None:
             return (jsonify(error='Unknown symbol'), 404)
-        return jsonify(series=series, format=fmt, agg=agg)
+        quote = ctx.market.get(symbol)
+        return jsonify(series=series, format=fmt, agg=agg,
+                       provenance=quote_provenance(quote))
 
     def api_prediction(symbol):
         if not ctx.market.has(symbol.upper()):
@@ -4772,7 +4785,11 @@ def register_runtime_handlers(app, ctx):
         if not ctx.market.has(symbol.upper()):
             return (jsonify(error='Unknown symbol'), 404)
         row = options_data.get(symbol.upper())
-        return jsonify(symbol=symbol.upper(), options=row, cached=bool(row))
+        stamp = row.get('fetched_at') if isinstance(row, dict) else None
+        return jsonify(symbol=symbol.upper(), options=row, cached=bool(row),
+                       provenance=provenance('Yahoo Finance (delayed)' if row else None,
+                                             stamp, unavailable=not bool(row),
+                                             reason=None if row else 'no_cached_options'))
 
     def api_options_iv_history(symbol):
         if not ctx.market.has(symbol.upper()):
@@ -4918,17 +4935,26 @@ def register_runtime_handlers(app, ctx):
             pass
         return saved
 
+    def _chain_provenance(row, source='Yahoo Finance (delayed)'):
+        stamp = row.get('fetched_at') if isinstance(row, dict) else None
+        return provenance(source, stamp, unavailable=not bool(row))
+
     def api_options_chain(symbol):
         if not ctx.market.has(sym := symbol.upper()):
             return (jsonify(error='Unknown symbol'), 404)
         expiry = request.args.get('expiry')
         cached = options_chain_data.get(sym)
         if cached and (not expiry or cached.get('expiry') == expiry):
-            return jsonify(symbol=sym, chain=cached, cached=True)
+            return jsonify(symbol=sym, chain=cached, cached=True,
+                           provenance=provenance('Yahoo Finance (delayed)',
+                                                 cached.get('fetched_at'),
+                                                 reason='cached'))
         row = _fetch_chain(sym, expiry)
         if row is None:
             return (jsonify(error='Options chain unavailable from provider'), 502)
-        return jsonify(symbol=sym, chain=row, cached=True)
+        return jsonify(symbol=sym, chain=row, cached=True,
+                       provenance=provenance('Yahoo Finance (delayed)',
+                                             row.get('fetched_at') if isinstance(row, dict) else None))
 
     def api_options_analytics(symbol):
         sym = symbol.upper()
@@ -5078,7 +5104,9 @@ def register_runtime_handlers(app, ctx):
         row = _fetch_chain(sym, request.args.get('expiry'))
         if row is None:
             return (jsonify(error='Options chain unavailable from provider'), 502)
-        return jsonify(symbol=sym, chain=row, cached=True)
+        return jsonify(symbol=sym, chain=row, cached=True,
+                       provenance=provenance('Yahoo Finance (delayed)',
+                                             row.get('fetched_at') if isinstance(row, dict) else None))
 
     def _fetch_index_chain(key, expiry=None):
         fetcher = ctx.options_chain_fetcher or _fetch_index_options_chain_yahoo
@@ -5115,11 +5143,13 @@ def register_runtime_handlers(app, ctx):
             return _upstox_index_chain(key, spec, expiry)
         cached = options_chain_data.get(key)
         if cached and (not expiry or cached.get('expiry') == expiry):
-            return jsonify(symbol=key, name=spec['name'], chain=cached, cached=True, index=True)
+            return jsonify(symbol=key, name=spec['name'], chain=cached, cached=True,
+                           index=True, provenance=_chain_provenance(cached))
         row = _fetch_index_chain(key, expiry)
         if row is None:
             return (jsonify(error='Index options chain unavailable from provider'), 502)
-        return jsonify(symbol=key, name=spec['name'], chain=row, cached=True, index=True)
+        return jsonify(symbol=key, name=spec['name'], chain=row, cached=True,
+                       index=True, provenance=_chain_provenance(row))
 
     def api_index_options_chain_refresh(name):
         key = name.upper()
@@ -5131,7 +5161,8 @@ def register_runtime_handlers(app, ctx):
         row = _fetch_index_chain(key, request.args.get('expiry'))
         if row is None:
             return (jsonify(error='Index options chain unavailable from provider'), 502)
-        return jsonify(symbol=key, name=spec['name'], chain=row, cached=True, index=True)
+        return jsonify(symbol=key, name=spec['name'], chain=row, cached=True,
+                       index=True, provenance=_chain_provenance(row))
 
     def api_trending_news():
         try:

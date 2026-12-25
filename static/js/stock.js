@@ -493,10 +493,12 @@ async function loadQuote() {
   const el = document.querySelector("#changeLine");
   el.innerHTML = `<span class="${quote.change >= 0 ? "up" : "down"}">${sign(quote.change)} (${sign(quote.change_pct)}%) today</span> · ${quote.sector}`;
   const banner = document.querySelector("#staleBanner");
-  const ageH = (Date.now() - new Date(quote.updated_at).getTime()) / 36e5;
-  if (quote.real && ageH > 24) {
+  const p = quote.provenance || {};
+  const ageH = p.age_seconds == null ? null : p.age_seconds / 3600;
+  if (p.freshness_state && p.freshness_state !== "live") {
     banner.hidden = false;
-    banner.textContent = `Prices may be stale — last updated ${new Date(quote.updated_at).toLocaleString()} (${Math.round(ageH)}h ago, ${quote.data_source}).`;
+    const age = ageH == null ? "unknown age" : `${Math.round(ageH)}h ago`;
+    banner.textContent = `Data state: ${p.freshness_state} - ${age} (${p.source || quote.data_source || "unknown source"}).`;
   } else {
     banner.hidden = true;
   }
@@ -504,7 +506,7 @@ async function loadQuote() {
     ["Open", fmt(quote.open, quote.currency)], ["Prev close", fmt(quote.prev_close, quote.currency)],
     ["Day high", fmt(quote.high, quote.currency)], ["Day low", fmt(quote.low, quote.currency)],
     ["Volume", quote.volume.toLocaleString()], ["Updated", new Date(quote.updated_at).toLocaleTimeString()],
-    ["Data source", quote.data_source + (quote.real ? "" : " (fallback)")],
+    ["Data source", `${quote.data_source || p.source || "unknown"} (${p.freshness_state || "unknown"})`],
   ].map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("");
 }
 document.querySelector("#ranges").addEventListener("click", (e) => {
@@ -1413,7 +1415,8 @@ async function loadOptionsChain(expiry) {
     const shown = strikes.slice(Math.max(0, atmIdx - 8), atmIdx + 8);
     const daysToExpiry = Math.round((new Date(chain.expiry) - new Date()) / 864e5);
     const earnInside = earnDaysTo != null && earnDaysTo >= 0 && daysToExpiry >= earnDaysTo;
-    panel.innerHTML = `<table class="stocks"><thead><tr>
+    const dataState = d.provenance || {};
+    panel.innerHTML = `<p class="muted">Data: ${dataState.freshness_state || "unknown"} · ${dataState.source || "unknown source"}${dataState.age_seconds != null ? ` · ${Math.round(dataState.age_seconds / 60)}m old` : ""}</p><table class="stocks"><thead><tr>
       <th>Put OI</th><th>Put Bid/Ask</th><th>Put Δ</th><th>Strike</th><th>Call Bid/Ask</th><th>Call OI</th><th>Call Δ</th></tr></thead>
       <tbody>${shown.map((s) => {
         const p = puts.get(s), c = calls.get(s);
