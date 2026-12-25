@@ -1,6 +1,6 @@
 """NIFTY 50 intraday feed validation and timestamp freshness guards."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 NIFTY_SPOT_INSTRUMENT = "NSE_INDEX|Nifty 50"
 DEFAULT_MAX_STALE_SECONDS = 15.0
@@ -21,8 +21,8 @@ def _parse_iso_utc(ts_value: str, field_name: str) -> datetime:
     except ValueError as exc:
         raise NiftyFeedError(f"{field_name} must be a valid ISO-8601 timestamp") from exc
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
+        dt = dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
 
 
 def validate_nifty_observation(
@@ -55,7 +55,7 @@ def validate_nifty_observation(
 
     src_dt = _parse_iso_utc(source_ts, "source_ts")
     rcv_dt = _parse_iso_utc(receive_ts, "receive_ts")
-    ref_now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    ref_now = (now or datetime.now(UTC)).astimezone(UTC)
 
     age_seconds = (ref_now - src_dt).total_seconds()
     if age_seconds > max_stale_seconds:

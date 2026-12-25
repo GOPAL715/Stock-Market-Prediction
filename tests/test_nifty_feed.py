@@ -1,7 +1,7 @@
 import sqlite3
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from db import Store
@@ -10,7 +10,7 @@ from nifty_feed import NIFTY_SPOT_INSTRUMENT, NiftyFeedError, validate_nifty_obs
 
 class TestNiftyFeed(unittest.TestCase):
     def test_valid_observation_passes(self):
-        now = datetime(2026, 12, 25, 4, 30, 10, tzinfo=timezone.utc)
+        now = datetime(2026, 12, 25, 4, 30, 10, tzinfo=UTC)
         obs = validate_nifty_observation(
             instrument=NIFTY_SPOT_INSTRUMENT,
             price=25850.25,
@@ -24,7 +24,7 @@ class TestNiftyFeed(unittest.TestCase):
         self.assertEqual(obs["is_simulated"], 0)
 
     def test_rejects_wrong_instrument(self):
-        now = datetime(2026, 12, 25, 4, 30, 10, tzinfo=timezone.utc)
+        now = datetime(2026, 12, 25, 4, 30, 10, tzinfo=UTC)
         with self.assertRaises(NiftyFeedError):
             validate_nifty_observation(
                 instrument="NSE_EQ|RELIANCE",
@@ -36,7 +36,7 @@ class TestNiftyFeed(unittest.TestCase):
             )
 
     def test_rejects_simulated_data(self):
-        now = datetime(2026, 12, 25, 4, 30, 10, tzinfo=timezone.utc)
+        now = datetime(2026, 12, 25, 4, 30, 10, tzinfo=UTC)
         with self.assertRaises(NiftyFeedError):
             validate_nifty_observation(
                 instrument=NIFTY_SPOT_INSTRUMENT,
@@ -49,7 +49,7 @@ class TestNiftyFeed(unittest.TestCase):
             )
 
     def test_rejects_stale_observation(self):
-        now = datetime(2026, 12, 25, 4, 30, 30, tzinfo=timezone.utc)
+        now = datetime(2026, 12, 25, 4, 30, 30, tzinfo=UTC)
         with self.assertRaises(NiftyFeedError):
             validate_nifty_observation(
                 instrument=NIFTY_SPOT_INSTRUMENT,
