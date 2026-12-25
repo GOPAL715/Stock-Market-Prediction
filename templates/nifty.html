@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NIFTY Intelligence v1.0</title>
+</head>
+<body>
+  <header>
+    <h1>NIFTY 50 Intelligence</h1>
+    <nav id="nifty-nav" aria-label="NIFTY sections">
+      <button type="button" data-section="dashboard">NIFTY Dashboard</button>
+      <button type="button" data-section="predictions">Predictions</button>
+      <button type="button" data-section="monitoring">Live Monitoring</button>
+      <button type="button" data-section="intelligence">Market Intelligence</button>
+      <button type="button" data-section="accuracy">Accuracy Reports</button>
+      <button type="button" data-section="strategy">Strategy Lab</button>
+    </nav>
+  </header>
+
+  <main>
+    <section id="sec-dashboard" class="nifty-section">
+      <h2>NIFTY Dashboard</h2>
+      <div id="premarket-outlook">Pre-Market Outlook (8:45–9:15 AM IST)</div>
+      <div id="nifty-spot-summary"></div>
+    </section>
+
+    <section id="sec-predictions" class="nifty-section" hidden>
+      <h2>Predictions</h2>
+      <div id="horizon-controls">
+        <button type="button" data-horizon="15m">15m</button>
+        <button type="button" data-horizon="30m">30m</button>
+        <button type="button" data-horizon="60m">60m</button>
+        <button type="button" data-horizon="close">Until Close</button>
+      </div>
+      <div id="prediction-output"></div>
+    </section>
+
+    <section id="sec-monitoring" class="nifty-section" hidden>
+      <h2>Live Monitoring</h2>
+      <div id="monitoring-events"></div>
+    </section>
+
+    <section id="sec-intelligence" class="nifty-section" hidden>
+      <h2>Market Intelligence</h2>
+      <div id="intelligence-factors"></div>
+    </section>
+
+    <section id="sec-accuracy" class="nifty-section" hidden>
+      <h2>Accuracy Reports</h2>
+      <div id="accuracy-ledger"></div>
+    </section>
+
+    <section id="sec-strategy" class="nifty-section" hidden>
+      <h2>Strategy Lab</h2>
+      <div id="strategy-lab-panel"></div>
+    </section>
+  </main>
+
+  <script src="/static/js/nifty_dashboard.js"></script>
+</body>
+</html>
