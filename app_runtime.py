@@ -169,6 +169,7 @@ from web.helpers import audit, current_user_id, plan_limit
 from web.helpers import paper_prices as _paper_prices
 from web.market import ROUTES as MARKET_ROUTES
 from web.market import create_market_blueprint
+from web.oauth import create_oauth_blueprint
 from web.portfolio import create_portfolio_blueprint
 from web.predictions import ROUTES as PREDICTION_ROUTES
 from web.predictions import create_predictions_blueprint
@@ -377,6 +378,22 @@ def create_app(db_path=None, market=None, start_live=True,
     app.config["METRICS"] = metrics
     init_extensions(app, store=store, market=market, metrics=metrics)
     _started_at = time.time()
+
+    # External OAuth/OIDC providers: configured via STOCK_OIDC_* env vars, or
+    # injected through app.config["OIDC_PROVIDERS"] for tests/embedders.
+    from oidc import OIDCClient, providers_from_env
+    _base_url = (os.environ.get("STOCK_BASE_URL")
+                 or app.config.get("STOCK_BASE_URL")
+                 or "http://127.0.0.1:5000")
+    _oidc_clients: dict[str, OIDCClient] = {
+        name: OIDCClient(cfg, transport=app.config.get("OIDC_TRANSPORT"))
+        for name, cfg in providers_from_env(os.environ, _base_url).items()
+    }
+    for _name, _cfg in (app.config.get("OIDC_PROVIDERS") or {}).items():
+        _oidc_clients[str(_name)] = (
+            _cfg if isinstance(_cfg, OIDCClient)
+            else OIDCClient(_cfg, transport=app.config.get("OIDC_TRANSPORT")))
+    app.config["OIDC_CLIENTS"] = _oidc_clients
 
     @app.before_request
     def _metrics_start():
@@ -720,8 +737,9 @@ def create_app(db_path=None, market=None, start_live=True,
             return
         path = request.path
         if path in {"/login", "/register", "/logout", "/api/health",
+                    "/api/oauth/providers", "/api/billing/webhook",
                     "/offline", "/sw.js"} \
-                or path.startswith("/static/"):
+                or path.startswith(("/static/", "/oauth/")):
             return
         if "user_id" in session and not getattr(g, "user_id", None):
             user = store.get_user(session["user_id"])
@@ -2107,6 +2125,7 @@ def create_app(db_path=None, market=None, start_live=True,
     def login_page():
         return render_template("login.html", error=None, username="",
                                mfa_required=False,
+                               oauth_providers=sorted(_oidc_clients),
                                next=request.args.get("next", "/"))
 
     login_throttle = LoginThrottle()
@@ -6549,6 +6568,10 @@ def create_app(db_path=None, market=None, start_live=True,
     for _rule, _methods, _name in PREDICTION_ROUTES:
         prediction_handlers[_name] = locals()[_name]
     app.register_blueprint(create_predictions_blueprint(prediction_handlers))
+
+    app.register_blueprint(create_oauth_blueprint(
+        store=store, providers=_oidc_clients,
+        start_session=_start_session, safe_next=_safe_next))
 
     # -- API v1 aliases (5.8): additive; legacy /api paths keep working ------
     _v1_rules = []

@@ -458,6 +458,20 @@ CREATE TABLE IF NOT EXISTS share_links (
     revoked INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS oauth_accounts (
+    provider TEXT NOT NULL,
+    sub TEXT NOT NULL,
+    user_id INTEGER NOT NULL,
+    email TEXT NOT NULL DEFAULT '',
+    linked_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (provider, sub)
+);
+CREATE INDEX IF NOT EXISTS idx_oauth_accounts_user ON oauth_accounts (user_id);
+CREATE TABLE IF NOT EXISTS stripe_webhook_events (
+    event_id TEXT PRIMARY KEY,
+    event_type TEXT NOT NULL DEFAULT '',
+    received_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 """
 
 # User-content tables that will be scoped to a workspace. Account, auth,
@@ -1279,6 +1293,45 @@ class Store:
         if rows:
             return rows[0]
         return self.create_workspace(user_id, "Personal")
+
+    # -- external OAuth/OIDC identity links ------------------------------------
+    def oauth_account(self, provider, sub):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT provider, sub, user_id, email, linked_at FROM oauth_accounts "
+                "WHERE provider = ? AND sub = ?", (str(provider), str(sub))).fetchone()
+        return dict(row) if row else None
+
+    def link_oauth_account(self, provider, sub, user_id, email=""):
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO oauth_accounts (provider, sub, user_id, email) "
+                "VALUES (?, ?, ?, ?) ON CONFLICT(provider, sub) DO UPDATE SET "
+                "user_id = excluded.user_id, email = excluded.email",
+                (str(provider), str(sub), int(user_id), str(email or "")[:200]))
+        return self.oauth_account(provider, sub)
+
+    def oauth_accounts_for_user(self, user_id):
+        with self._connect() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT provider, sub, email, linked_at FROM oauth_accounts "
+                "WHERE user_id = ? ORDER BY provider", (int(user_id),))]
+
+    def unlink_oauth_account(self, provider, user_id):
+        with self._connect() as conn:
+            cur = conn.execute(
+                "DELETE FROM oauth_accounts WHERE provider = ? AND user_id = ?",
+                (str(provider), int(user_id)))
+            return cur.rowcount > 0
+
+    def claim_stripe_event(self, event_id, event_type=""):
+        """Return True if the event is new; False when already processed."""
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT OR IGNORE INTO stripe_webhook_events (event_id, event_type) "
+                "VALUES (?, ?)", (str(event_id), str(event_type or "")))
+            return cur.rowcount > 0
+
     # -- plans & subscriptions -------------------------------------------------
     def upsert_plan(self, plan_id, name, price_usd, max_alerts, max_api_keys):
         with self._connect() as conn:

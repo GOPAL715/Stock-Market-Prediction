@@ -13,5 +13,13 @@
   {% endif %}
   <button type="submit">Login</button>
 </form>
+{% if oauth_providers %}
+<p class="muted">Or sign in with:</p>
+<p>
+  {% for provider in oauth_providers %}
+  <a class="btn" href="/oauth/{{ provider }}/login?next={{ next|urlencode }}">Continue with {{ provider|title }}</a>
+  {% endfor %}
+</p>
+{% endif %}
 <p class="muted">No account? <a href="/register">Register</a></p>
 {% endblock %}
