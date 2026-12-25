@@ -6,4 +6,4 @@ openpyxl>=3.1
 # OIDC ID-token verification (RS256/ES256/PS256) for external OAuth login.
 PyJWT[crypto]>=2.8,<3
 # Optional Upstox REST/WebSocket SDK; imported only when live streaming is used.
-upstox-python-sdk>=2.32.0,<3.0
+upstox-python-sdk>=2.33.0,<3.0
