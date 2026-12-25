@@ -3873,6 +3873,8 @@ def register_runtime_handlers(app, ctx):
     def api_export():
         uid = current_user_id()
         user = ctx.store.get_user(uid) if uid else None
+        if user is not None:
+            user = {'id': user['id'], 'username': user['username']}
         payload = {'app': 'stock-tracker', 'version': 1, 'exported_at': datetime.now().isoformat(timespec='seconds'), 'user': user, 'watchlist': ctx.store.watchlist(uid), 'holdings': ctx.store.holdings(uid), 'alerts': [{k: a[k] for k in ('symbol', 'condition', 'target_price', 'note', 'active')} for a in ctx.store.alerts(user_id=uid)], 'presets': [{'name': p['name'], 'params': p['params']} for p in ctx.store.presets(uid)]}
         return Response(json.dumps(payload, indent=2), mimetype='application/json', headers={'Content-Disposition': 'attachment; filename="stock-export.json"'})
 
