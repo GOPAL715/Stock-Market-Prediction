@@ -15,7 +15,8 @@ services:
     environment:
       # REQUIRED in production: long random session-signing/encryption key.
       STOCK_SECRET_KEY: "${STOCK_SECRET_KEY:?set STOCK_SECRET_KEY in your shell/env file}"
-      STOCK_HTTPS: "${STOCK_HTTPS:-0}"
+      # Requires an HTTPS reverse proxy; override only for isolated local testing.
+      STOCK_HTTPS: "${STOCK_HTTPS:-1}"
       STOCK_MARKET_MODE: "${STOCK_MARKET_MODE:-auto}"
       STOCK_DATABASE_URL: "postgresql://stock:${STOCK_DB_PASSWORD:?set STOCK_DB_PASSWORD in your shell/env file}@postgres:5432/stock"
       STOCK_QUEUE_URL: "redis://redis:6379/0"
