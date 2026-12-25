@@ -166,6 +166,7 @@ from web.billing import create_billing_blueprint
 from web.brokers import create_brokers_blueprint
 from web.docs import ENDPOINTS, docs_bp
 from web.extensions import get_cache, init_extensions
+from web.feed import create_feed_blueprint
 from web.helpers import audit, current_user_id, plan_limit
 from web.helpers import paper_prices as _paper_prices
 from web.market import ROUTES as MARKET_ROUTES
@@ -290,7 +291,7 @@ def create_app(db_path=None, market=None, start_live=True,
                corp_actions_fetcher=None, quarterly_fetcher=None,
                insider_fetcher=None, holders_fetcher=None,
                broker_fetcher=None, bhavcopy_fetcher=None,
-               webpush_sender=None):
+               webpush_sender=None, feed_manager=None):
     db_path = db_path or os.environ.get("STOCK_DB_PATH", "stock.db")
     app = Flask(__name__)
     app.register_blueprint(docs_bp)
@@ -826,6 +827,34 @@ def create_app(db_path=None, market=None, start_live=True,
                 q.put_nowait(payload)
             except queue.Full:
                 pass
+
+    # -- real-time feeds (reconnect/backoff + stale detection) ---------------
+    from feed import FeedManager, RealtimeFeed, websocket_reader
+    feed_manager = feed_manager or app.config.get("FEED_MANAGER") or FeedManager()
+    for _name, _feed in (app.config.get("REALTIME_FEEDS") or {}).items():
+        feed_manager.add(_feed)
+    if not app.config.get("REALTIME_FEEDS") and not app.config.get("FEED_MANAGER"):
+        _ws_url = os.environ.get("STOCK_FEED_WS_URL", "").strip()
+        _ws_symbols = [s.strip().upper() for s in
+                       os.environ.get("STOCK_FEED_SYMBOLS", "").split(",") if s.strip()]
+        if _ws_url and _ws_symbols:
+            def _on_quote(msg, _publish=_publish_event):
+                _publish({"type": "tick", "provider": "websocket", "data": msg})
+
+            def _on_status(status, _publish=_publish_event):
+                _publish({"type": "feed_status", "data": status})
+
+            feed_manager.add(RealtimeFeed(
+                "websocket", _ws_symbols,
+                lambda _symbols, _url=_ws_url:
+                    websocket_reader(_url, headers={
+                        "Authorization": "Bearer " + os.environ.get("STOCK_FEED_TOKEN", "")}
+                        if os.environ.get("STOCK_FEED_TOKEN") else None),
+                on_quote=_on_quote, on_status=_on_status,
+                stale_after_s=float(os.environ.get("STOCK_FEED_STALE_S", "30")),
+            ).start())
+    app.config["FEED_MANAGER"] = feed_manager
+    atexit.register(feed_manager.stop_all)
 
     _env_priv = os.environ.get("WEBPUSH_PRIVATE_KEY")
     _env_pub = os.environ.get("WEBPUSH_PUBLIC_KEY")
@@ -6527,6 +6556,7 @@ def create_app(db_path=None, market=None, start_live=True,
         store=store, providers=_oidc_clients,
         start_session=_start_session, safe_next=_safe_next))
     app.register_blueprint(create_billing_blueprint(store=store, audit_fn=audit))
+    app.register_blueprint(create_feed_blueprint(manager=feed_manager))
 
     # -- API v1 aliases (5.8): additive; legacy /api paths keep working ------
     _v1_rules = []
