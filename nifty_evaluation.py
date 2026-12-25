@@ -25,7 +25,10 @@ def log_monitoring_event(
             (snapshot_id, event_ts, event_type, float(observed_price), details),
         )
         conn.commit()
-        return int(cur.lastrowid)
+        lastrowid = cur.lastrowid
+        if lastrowid is None:
+            raise RuntimeError("Failed to insert nifty_prediction_events row")
+        return int(lastrowid)
     finally:
         conn.close()
 
