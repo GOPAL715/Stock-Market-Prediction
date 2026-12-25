@@ -96,6 +96,11 @@ Checkout return URLs are set by the server; clients must not supply
 reverse proxy to reject untrusted Host headers because the server constructs
 return URLs from the request host.
 
+The public job endpoint accepts `ping` and `screener_digest` only. Digest
+output is written to the server-configured `STOCK_DIGEST_DIR` (default
+`backups`); clients cannot choose a filesystem directory. Backup, warehouse,
+and delivery jobs remain available to trusted internal scheduling code.
+
 More options (rate limits, CSRF, quotas, read replica, Redis queue, LLM
 narratives, exports, logging) are documented in [AGENTS.md](AGENTS.md) and
 `.env.example`. Copy `.env.example` to `.env` and replace the placeholders -

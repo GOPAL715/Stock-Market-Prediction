@@ -114,6 +114,17 @@ class TestJobEndpoints(unittest.TestCase):
         self.assertEqual(self.client.post("/api/jobs", json={
             "kind": "nope"}).status_code, 400)
 
+    def test_internal_jobs_and_untrusted_paths_are_rejected(self):
+        for kind in ("warehouse_export", "encrypted_backup", "webhook_delivery"):
+            with self.subTest(kind=kind):
+                self.assertEqual(self.client.post("/api/jobs", json={
+                    "kind": kind, "payload": {"out_dir": "elsewhere"}}).status_code, 400)
+        for payload in ({"out_dir": "elsewhere"}, {"market": "../../x"},
+                        {"date": "../../x"}):
+            with self.subTest(payload=payload):
+                self.assertEqual(self.client.post("/api/jobs", json={
+                    "kind": "screener_digest", "payload": payload}).status_code, 400)
+
 
 class ScreenerDigestJobTests(unittest.TestCase):
     def test_golden_file_and_idempotency(self):
@@ -162,9 +173,10 @@ class ScreenerDigestJobTests(unittest.TestCase):
              "price": 420.0, "change_pct": -0.4, "score": 0.75},
         ]
         with tempfile.TemporaryDirectory() as tmpdir:
+            app.config["SCREENER_DIGEST_OUT_DIR"] = tmpdir
             payload = {"market": "US", "filters": {"signal": "any"},
                        "top_n": 10, "channel": "file", "date": "2026-12-19",
-                       "out_dir": tmpdir, "rows": rows}
+                       "rows": rows}
             res = client.post("/api/jobs", json={
                 "kind": "screener_digest", "payload": payload})
             self.assertEqual(res.status_code, 201, res.get_data(as_text=True)[:300])
@@ -216,10 +228,11 @@ class ScreenerDigestJobTests(unittest.TestCase):
         client = create_app(db_path=f.name, market=MarketEngine(mode="simulated"),
                             start_live=False, auth_required=False).test_client()
         with tempfile.TemporaryDirectory() as tmpdir:
+            client.application.config["SCREENER_DIGEST_OUT_DIR"] = tmpdir
             res = client.post("/api/jobs", json={
                 "kind": "screener_digest",
                 "payload": {"market": "US", "date": "2026-12-19",
-                            "out_dir": tmpdir, "top_n": "not-a-number"}})
+                            "top_n": "not-a-number"}})
             self.assertEqual(res.status_code, 201)
             job = res.get_json()
             self.assertEqual(job["status"], "error")
