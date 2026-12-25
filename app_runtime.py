@@ -165,7 +165,14 @@ from web.backtests import create_backtests_blueprint
 from web.brokers import create_brokers_blueprint
 from web.docs import ENDPOINTS, docs_bp
 from web.extensions import get_cache, init_extensions
-from web.helpers import audit, current_user_id, plan_limit
+from web.helpers import (
+    WorkspaceAccessError,
+    audit,
+    current_user_id,
+    current_workspace_id,
+    plan_limit,
+    resolve_workspace,
+)
 from web.helpers import paper_prices as _paper_prices
 from web.market import ROUTES as MARKET_ROUTES
 from web.market import create_market_blueprint
@@ -731,6 +738,41 @@ def create_app(db_path=None, market=None, start_live=True,
             if path.startswith("/api/"):
                 return jsonify(error="Login required"), 401
             return redirect(url_for("login_page", next=path))
+
+    @app.before_request
+    def resolve_workspace_boundary():
+        """Resolve the active workspace and enforce membership/role at the
+        route boundary for every scoped API read/write."""
+        path = request.path
+        if not path.startswith("/api/"):
+            return
+        norm = path.replace("/api/v1/", "/api/", 1) if path.startswith("/api/v1/") else path
+        if norm in {"/api/health", "/api/docs.json", "/api/i18n",
+                    "/api/billing/webhook"} or norm.startswith("/api/docs"):
+            return
+        if request.method in {"GET", "HEAD", "OPTIONS", "TRACE"}:
+            action = "read"
+        else:
+            write_prefixes = (
+                "/api/watchlist", "/api/portfolio", "/api/alerts",
+                "/api/alert-templates", "/api/screener/presets",
+                "/api/backtests", "/api/fundamental-alerts",
+                "/api/formula-alerts", "/api/strategy-alerts",
+                "/api/oi-alerts", "/api/layouts", "/api/paper-trades",
+                "/api/share", "/api/digests/snapshot", "/api/import",
+            )
+            is_write = norm.startswith(write_prefixes)
+            if not is_write:
+                is_write = bool(re.match(
+                    r"^/api/stocks/[^/]+/backtest/save$", norm))
+            action = "edit_data" if is_write else "read"
+        try:
+            ctx = resolve_workspace(store, current_user_id(), action=action)
+        except WorkspaceAccessError as exc:
+            return exc.response()
+        g.workspace_id = ctx["id"]
+        g.workspace_role = ctx["role"]
+        g.workspace = ctx["workspace"]
 
     @app.before_request
     def csrf_protect():
@@ -2240,7 +2282,8 @@ def create_app(db_path=None, market=None, start_live=True,
             rows = market.list_all(query=query, sort=sort, order=order,
                                    market=market_filter)
             _stocks_cache.set(key, rows)
-        watched = set(store.watchlist(current_user_id()))
+        watched = set(store.watchlist(current_user_id(),
+                                      workspace_id=current_workspace_id()))
         # Copy: per-user fields must never leak into the shared cache.
         return jsonify([{
             **trim_payload(row, STOCK_LIST_FIELDS),
@@ -2252,7 +2295,8 @@ def create_app(db_path=None, market=None, start_live=True,
         quote = market.get(symbol)
         if quote is None:
             return jsonify(error="Unknown symbol"), 404
-        quote["watched"] = quote["symbol"] in store.watchlist(current_user_id())
+        quote["watched"] = quote["symbol"] in store.watchlist(
+            current_user_id(), workspace_id=current_workspace_id())
         quote["atm_iv_pct"] = (options_data.get(quote["symbol"]) or {}).get("atm_iv_pct")
         return jsonify(quote)
 
@@ -2368,7 +2412,9 @@ def create_app(db_path=None, market=None, start_live=True,
     # -- API: watchlist -----------------------------------------------------
     @app.get("/api/watchlist")
     def api_watchlist():
-        return jsonify([market.get(s) for s in store.watchlist(current_user_id())
+        return jsonify([market.get(s) for s in store.watchlist(
+                            current_user_id(),
+                            workspace_id=current_workspace_id())
                         if market.get(s) is not None])
 
     @app.post("/api/watchlist")
@@ -2376,23 +2422,26 @@ def create_app(db_path=None, market=None, start_live=True,
         symbol = (request.get_json(silent=True) or {}).get("symbol", "")
         if not market.has(sym := str(symbol).upper()):
             return jsonify(error="Unknown symbol"), 400
-        store.watchlist_add(sym, user_id=current_user_id())
+        store.watchlist_add(sym, user_id=current_user_id(),
+                            workspace_id=current_workspace_id())
         invalidate_screener_digest_cache()
         return jsonify(symbol=sym, watched=True), 201
 
     @app.delete("/api/watchlist/<symbol>")
     def api_watchlist_remove(symbol):
-        store.watchlist_remove(symbol.upper(), user_id=current_user_id())
+        store.watchlist_remove(symbol.upper(), user_id=current_user_id(),
+                               workspace_id=current_workspace_id())
         invalidate_screener_digest_cache()
         return jsonify(symbol=symbol.upper(), watched=False)
 
-    def watchlist_digest_rows(user_id=None, group_id=None):
+    def watchlist_digest_rows(user_id=None, group_id=None, workspace_id=None):
         """One-glance summary of the user's watchlist: live quote, 30d
         forecast, and the nearest active price alert (if any)."""
         uid = current_user_id() if user_id is None else user_id
+        wid = workspace_id if workspace_id is not None else current_workspace_id()
         evaluate_alerts_now()
         alerts_by_symbol = {}
-        for a in store.alerts(user_id=uid):
+        for a in store.alerts(user_id=uid, workspace_id=wid):
             if not a["active"]:
                 continue
             q = market.get(a["symbol"])
@@ -2405,9 +2454,9 @@ def create_app(db_path=None, market=None, start_live=True,
             if cur is None or abs(signed) < abs(cur["distance_pct"]):
                 alerts_by_symbol[a["symbol"]] = cand
         rows = []
-        watched = store.watchlist(uid)
+        watched = store.watchlist(uid, workspace_id=wid)
         if group_id is not None:
-            grp = store.group(group_id, uid)
+            grp = store.group(group_id, uid, workspace_id=wid)
             members = set(grp["symbols"]) if grp else set()
             watched = [s for s in watched if s in members]
         for sym in watched:
@@ -2488,7 +2537,8 @@ def create_app(db_path=None, market=None, start_live=True,
 
     @app.get("/api/watchlist/groups")
     def api_groups():
-        return jsonify(store.groups(current_user_id()))
+        return jsonify(store.groups(current_user_id(),
+                                    workspace_id=current_workspace_id()))
 
     @app.post("/api/watchlist/groups")
     def api_group_create():
@@ -2497,17 +2547,19 @@ def create_app(db_path=None, market=None, start_live=True,
         if not name or len(name) > 60:
             return jsonify(error="name is required (max 60 chars)"), 400
         uid = current_user_id()
-        if any(g["name"] == name for g in store.groups(uid)):
+        wid = current_workspace_id()
+        if any(g["name"] == name for g in store.groups(uid, workspace_id=wid)):
             return jsonify(error="A group with that name exists"), 400
-        row = store.create_group(uid, name)
+        row = store.create_group(uid, name, workspace_id=wid)
         invalidate_screener_digest_cache()
         return jsonify(row), 201
 
     @app.delete("/api/watchlist/groups/<int:group_id>")
     def api_group_delete(group_id):
-        if store.group(group_id, current_user_id()) is None:
+        wid = current_workspace_id()
+        if store.group(group_id, current_user_id(), workspace_id=wid) is None:
             return jsonify(error="Unknown group"), 404
-        store.delete_group(group_id, current_user_id())
+        store.delete_group(group_id, current_user_id(), workspace_id=wid)
         invalidate_screener_digest_cache()
         return jsonify(id=group_id, removed=True)
 
@@ -2515,21 +2567,27 @@ def create_app(db_path=None, market=None, start_live=True,
     def api_group_add_member(group_id):
         data = request.get_json(silent=True) or {}
         sym = str(data.get("symbol", "")).upper()
-        if store.group(group_id, current_user_id()) is None:
+        wid = current_workspace_id()
+        if store.group(group_id, current_user_id(), workspace_id=wid) is None:
             return jsonify(error="Unknown group"), 404
         if not market.has(sym):
             return jsonify(error="Unknown symbol"), 400
-        store.group_add_member(group_id, current_user_id(), sym)
+        store.group_add_member(group_id, current_user_id(), sym,
+                               workspace_id=wid)
         invalidate_screener_digest_cache()
-        return jsonify(store.group(group_id, current_user_id())), 201
+        return jsonify(store.group(group_id, current_user_id(),
+                                   workspace_id=wid)), 201
 
     @app.delete("/api/watchlist/groups/<int:group_id>/members/<symbol>")
     def api_group_remove_member(group_id, symbol):
-        if store.group(group_id, current_user_id()) is None:
+        wid = current_workspace_id()
+        if store.group(group_id, current_user_id(), workspace_id=wid) is None:
             return jsonify(error="Unknown group"), 404
-        store.group_remove_member(group_id, current_user_id(), symbol.upper())
+        store.group_remove_member(group_id, current_user_id(), symbol.upper(),
+                                  workspace_id=wid)
         invalidate_screener_digest_cache()
-        return jsonify(store.group(group_id, current_user_id()))
+        return jsonify(store.group(group_id, current_user_id(),
+                                   workspace_id=wid))
 
     @app.post("/api/watchlist/import")
     def api_watchlist_import():
@@ -2538,7 +2596,8 @@ def create_app(db_path=None, market=None, start_live=True,
         if not isinstance(csv_text, str) or not csv_text.strip():
             return jsonify(error="csv text is required"), 400
         uid = current_user_id()
-        before = set(store.watchlist(uid))
+        wid = current_workspace_id()
+        before = set(store.watchlist(uid, workspace_id=wid))
         added, unknown = 0, []
         for line in csv_text.splitlines()[:1000]:
             token = line.split(",")[0].strip().strip('"').upper()
@@ -2548,7 +2607,7 @@ def create_app(db_path=None, market=None, start_live=True,
                 unknown.append(token)
                 continue
             if token not in before:
-                store.watchlist_add(token, user_id=uid)
+                store.watchlist_add(token, user_id=uid, workspace_id=wid)
                 before.add(token)
                 added += 1
         if added:
@@ -2563,7 +2622,8 @@ def create_app(db_path=None, market=None, start_live=True,
                 group_id = int(group_id)
             except ValueError:
                 return jsonify(error="group_id must be a number"), 400
-            if store.group(group_id, current_user_id()) is None:
+            if store.group(group_id, current_user_id(),
+                           workspace_id=current_workspace_id()) is None:
                 return jsonify(error="Unknown group"), 404
         else:
             group_id = None
@@ -2572,7 +2632,8 @@ def create_app(db_path=None, market=None, start_live=True,
     # -- API: portfolio -------------------------------------------------------
     def portfolio_rows():
         rows = []
-        for h in store.holdings(current_user_id()):
+        for h in store.holdings(current_user_id(),
+                                workspace_id=current_workspace_id()):
             quote = market.get(h["symbol"])
             if quote is not None:
                 rows.append((h, quote))
@@ -2622,11 +2683,12 @@ def create_app(db_path=None, market=None, start_live=True,
     def api_portfolio():
         return jsonify(portfolio_summary())
 
-    def portfolio_forecast_result(horizon, user_id=None):
+    def portfolio_forecast_result(horizon, user_id=None, workspace_id=None):
         uid = current_user_id() if user_id is None else user_id
+        wid = workspace_id if workspace_id is not None else current_workspace_id()
         holdings, by_currency = [], {}
         conf_wsum, conf_wchange = {}, {}  # currency -> Σweight, Σweight·value·change%
-        for h in store.holdings(uid):
+        for h in store.holdings(uid, workspace_id=wid):
             quote = market.get(h["symbol"])
             if quote is None:
                 continue
@@ -2940,24 +3002,25 @@ def create_app(db_path=None, market=None, start_live=True,
             return jsonify(error="qty (number) is required"), 400
         if qty <= 0 or buy_price <= 0:
             return jsonify(error="qty and buy_price must be positive"), 400
-        store.holding_add(symbol, qty, buy_price, user_id=current_user_id())
+        store.holding_add(symbol, qty, buy_price, user_id=current_user_id(),
+                          workspace_id=current_workspace_id())
         return jsonify(symbol=symbol, qty=qty, avg_buy_price=buy_price), 201
 
     def api_holding_remove(symbol):
-        store.holding_remove(symbol.upper(), user_id=current_user_id())
+        store.holding_remove(symbol.upper(), user_id=current_user_id(),
+                             workspace_id=current_workspace_id())
         return jsonify(symbol=symbol.upper(), removed=True)
 
     # -- API: price alerts -----------------------------------------------------
     def enriched_alerts():
         evaluate_alerts_now()
         return [enrich_alert(a, market.get(a["symbol"]))
-                for a in store.alerts(user_id=current_user_id())]
+                for a in store.alerts(user_id=current_user_id(),
+                                      workspace_id=current_workspace_id())]
 
     def owned_alert(alert_id):
-        alert = store.alert(alert_id)
-        if alert is None or alert["user_id"] != current_user_id():
-            return None
-        return alert
+        return store.alert(alert_id, workspace_id=current_workspace_id(),
+                           user_id=current_user_id())
 
     @app.get("/api/alerts")
     def api_alerts():
@@ -2984,7 +3047,8 @@ def create_app(db_path=None, market=None, start_live=True,
             current = market.get(symbol)["price"]
             alert = store.alert_add(symbol, condition, current, note,
                                     user_id=current_user_id(),
-                                    trailing_pct=trailing_pct, peak_price=current)
+                                    trailing_pct=trailing_pct, peak_price=current,
+                                    workspace_id=current_workspace_id())
         else:
             try:
                 target = float(data["target_price"])
@@ -2993,12 +3057,14 @@ def create_app(db_path=None, market=None, start_live=True,
             if target <= 0:
                 return jsonify(error="target_price must be positive"), 400
             alert = store.alert_add(symbol, condition, target, note,
-                                    user_id=current_user_id())
+                                    user_id=current_user_id(),
+                                    workspace_id=current_workspace_id())
         audit("alert_created", f"{symbol} {condition}", target=str(alert["id"]),
               after=alert)
         evaluate_alerts_now()  # fires immediately if the condition already holds
-        return jsonify(enrich_alert(store.alert(alert["id"]),
-                                    market.get(symbol))), 201
+        return jsonify(enrich_alert(store.alert(
+            alert["id"], workspace_id=current_workspace_id(),
+            user_id=current_user_id()), market.get(symbol))), 201
 
     @app.patch("/api/alerts/<int:alert_id>")
     def api_alert_patch(alert_id):
@@ -3008,16 +3074,23 @@ def create_app(db_path=None, market=None, start_live=True,
         if not isinstance(data.get("active"), bool):
             return jsonify(error="active (boolean) is required"), 400
         if data["active"]:
-            store.alert_reactivate(alert_id)
-            _a = store.alert(alert_id)
+            store.alert_reactivate(alert_id, workspace_id=current_workspace_id(),
+                                   user_id=current_user_id())
+            _a = store.alert(alert_id, workspace_id=current_workspace_id(),
+                             user_id=current_user_id())
             if _a and _a["condition"] == "trailing":
                 _q = market.get(_a["symbol"])
                 if _q:
-                    store.alert_update_peak(alert_id, _q["price"])  # reset peak
+                    store.alert_update_peak(
+                        alert_id, _q["price"],
+                        workspace_id=current_workspace_id(),
+                        user_id=current_user_id())  # reset peak
             evaluate_alerts_now()
         else:
-            store.alert_deactivate(alert_id)
-        alert = store.alert(alert_id)
+            store.alert_deactivate(alert_id, workspace_id=current_workspace_id(),
+                                   user_id=current_user_id())
+        alert = store.alert(alert_id, workspace_id=current_workspace_id(),
+                            user_id=current_user_id())
         audit("alert_updated", f"active={data['active']}",
               target=str(alert_id), after=alert)
         return jsonify(enrich_alert(alert, market.get(alert["symbol"])))
@@ -3027,7 +3100,8 @@ def create_app(db_path=None, market=None, start_live=True,
         existing = owned_alert(alert_id)
         if existing is None:
             return jsonify(error="Unknown alert"), 404
-        store.alert_remove(alert_id)
+        store.alert_remove(alert_id, workspace_id=current_workspace_id(),
+                           user_id=current_user_id())
         audit("alert_deleted", target=str(alert_id), before=existing)
         return jsonify(id=alert_id, removed=True)
 
@@ -4286,19 +4360,23 @@ def create_app(db_path=None, market=None, start_live=True,
             if not 0 < trailing_pct < 90:
                 return jsonify(error="trailing_pct must be between 0 and 90"), 400
         row = store.save_template(current_user_id(), name, condition, trailing_pct,
-                                  str(data.get("note", ""))[:200])
+                                  str(data.get("note", ""))[:200],
+                                  workspace_id=current_workspace_id())
         return jsonify(row), 201
 
     @app.delete("/api/alert-templates/<int:tpl_id>")
     def api_template_delete(tpl_id):
-        if store.template(tpl_id, current_user_id()) is None:
+        if store.template(tpl_id, current_user_id(),
+                          workspace_id=current_workspace_id()) is None:
             return jsonify(error="Unknown template"), 404
-        store.delete_template(tpl_id, current_user_id())
+        store.delete_template(tpl_id, current_user_id(),
+                              workspace_id=current_workspace_id())
         return jsonify(id=tpl_id, removed=True)
 
     @app.post("/api/alert-templates/<int:tpl_id>/apply")
     def api_template_apply(tpl_id):
-        tpl = store.template(tpl_id, current_user_id())
+        tpl = store.template(tpl_id, current_user_id(),
+                             workspace_id=current_workspace_id())
         if tpl is None:
             return jsonify(error="Unknown template"), 404
         data = request.get_json(silent=True) or {}
@@ -4310,7 +4388,8 @@ def create_app(db_path=None, market=None, start_live=True,
             current = market.get(symbol)["price"]
             alert = store.alert_add(symbol, "trailing", current, tpl["note"],
                                     user_id=uid, trailing_pct=tpl["trailing_pct"],
-                                    peak_price=current)
+                                    peak_price=current,
+                                    workspace_id=current_workspace_id())
         else:
             try:
                 target = float(data["target_price"])
@@ -4319,7 +4398,8 @@ def create_app(db_path=None, market=None, start_live=True,
             if target <= 0:
                 return jsonify(error="target_price must be positive"), 400
             alert = store.alert_add(symbol, tpl["condition"], target, tpl["note"],
-                                    user_id=uid)
+                                    user_id=uid,
+                                    workspace_id=current_workspace_id())
         evaluate_alerts_now()
         return jsonify(enrich_alert(store.alert(alert["id"]), market.get(symbol))), 201
 
@@ -4406,7 +4486,8 @@ def create_app(db_path=None, market=None, start_live=True,
     # -- API: screener presets -------------------------------------------------------
     @app.get("/api/screener/presets")
     def api_presets():
-        return jsonify(store.presets(current_user_id()))
+        return jsonify(store.presets(current_user_id(),
+                                    workspace_id=current_workspace_id()))
 
     @app.post("/api/screener/presets")
     def api_preset_save():
@@ -4418,14 +4499,17 @@ def create_app(db_path=None, market=None, start_live=True,
         if not isinstance(params, dict):
             return jsonify(error="params must be an object"), 400
         clean = {str(k): str(v) for k, v in params.items() if v not in (None, "")}
-        return jsonify(store.save_preset(current_user_id(), name, clean)), 201
+        return jsonify(store.save_preset(current_user_id(), name, clean,
+                                         workspace_id=current_workspace_id())), 201
 
     @app.delete("/api/screener/presets/<int:preset_id>")
     def api_preset_delete(preset_id):
-        mine = {p["id"] for p in store.presets(current_user_id())}
+        mine = {p["id"] for p in store.presets(current_user_id(),
+                                                workspace_id=current_workspace_id())}
         if preset_id not in mine:
             return jsonify(error="Unknown preset"), 404
-        store.delete_preset(preset_id, current_user_id())
+        store.delete_preset(preset_id, current_user_id(),
+                            workspace_id=current_workspace_id())
         return jsonify(id=preset_id, removed=True)
 
     # -- API: backtest simulator ---------------------------------------------------------
@@ -4875,13 +4959,13 @@ def create_app(db_path=None, market=None, start_live=True,
             "app": "stock-tracker", "version": 1,
             "exported_at": datetime.now().isoformat(timespec="seconds"),
             "user": user,
-            "watchlist": store.watchlist(uid),
-            "holdings": store.holdings(uid),
+            "watchlist": store.watchlist(uid, workspace_id=current_workspace_id()),
+            "holdings": store.holdings(uid, workspace_id=current_workspace_id()),
             "alerts": [{k: a[k] for k in
                         ("symbol", "condition", "target_price", "note", "active")}
-                       for a in store.alerts(user_id=uid)],
+                       for a in store.alerts(user_id=uid, workspace_id=current_workspace_id())],
             "presets": [{"name": p["name"], "params": p["params"]}
-                        for p in store.presets(uid)],
+                        for p in store.presets(uid, workspace_id=current_workspace_id())],
         }
         return Response(json.dumps(payload, indent=2),
                         mimetype="application/json", headers={
