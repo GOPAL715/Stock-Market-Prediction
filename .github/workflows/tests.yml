@@ -22,10 +22,13 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install test and quality tools
-        run: pip install -r requirements.txt ruff==0.17.8 coverage==7.18.0
+        run: pip install -r requirements.txt ruff==0.17.8 coverage==7.18.0 mypy==1.20.2
 
       - name: Ruff (E, F, I, UP, B)
         run: ruff check .
+
+      - name: Typing gate (mypy)
+        run: mypy
 
       - name: JavaScript syntax
         shell: bash
@@ -48,7 +51,9 @@ jobs:
           tests.test_audit
           tests.test_auth
           tests.test_backtest
+          tests.test_billing
           tests.test_brokerdata
+          tests.test_feed
           tests.test_compare
           tests.test_docker_config
           tests.test_formula_alerts
@@ -59,10 +64,12 @@ jobs:
           tests.test_notification_prefs
           tests.test_notifications
           tests.test_observability
+          tests.test_oidc
           tests.test_paper_trades
           tests.test_planner
           tests.test_prediction
           tests.test_realdata
+          tests.test_route_split
           tests.test_settings
           tests.test_strategy_alerts
           tests.test_stream
@@ -99,7 +106,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install dependencies and Postgres driver
-        run: pip install -r requirements.txt "psycopg[binary]>=3.1,<4"
+        run: pip install -r requirements.txt -r requirements-prod.txt
       - name: Postgres parity suite
         env:
           STOCK_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/stock_test
@@ -124,7 +131,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install dependencies and Redis driver
-        run: pip install -r requirements.txt "redis>=5,<6"
+        run: pip install -r requirements.txt -r requirements-prod.txt
       - name: Redis adapter suite
         env:
           STOCK_TEST_REDIS_URL: redis://localhost:6379/0

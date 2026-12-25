@@ -59,6 +59,17 @@ class TestJobQueueUnit(unittest.TestCase):
             self.assertEqual(store.job(row["id"])["status"], "done")
         self.assertEqual(q._threads, [])
 
+    def test_warehouse_export_failure_marks_job_error(self):
+        with tempfile.TemporaryDirectory() as td:
+            app = create_app(db_path=str(Path(td) / "stock.db"),
+                             market=MarketEngine(), start_live=False,
+                             auth_required=False)
+            with patch("warehouse.export_query", side_effect=RuntimeError("export failed")):
+                row = app.config["JOB_QUEUE"].enqueue(
+                    0, "warehouse_export", {"out_dir": td, "kinds": ["prices"]})
+            self.assertEqual(row["status"], "error")
+            self.assertIn("export failed", row["error"])
+
     def test_encrypted_backup_job_roundtrip(self):
         with tempfile.TemporaryDirectory() as td:
             db = Path(td) / "stock.db"
@@ -102,6 +113,17 @@ class TestJobEndpoints(unittest.TestCase):
         self.assertEqual(self.client.get("/api/jobs/9999").status_code, 404)
         self.assertEqual(self.client.post("/api/jobs", json={
             "kind": "nope"}).status_code, 400)
+
+    def test_internal_jobs_and_untrusted_paths_are_rejected(self):
+        for kind in ("warehouse_export", "encrypted_backup", "webhook_delivery"):
+            with self.subTest(kind=kind):
+                self.assertEqual(self.client.post("/api/jobs", json={
+                    "kind": kind, "payload": {"out_dir": "elsewhere"}}).status_code, 400)
+        for payload in ({"out_dir": "elsewhere"}, {"market": "../../x"},
+                        {"date": "../../x"}):
+            with self.subTest(payload=payload):
+                self.assertEqual(self.client.post("/api/jobs", json={
+                    "kind": "screener_digest", "payload": payload}).status_code, 400)
 
 
 class ScreenerDigestJobTests(unittest.TestCase):
@@ -151,9 +173,10 @@ class ScreenerDigestJobTests(unittest.TestCase):
              "price": 420.0, "change_pct": -0.4, "score": 0.75},
         ]
         with tempfile.TemporaryDirectory() as tmpdir:
+            app.config["SCREENER_DIGEST_OUT_DIR"] = tmpdir
             payload = {"market": "US", "filters": {"signal": "any"},
                        "top_n": 10, "channel": "file", "date": "2026-12-19",
-                       "out_dir": tmpdir, "rows": rows}
+                       "rows": rows}
             res = client.post("/api/jobs", json={
                 "kind": "screener_digest", "payload": payload})
             self.assertEqual(res.status_code, 201, res.get_data(as_text=True)[:300])
@@ -205,10 +228,11 @@ class ScreenerDigestJobTests(unittest.TestCase):
         client = create_app(db_path=f.name, market=MarketEngine(mode="simulated"),
                             start_live=False, auth_required=False).test_client()
         with tempfile.TemporaryDirectory() as tmpdir:
+            client.application.config["SCREENER_DIGEST_OUT_DIR"] = tmpdir
             res = client.post("/api/jobs", json={
                 "kind": "screener_digest",
                 "payload": {"market": "US", "date": "2026-12-19",
-                            "out_dir": tmpdir, "top_n": "not-a-number"}})
+                            "top_n": "not-a-number"}})
             self.assertEqual(res.status_code, 201)
             job = res.get_json()
             self.assertEqual(job["status"], "error")

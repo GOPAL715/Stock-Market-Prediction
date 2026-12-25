@@ -38,4 +38,42 @@
   es.addEventListener("tick", () => {
     window.dispatchEvent(new Event("stocktick"));
   });
+
+  function showFeedStatus(message) {
+    let banner = document.querySelector("#feed-status");
+    if (!banner) {
+      banner = document.createElement("div");
+      banner.id = "feed-status";
+      banner.className = "banner warn";
+      banner.setAttribute("role", "status");
+      document.body.prepend(banner);
+    }
+    if (message) {
+      banner.textContent = message;
+      banner.hidden = false;
+    } else {
+      banner.hidden = true;
+    }
+  }
+
+  es.addEventListener("feed_status", (e) => {
+    try {
+      const d = JSON.parse(e.data);
+      const status = d.data || d;
+      const provider = status.provider || "Live feed";
+      const message = status.stale
+        ? `${provider}: stale or disconnected — reconnecting automatically`
+        : status.reconnecting
+          ? `${provider}: reconnecting (attempt ${status.attempts || 1})`
+          : "";
+      showFeedStatus(message);
+      window.dispatchEvent(new CustomEvent("stockfeedstatus", { detail: status }));
+    } catch { /* ignore malformed events */ }
+  });
+  es.onerror = () => {
+    showFeedStatus("Live stream interrupted — reconnecting automatically");
+  };
+  es.onopen = () => {
+    showFeedStatus("");
+  };
 })();

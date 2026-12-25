@@ -259,21 +259,50 @@ def create_brokers_blueprint(*, store, market, broker_fetcher, broker_creds,
                                "data": state["latest"]}, user_id=uid)
 
             def on_error(_error):
-                state["connected"] = state["running"] = False
-                state["last_error"] = "Upstox stream failed; reconnect or restart"
+                state["connected"] = False
+                state["last_error"] = "Upstox stream interrupted; reconnecting"
 
             def on_close(*_args):
-                state["connected"] = state["running"] = False
+                state["connected"] = False
 
-            stream = UpstoxStream(creds["access_token"], on_message, on_error, on_close)
+            state["attempts"] = 0
+            state["backoff_s"] = 0.0
+            state["reconnecting"] = False
+
+            def make_stream():
+                return UpstoxStream(creds["access_token"], on_message,
+                                    on_error, on_close)
+
+            stream = make_stream()
             state["stream"] = stream
             stream_states[uid] = state
 
+            from feed import backoff_delay
+            max_retries = int(os.environ.get("STOCK_FEED_MAX_RETRIES", "10"))
+
             def run_stream():
-                try:
-                    stream.start(keys)
-                except Exception as exc:  # noqa: BLE001 - background provider boundary
-                    on_error(exc)
+                attempts = 0
+                while stream_states.get(uid) is state and state["running"]:
+                    try:
+                        current_stream = state.get("stream") or make_stream()
+                        current_stream.start(keys)
+                    except Exception as exc:  # noqa: BLE001 - background provider boundary
+                        on_error(exc)
+                    if stream_states.get(uid) is not state or not state["running"]:
+                        break
+                    attempts += 1
+                    state["attempts"] = attempts
+                    if attempts > max_retries:
+                        state["reconnecting"] = False
+                        break
+                    delay = backoff_delay(attempts)
+                    state["backoff_s"] = round(delay, 3)
+                    state["reconnecting"] = True
+                    deadline = time.monotonic() + delay
+                    while stream_states.get(uid) is state and time.monotonic() < deadline:
+                        time.sleep(min(0.2, max(0.0, deadline - time.monotonic())))
+                    if stream_states.get(uid) is state and state["running"]:
+                        state["stream"] = make_stream()
 
             threading.Thread(target=run_stream, daemon=True).start()
             return jsonify(started=True, symbols=keys)
@@ -287,10 +316,16 @@ def create_brokers_blueprint(*, store, market, broker_fetcher, broker_creds,
         state = stream_states.get(current_user_id())
         if not state:
             return jsonify(running=False, connected=False, symbols=[])
+        from feed import feed_stale
         return jsonify(running=state["running"], connected=state["connected"],
                        symbols=state["symbols"],
                        last_message_at=state["last_message_at"],
-                       last_error=state["last_error"], latest=state["latest"])
+                       last_error=state["last_error"], latest=state["latest"],
+                       stale=feed_stale(state.get("last_message_at"),
+                                        float(os.environ.get("STOCK_FEED_STALE_S", "30"))),
+                       reconnecting=bool(state.get("reconnecting")),
+                       attempts=int(state.get("attempts") or 0),
+                       backoff_s=float(state.get("backoff_s") or 0.0))
 
     @bp.delete("/api/brokers/upstox/stream")
     def api_upstox_stream_stop():
