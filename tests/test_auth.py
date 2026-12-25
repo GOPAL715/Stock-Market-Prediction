@@ -162,7 +162,7 @@ class TestAuthFlow(unittest.TestCase):
         self.assertEqual(offenders, [])
 
     def test_https_cookie_and_hsts_flags(self):
-        with patch.dict("os.environ", {"STOCK_HTTPS": "1"}, clear=False):
+        with patch.dict("os.environ", {"STOCK_HTTPS": "1", "STOCK_SECRET_KEY": "test-secret"}, clear=False):
             secure_app = create_app(
                 db_path=tempfile.NamedTemporaryFile(suffix=".db", delete=False).name,
                 market=MarketEngine(), start_live=False)
@@ -181,6 +181,13 @@ class TestAuthFlow(unittest.TestCase):
         self.assertFalse(local_app.config["SESSION_COOKIE_SECURE"])
         self.assertNotIn("Secure", local_response.headers.get("Set-Cookie", ""))
         self.assertNotIn("Strict-Transport-Security", local_response.headers)
+
+    def test_https_requires_a_private_secret(self):
+        for secret in ("", "  ", "dev-only-change-me-in-production"):
+            with self.subTest(secret=repr(secret)):
+                with patch.dict("os.environ", {"STOCK_HTTPS": "1", "STOCK_SECRET_KEY": secret}):
+                    with self.assertRaisesRegex(RuntimeError, "STOCK_SECRET_KEY"):
+                        create_app(market=MarketEngine(), start_live=False)
 
 
 if __name__ == "__main__":

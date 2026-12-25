@@ -75,7 +75,7 @@ server snapshot is rejected and recorded as a conflict.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `STOCK_SECRET_KEY` | dev value | Session signing + broker credential encryption. **Mandatory in production.** |
+| `STOCK_SECRET_KEY` | dev value | Session signing + broker credential encryption. Required with `STOCK_HTTPS=1`; use a long random private value. |
 | `STOCK_HTTPS` | `0` | Set to `1` behind an HTTPS reverse proxy; enables Secure session cookies and HSTS. |
 | `STOCK_MARKET_MODE` | `simulated` (`auto` in Docker) | `simulated` / `auto` / `real` |
 | `STOCK_DB_PATH` | `stock.db` | SQLite database file |
@@ -190,6 +190,9 @@ plain HTTP to HTTPS. With `STOCK_HTTPS=1`, the app marks its session cookie
 `Secure` and sends `Strict-Transport-Security: max-age=31536000;
 includeSubDomains`. Keep the setting at `0` for local HTTP development; HSTS
 must not be enabled on a hostname that is still expected to serve HTTP.
+When `STOCK_HTTPS=1`, startup rejects a missing, blank, or development-default
+`STOCK_SECRET_KEY`. Plain HTTP mode is for development and does not enforce
+this check.
 
 All pages send a strict `Content-Security-Policy` (`default-src 'self'`,
 `script-src 'self'`, `style-src 'self'`, `object-src 'none'`, `frame-ancestors

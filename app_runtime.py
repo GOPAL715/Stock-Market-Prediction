@@ -140,11 +140,15 @@ def create_app(db_path=None, market=None, start_live=True,
     db_path = db_path or os.environ.get("STOCK_DB_PATH", "stock.db")
     app = Flask(__name__)
     app.register_blueprint(docs_bp)
-    # Sessions sign cookies with this — set STOCK_SECRET_KEY in production.
-    app.secret_key = os.environ.get("STOCK_SECRET_KEY", "dev-only-change-me-in-production")
     https_enabled = os.environ.get("STOCK_HTTPS", "0").strip().lower() in {
         "1", "true", "yes", "on",
     }
+    # Secure deployments must not use the public development signing key.
+    secret = os.environ.get("STOCK_SECRET_KEY", "")
+    development_secret = "dev-only-change-me-in-production"
+    if https_enabled and (not secret.strip() or secret.strip() == development_secret):
+        raise RuntimeError("STOCK_SECRET_KEY must be set to a private value when STOCK_HTTPS is enabled")
+    app.secret_key = secret or development_secret
     app.config.update(
         PERMANENT_SESSION_LIFETIME=timedelta(days=7),
         SESSION_COOKIE_HTTPONLY=True,
