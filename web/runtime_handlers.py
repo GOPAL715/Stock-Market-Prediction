@@ -224,12 +224,9 @@ def register_runtime_handlers(app, ctx):
         for i, kind in enumerate(kinds):
             sql, params = sources[kind]
             path = Path(out_dir) / f'{kind}-{stamp}.csv'
-            try:
-                with ctx.store._connect() as conn:
-                    info = export_query(conn, sql, params, path, EXPORT_SCHEMAS[kind])
-                results[kind] = write_manifest(out_dir, kind, info)
-            except Exception as exc:
-                results[kind] = {'error': str(exc)}
+            with ctx.store._connect() as conn:
+                info = export_query(conn, sql, params, path, EXPORT_SCHEMAS[kind])
+            results[kind] = write_manifest(out_dir, kind, info)
             progress(i + 1, len(kinds))
         results['cleanup_removed'] = cleanup_exports(out_dir, keep=int(payload.get('keep', 5)))
         return results
@@ -3892,6 +3889,8 @@ def register_runtime_handlers(app, ctx):
     def api_export():
         uid = current_user_id()
         user = ctx.store.get_user(uid) if uid else None
+        if user is not None:
+            user = {'id': user['id'], 'username': user['username']}
         payload = {'app': 'stock-tracker', 'version': 1, 'exported_at': datetime.now().isoformat(timespec='seconds'), 'user': user, 'watchlist': ctx.store.watchlist(uid), 'holdings': ctx.store.holdings(uid), 'alerts': [{k: a[k] for k in ('symbol', 'condition', 'target_price', 'note', 'active')} for a in ctx.store.alerts(user_id=uid)], 'presets': [{'name': p['name'], 'params': p['params']} for p in ctx.store.presets(uid)]}
         return Response(json.dumps(payload, indent=2), mimetype='application/json', headers={'Content-Disposition': 'attachment; filename="stock-export.json"'})
 

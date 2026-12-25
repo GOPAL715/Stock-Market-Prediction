@@ -59,6 +59,17 @@ class TestJobQueueUnit(unittest.TestCase):
             self.assertEqual(store.job(row["id"])["status"], "done")
         self.assertEqual(q._threads, [])
 
+    def test_warehouse_export_failure_marks_job_error(self):
+        with tempfile.TemporaryDirectory() as td:
+            app = create_app(db_path=str(Path(td) / "stock.db"),
+                             market=MarketEngine(), start_live=False,
+                             auth_required=False)
+            with patch("warehouse.export_query", side_effect=RuntimeError("export failed")):
+                row = app.config["JOB_QUEUE"].enqueue(
+                    0, "warehouse_export", {"out_dir": td, "kinds": ["prices"]})
+            self.assertEqual(row["status"], "error")
+            self.assertIn("export failed", row["error"])
+
     def test_encrypted_backup_job_roundtrip(self):
         with tempfile.TemporaryDirectory() as td:
             db = Path(td) / "stock.db"

@@ -13,6 +13,17 @@ def make_client():
 
 
 class TestImportExport(unittest.TestCase):
+    def test_export_only_contains_public_account_fields(self):
+        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        f.close()
+        app = create_app(db_path=f.name, market=MarketEngine(), start_live=False)
+        client = app.test_client()
+        self.assertEqual(client.post("/register", data={
+            "username": "exportuser", "password": "password123"}).status_code, 302)
+        user = client.get("/api/export").get_json()["user"]
+        self.assertEqual(set(user), {"id", "username"})
+        self.assertEqual(user["username"], "exportuser")
+
     def test_roundtrip(self):
         src = make_client()
         src.post("/api/watchlist", json={"symbol": "AAPL"})

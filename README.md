@@ -38,6 +38,9 @@ fallback per symbol.
   Docker deployment, optional Postgres backend and Redis queue,
   i18n/multi-currency and a JSON metrics endpoint.
 
+Account data exports include only the account ID and username in their `user`
+field; internal session state and credentials are not exported.
+
 ## Quick start
 
 ```bash
@@ -72,7 +75,7 @@ server snapshot is rejected and recorded as a conflict.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `STOCK_SECRET_KEY` | dev value | Session signing + broker credential encryption. **Mandatory in production.** |
+| `STOCK_SECRET_KEY` | dev value | Session signing + broker credential encryption. Required with `STOCK_HTTPS=1`; use a long random private value. |
 | `STOCK_HTTPS` | `0` | Set to `1` behind an HTTPS reverse proxy; enables Secure session cookies and HSTS. |
 | `STOCK_MARKET_MODE` | `simulated` (`auto` in Docker) | `simulated` / `auto` / `real` |
 | `STOCK_DB_PATH` | `stock.db` | SQLite database file |
@@ -87,6 +90,11 @@ server snapshot is rejected and recorded as a conflict.
 | `STOCK_BASE_URL` | `http://127.0.0.1:5000` | Base URL used to build default OAuth redirect URIs |
 | `STRIPE_SECRET_KEY` / `STRIPE_PRICE_PRO` / `STRIPE_WEBHOOK_SECRET` | unset | Live Stripe Checkout + Billing Portal and HMAC-verified, replay-guarded webhooks; unset keeps offline sandbox checkout |
 | `STOCK_FEED_WS_URL` / `STOCK_FEED_SYMBOLS` / `STOCK_FEED_STALE_S` | unset / `30` | Optional WebSocket real-time feed with exponential-backoff reconnect and stale-feed status via `/api/feed/status` |
+
+Checkout return URLs are set by the server; clients must not supply
+`success_url` or `cancel_url` when creating a checkout session. Configure the
+reverse proxy to reject untrusted Host headers because the server constructs
+return URLs from the request host.
 
 The public job endpoint accepts `ping` and `screener_digest` only. Digest
 output is written to the server-configured `STOCK_DIGEST_DIR` (default
@@ -135,7 +143,9 @@ Back up first with `docker compose exec stock-tracker python scripts/backup.py
 
 For a shared multi-user installation, use the production Compose profile. It
 starts the app with a Postgres 16 database, Redis 7 for the shared job queue
-and rate limiter, and persistent volumes for all three:
+and rate limiter, and persistent volumes for all three. The production profile
+defaults to secure cookies and HSTS; put an HTTPS reverse proxy in front of it
+before using it. For isolated HTTP testing only, set `STOCK_HTTPS=0` explicitly.
 
 ```powershell
 $env:STOCK_SECRET_KEY = "<long random string>"
@@ -185,6 +195,9 @@ plain HTTP to HTTPS. With `STOCK_HTTPS=1`, the app marks its session cookie
 `Secure` and sends `Strict-Transport-Security: max-age=31536000;
 includeSubDomains`. Keep the setting at `0` for local HTTP development; HSTS
 must not be enabled on a hostname that is still expected to serve HTTP.
+When `STOCK_HTTPS=1`, startup rejects a missing, blank, or development-default
+`STOCK_SECRET_KEY`. Plain HTTP mode is for development and does not enforce
+this check.
 
 All pages send a strict `Content-Security-Policy` (`default-src 'self'`,
 `script-src 'self'`, `style-src 'self'`, `object-src 'none'`, `frame-ancestors

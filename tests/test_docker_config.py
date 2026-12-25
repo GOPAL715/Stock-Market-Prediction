@@ -52,6 +52,7 @@ class DockerConfigTests(unittest.TestCase):
         # Secrets must come from the environment, not hardcoded values.
         self.assertIn("${STOCK_SECRET_KEY:?", prod)
         self.assertIn("${STOCK_DB_PASSWORD:?", prod)
+        self.assertIn('STOCK_HTTPS: "${STOCK_HTTPS:-1}"', prod)
         self.assertNotIn("postgres:postgres@", prod)
         req = (root / "requirements-prod.txt").read_text(encoding="utf-8")
         self.assertIn("psycopg", req)
