@@ -549,6 +549,7 @@ CREATE TABLE IF NOT EXISTS nifty_prediction_outcomes (
     mfe_pts REAL,
     mae_pts REAL,
     eval_method TEXT NOT NULL DEFAULT 'close_price',
+    failure_tag TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 """

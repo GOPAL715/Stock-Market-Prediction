@@ -8,7 +8,9 @@ from nifty_evaluation import (
     evaluate_prediction_outcome,
     get_accuracy_ledger,
     get_daily_digest,
+    get_failures_by_tag,
     log_monitoring_event,
+    tag_prediction_failure,
 )
 from nifty_feed import NIFTY_SPOT_INSTRUMENT
 from nifty_logic import NiftySignals
@@ -62,6 +64,9 @@ class TestNiftyEvaluation(unittest.TestCase):
             self.assertEqual(out["outcome_status"], "INCORRECT_DIRECTIONAL")
             self.assertEqual(out["mfe_pts"], 55.0)
             self.assertEqual(out["mae_pts"], -45.0)
+            tag_prediction_failure(db_path, snap["id"], "REGIME_FLIP")
+            tagged = get_failures_by_tag(db_path, "REGIME_FLIP")
+            self.assertEqual(len(tagged), 1)
 
     def test_unevaluable_and_ledger_reconciliation(self):
         with tempfile.TemporaryDirectory() as tmp:

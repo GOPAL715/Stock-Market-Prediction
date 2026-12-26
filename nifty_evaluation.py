@@ -212,3 +212,37 @@ def get_daily_digest(db_path: str, ist_date: str) -> dict:
         "avg_mfe_pts": round(sum(mfes) / len(mfes), 2) if mfes else 0.0,
         "avg_mae_pts": round(sum(maes) / len(maes), 2) if maes else 0.0,
     }
+
+
+VALID_FAILURE_TAGS = frozenset(
+    {"REGIME_FLIP", "RESISTANCE_REJECTION", "HIGH_VOLATILITY_WHIPSAW", "NEWS_SPIKE"}
+)
+
+
+def tag_prediction_failure(db_path: str, snapshot_id: int, failure_tag: str) -> None:
+    """Tag an evaluated prediction outcome with a failure mode."""
+    if failure_tag not in VALID_FAILURE_TAGS:
+        raise ValueError(f"invalid failure_tag {failure_tag!r}")
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute(
+            "UPDATE nifty_prediction_outcomes SET failure_tag = ? WHERE snapshot_id = ?",
+            (failure_tag, snapshot_id),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def get_failures_by_tag(db_path: str, failure_tag: str) -> list[dict]:
+    """Return evaluated outcomes matching a failure_tag."""
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    try:
+        rows = conn.execute(
+            "SELECT * FROM nifty_prediction_outcomes WHERE failure_tag = ?",
+            (failure_tag,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
