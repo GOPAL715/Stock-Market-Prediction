@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 class RouteSplitTests(unittest.TestCase):
     def test_app_runtime_contains_no_route_handlers(self):
-        source = (ROOT / "app_runtime.py").read_text(encoding="utf-8")
+        source = (ROOT / "backend" / "app_runtime.py").read_text(encoding="utf-8")
         tree = ast.parse(source)
         create_app_fn = next(n for n in tree.body
                              if isinstance(n, ast.FunctionDef) and n.name == "create_app")
@@ -43,10 +43,11 @@ class RouteSplitTests(unittest.TestCase):
                          "account.api_settings_get", "brokers.api_broker_quote",
                          "portfolio.api_portfolio", "backtests.api_backtest",
                          "market.api_stocks", "predictions.api_prediction"):
-            self.assertTrue(app.view_functions[endpoint].__module__.startswith("web."),
+            self.assertTrue(app.view_functions[endpoint].__module__.startswith("backend.web."),
                             f"{endpoint} is defined outside web/")
-        self.assertTrue((ROOT / "web" / "runtime_handlers.py").is_file())
+        self.assertTrue((ROOT / "backend" / "web" / "runtime_handlers.py").is_file())
 
 
 if __name__ == "__main__":
     unittest.main()
+

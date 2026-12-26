@@ -1,12 +1,11 @@
 # Stock Tracker
 
 A local-first market dashboard for US and Indian stocks, plus crypto, forex,
-futures, indices and ETFs. Built with **Python 3.12 + Flask + SQLite** and a
-vanilla-JavaScript production frontend (no build step). An isolated React +
-TypeScript + Vite workspace is also available under `frontend/` for the
-incremental UI migration. The app runs fully offline in simulated mode, and in
-`auto` mode it uses delayed Yahoo Finance data with a simulated fallback per
-symbol.
+futures, indices and ETFs. The service uses **Python 3.12 + Flask + SQLite**;
+the repo includes a React + TypeScript + Vite frontend alongside existing
+Flask-served pages during migration. It runs fully offline in simulated mode,
+and in `auto` mode it uses delayed Yahoo Finance data with a simulated fallback
+per symbol.
 
 ## Highlights
 
@@ -349,42 +348,27 @@ curl localhost:5000/api/paper-trades
 
 ## Project layout
 
+```text
+backend/          Canonical Flask app, domain services, persistence, providers,
+                  and backend.web route blueprints
+app.py            Stable WSGI/development entry point (app:app, python app.py)
+*.py              Thin compatibility shims for existing root-level imports
+web/              Compatibility shims for the former web.* route imports
+frontend/         React + TypeScript + Vite client
+static/, templates/ Existing Flask-served pages and static assets during migration
+tests/            Python contract, API, and offline behavior tests
+scripts/          Smoke checks, backup, A/B experiments, and benchmarks
+Dockerfile        Production image still serves app:app
 ```
-app.py            App factory, wiring and remaining routes
-market.py         Symbol universe, simulated engine, market hours
-realdata.py       Yahoo fetch + SQLite price cache + bhavcopy import
-prediction.py     Ensemble model, intervals, walk-forward backtest
-backtest.py       Close/OHLC simulators, DSL, optimizers, strategy JSON
-tracking.py       Accuracy, paper portfolio, analytics, broker imports
-fundamentals.py   Fundamentals/options/financials caches and analytics
-brokerdata.py     BYOK providers, encryption, masking, Upstox client
-alerts.py         Alert condition evaluation
-planner.py        SIP / goal planner math
-auth.py           Password hashing, API keys, VAPID keypairs
-mfa.py            TOTP two-factor authentication (RFC 6238, stdlib only)
-db.py             SQLite schema, migrations and Store methods
-jobs.py           Durable background job queue
-security.py       Rate limiting and CSRF helpers
-observability.py  Structured logs, metrics, redaction
-scale.py          External queue adapter + read-replica router
-perf.py           Bounded TTL cache and payload trimming
-tax.py            FIFO capital-gains reports (India / US)
-workspaces.py     Workspace role matrix
-i18n.py           Translation catalogue and FX helpers
-seasonality.py    Permutation-tested calendar effects
-narratives.py     Grounded narrative generation (local LLM opt-in)
-billing.py        Plans, Stripe live/sandbox checkout, portal, verified webhooks
-oidc.py           External OIDC discovery, PKCE, JWKS/ID-token verification
-feed.py           Real-time feed reconnect/backoff and stale detection
-web/              Blueprints: docs, account, brokers, portfolio, backtests,
-                  billing, oauth, feed, runtime_handlers
-templates/        Server-rendered pages (27)
-static/js, css/   Existing Flask UI modules and styles (no bundler)
-frontend/         React + TypeScript + Vite migration workspace
-tests/            73 unittest modules
-scripts/          smoke.py, backup.py, A/B experiments, benchmarks
-Dockerfile / docker-compose.yml
-```
+
+The canonical Python implementation now lives under `backend/`. Root-level
+imports such as `from market import MarketEngine` and `from app import
+create_app` remain supported through compatibility shims, so existing scripts,
+tests, and the `app:app` WSGI deployment can migrate incrementally. New Python
+code should import from `backend` (for example, `from backend.market import
+MarketEngine`) and new route code should live in `backend/web/`. The root
+`web/` package exists only for compatibility.
+
 
 The React workspace runs separately from Flask during development and proxies
 `/api/*` to the existing backend. See [frontend/README.md](frontend/README.md)

@@ -1,28 +1,8 @@
-"""Safe read-only chart & strategy sharing sanitizer (#195)."""
+"""Compatibility shim; implementation lives in :mod:`backend.nifty_sharing`."""
 
-SENSITIVE_KEYS = frozenset(
-    {
-        "token",
-        "access_token",
-        "secret",
-        "api_key",
-        "password",
-        "credentials",
-        "holdings",
-        "portfolio_value",
-    }
-)
+import sys
 
+from backend import nifty_sharing as _implementation
 
-def create_safe_share_payload(payload: dict) -> dict:
-    """Return a sanitized, read-only shareable copy of chart/strategy state."""
-    safe: dict[str, object] = {}
-    for k, v in (payload or {}).items():
-        if str(k).lower() in SENSITIVE_KEYS:
-            continue
-        if isinstance(v, dict):
-            safe[k] = create_safe_share_payload(v)
-        else:
-            safe[k] = v
-    safe["read_only"] = True
-    return safe
+sys.modules[__name__] = _implementation
+

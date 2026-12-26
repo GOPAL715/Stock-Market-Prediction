@@ -1,27 +1,8 @@
-"""Shared application extension and cache registry."""
+"""Compatibility shim; implementation lives in :mod:`backend.web.extensions`."""
 
-from collections.abc import Callable
-from typing import Any
+import sys
 
-from flask import Flask, current_app
+from backend.web import extensions as _implementation
 
-_EXTENSION_KEY = "stock"
-_CACHE_KEY = "stock_caches"
+sys.modules[__name__] = _implementation
 
-
-def init_extensions(app: Flask, **extensions: Any) -> dict[str, Any]:
-    registry: dict[str, Any] = app.extensions.setdefault(_EXTENSION_KEY, {})
-    registry.update(extensions)
-    app.extensions.setdefault(_CACHE_KEY, {})
-    return registry
-
-
-def get_extension(name: str, default: Any = None) -> Any:
-    return current_app.extensions.get(_EXTENSION_KEY, {}).get(name, default)
-
-
-def get_cache(app: Flask, name: str, factory: Callable[[], Any]) -> Any:
-    caches: dict[str, Any] = app.extensions.setdefault(_CACHE_KEY, {})
-    if name not in caches:
-        caches[name] = factory()
-    return caches[name]
