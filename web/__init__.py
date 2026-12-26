@@ -1,1 +1,2 @@
-"""Web blueprints and shared route helpers."""
+"""Compatibility package; canonical web handlers live in backend.web."""
+

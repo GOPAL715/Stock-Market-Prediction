@@ -13,7 +13,7 @@ class TestApiDocs(unittest.TestCase):
                          auth_required=False)
         c = app.test_client()
         self.assertEqual(app.view_functions["docs.api_docs_json"].__module__,
-                         "web.docs")
+                         "backend.web.docs")
         self.assertIn("store", app.extensions["stock"])
         rows = c.get("/api/docs.json").get_json()
         self.assertGreaterEqual(len(rows), 50)
@@ -30,7 +30,7 @@ class TestApiDocs(unittest.TestCase):
         for endpoint in ("account.api_settings_get", "account.api_keys_list",
                          "account.api_audit_log", "account.api_backups_list"):
             self.assertEqual(app.view_functions[endpoint].__module__,
-                             "web.account")
+                             "backend.web.account")
 
     def test_broker_routes_use_brokers_blueprint(self):
         f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
@@ -42,7 +42,7 @@ class TestApiDocs(unittest.TestCase):
                          "brokers.api_upstox_callback",
                          "brokers.api_upstox_stream_start"):
             self.assertEqual(app.view_functions[endpoint].__module__,
-                             "web.brokers")
+                             "backend.web.brokers")
 
     def test_portfolio_routes_use_portfolio_blueprint(self):
         f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
@@ -53,7 +53,7 @@ class TestApiDocs(unittest.TestCase):
                          "portfolio.api_share_create", "portfolio.api_paper_trades",
                          "portfolio.api_paper_stress"):
             self.assertEqual(app.view_functions[endpoint].__module__,
-                             "web.portfolio")
+                             "backend.web.portfolio")
 
     def test_backtest_routes_use_backtests_blueprint(self):
         f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
@@ -64,7 +64,7 @@ class TestApiDocs(unittest.TestCase):
                          "backtests.api_backtest_sweep",
                          "backtests.api_strategies_import"):
             self.assertEqual(app.view_functions[endpoint].__module__,
-                             "web.backtests")
+                             "backend.web.backtests")
 
     def test_market_and_prediction_routes_use_blueprints(self):
         f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
@@ -75,8 +75,8 @@ class TestApiDocs(unittest.TestCase):
                          "market.api_options", "predictions.api_prediction",
                          "predictions.api_digest"):
             self.assertEqual(app.view_functions[endpoint].__module__,
-                             "web.market" if endpoint.startswith("market.")
-                             else "web.predictions")
+                             "backend.web.market" if endpoint.startswith("market.")
+                             else "backend.web.predictions")
 
     def test_saved_layouts_crud(self):
         f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
@@ -190,3 +190,4 @@ class TestPwa(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
