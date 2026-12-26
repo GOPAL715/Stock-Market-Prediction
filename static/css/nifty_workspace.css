@@ -1,0 +1,65 @@
+:root {
+  --tv-bg: #131722;
+  --tv-panel: #1e222d;
+  --tv-border: #2a2e39;
+  --tv-text: #d1d4dc;
+  --tv-muted: #787b86;
+  --tv-accent: #2962ff;
+  --tv-bull: #089981;
+  --tv-bear: #f23645;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif;
+  background: var(--tv-bg);
+  color: var(--tv-text);
+}
+.tv-topbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px;
+  background: var(--tv-panel);
+  border-bottom: 1px solid var(--tv-border);
+  flex-wrap: wrap;
+}
+.tv-symbol { font-weight: 700; font-size: 15px; letter-spacing: 0.3px; }
+.tv-nav { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; }
+.tv-nav button, #horizon-controls button {
+  background: transparent;
+  color: var(--tv-text);
+  border: 1px solid var(--tv-border);
+  border-radius: 4px;
+  padding: 5px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.tv-nav button:hover, #horizon-controls button:hover {
+  border-color: var(--tv-accent);
+  color: #fff;
+}
+.tv-shell {
+  display: grid;
+  grid-template-columns: 44px 1fr;
+  min-height: calc(100vh - 48px);
+}
+.tv-rail {
+  background: var(--tv-panel);
+  border-right: 1px solid var(--tv-border);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 10px 0;
+  gap: 14px;
+  color: var(--tv-muted);
+}
+.tv-main { padding: 14px; }
+.tv-card {
+  background: var(--tv-panel);
+  border: 1px solid var(--tv-border);
+  border-radius: 6px;
+  padding: 14px;
+  margin-bottom: 12px;
+}
+.tv-muted { color: var(--tv-muted); font-size: 12px; }
