@@ -162,7 +162,7 @@ def mask(value):
     if not value:
         return None
     v = str(value)
-    return (v[:3] + "" + v[-2:]) if len(v) > 6 else ""
+    return (v[:3] + "•••" + v[-2:]) if len(v) > 6 else "•••"
 
 
 def _requests_transport(method, url, headers=None, params=None, json_body=None,
@@ -458,4 +458,3 @@ class UpstoxStream:
         self.closed = True
         if self.streamer is not None and getattr(self.streamer, "feeder", None):
             self.streamer.disconnect()
-
