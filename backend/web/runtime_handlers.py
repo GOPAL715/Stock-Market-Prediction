@@ -728,7 +728,7 @@ def register_runtime_handlers(app, ctx):
             rows = ctx.store.pending(uid)
             if not rows:
                 continue
-            body = '\n'.join(f" {r['title']}" for r in rows)
+            body = '\n'.join(f"• {r['title']}" for r in rows)
             ctx.store.add_notification(uid, 'daily_digest', f'Daily digest: {len(rows)} event(s)', body, link='/notifications')
             _fire_webhook(uid, {'kind': 'daily_digest', 'title': f'Daily digest: {len(rows)} event(s)', 'body': body, 'link': '/notifications', 'user_id': uid, 'events': [{'kind': r['kind'], 'title': r['title'], 'body': r['body'], 'link': r['link']} for r in rows], 'occurred_at': datetime.now().isoformat(timespec='seconds')})
             ctx.store.clear_pending(uid)
@@ -751,10 +751,10 @@ def register_runtime_handlers(app, ctx):
                     ctx.store.alert_update_peak(alert['id'], peak)
                 level = peak * (1 - (alert.get('trailing_pct') or 0) / 100)
                 triggered = price <= level
-                detail = f"trailing -{alert.get('trailing_pct')}% from peak {peak} (level {round(level, 2)}) - now {price}"
+                detail = f"trailing -{alert.get('trailing_pct')}% from peak {peak} (level {round(level, 2)}) — now {price}"
             else:
                 triggered = condition_met(alert['condition'], price, alert['target_price'])
-                detail = f"{alert['condition']} {alert['target_price']} - now {price}"
+                detail = f"{alert['condition']} {alert['target_price']} — now {price}"
             if triggered:
                 ctx.store.alert_mark_triggered(alert['id'], price)
                 notify_user(alert['user_id'], 'price_alert', f"Price alert triggered: {alert['symbol']}", detail, link=f"/stock/{alert['symbol']}")
@@ -908,7 +908,7 @@ def register_runtime_handlers(app, ctx):
                         ctx.store.formula_alert_update(alert['id'], value)
                         continue
                     if prev <= 0 < value:
-                        notify_user(alert['user_id'], 'formula_alert', f"Formula alert: {alert['symbol']}", f"{alert['formula']} crossed above 0 - now {round(value, 4)}.", link=f"/stock/{alert['symbol']}")
+                        notify_user(alert['user_id'], 'formula_alert', f"Formula alert: {alert['symbol']}", f"{alert['formula']} crossed above 0 — now {round(value, 4)}.", link=f"/stock/{alert['symbol']}")
                         ctx.store.formula_alert_update(alert['id'], value, triggered=True)
                     else:
                         ctx.store.formula_alert_update(alert['id'], value)
@@ -1024,17 +1024,17 @@ def register_runtime_handlers(app, ctx):
             comp = compare_snapshots(prev_snaps[0]['payload'], payload)
             for lead in comp['sector_leaders']:
                 if lead['prev_symbol'] and lead['curr_symbol'] and (lead['prev_symbol'] != lead['curr_symbol']):
-                    ctx.store.add_notification(user_id, 'sector_leader', f"Sector leader changed: {lead['sector']} ({lead['country']})", f"{lead['prev_symbol']}  {lead['curr_symbol']} (vs peers {lead['curr_relative_change_pct']}%)", link=f"/stock/{lead['curr_symbol']}")
+                    ctx.store.add_notification(user_id, 'sector_leader', f"Sector leader changed: {lead['sector']} ({lead['country']})", f"{lead['prev_symbol']} → {lead['curr_symbol']} (vs peers {lead['curr_relative_change_pct']}%)", link=f"/stock/{lead['curr_symbol']}")
             for jump in comp['iv_changes']:
-                ctx.store.add_notification(user_id, 'iv_jump', f"IV percentile jumped: {jump['symbol']}", f"{jump['prev_percentile']}  {jump['curr_percentile']} (� {jump['delta']:+}pts)", link=f"/stock/{jump['symbol']}")
+                ctx.store.add_notification(user_id, 'iv_jump', f"IV percentile jumped: {jump['symbol']}", f"{jump['prev_percentile']} → {jump['curr_percentile']} (Δ {jump['delta']:+}pts)", link=f"/stock/{jump['symbol']}")
             for chg in comp['upside_changes']:
-                ctx.store.add_notification(user_id, 'upside_change', f"Analyst upside changed: {chg['symbol']}", f"{chg['prev_upside_pct']:+}%  {chg['curr_upside_pct']:+}% (� {chg['delta']:+}pts)", link=f"/stock/{chg['symbol']}")
+                ctx.store.add_notification(user_id, 'upside_change', f"Analyst upside changed: {chg['symbol']}", f"{chg['prev_upside_pct']:+}% → {chg['curr_upside_pct']:+}% (Δ {chg['delta']:+}pts)", link=f"/stock/{chg['symbol']}")
             for chg in comp['rec_changes']:
-                ctx.store.add_notification(user_id, 'rec_change', f"Analyst recommendation changed: {chg['symbol']}", f"{chg['prev_recommendation']}  {chg['curr_recommendation']} (� {chg['delta']:+})", link=f"/stock/{chg['symbol']}")
+                ctx.store.add_notification(user_id, 'rec_change', f"Analyst recommendation changed: {chg['symbol']}", f"{chg['prev_recommendation']} → {chg['curr_recommendation']} (Δ {chg['delta']:+})", link=f"/stock/{chg['symbol']}")
             for swing in comp['sentiment_changes']:
-                ctx.store.add_notification(user_id, 'sentiment_swing', f"News sentiment swung: {swing['symbol']}", f"{swing['prev_sentiment']}  {swing['curr_sentiment']} (� {swing['delta']:+})", link=f"/stock/{swing['symbol']}")
+                ctx.store.add_notification(user_id, 'sentiment_swing', f"News sentiment swung: {swing['symbol']}", f"{swing['prev_sentiment']} → {swing['curr_sentiment']} (Δ {swing['delta']:+})", link=f"/stock/{swing['symbol']}")
             for chg in comp['mtf_changes']:
-                ctx.store.add_notification(user_id, 'mtf_change', f"MTF alignment changed: {chg['symbol']}", f"{chg['prev_alignment']} ({chg['prev_score']})  {chg['curr_alignment']} ({chg['curr_score']})", link=f"/stock/{chg['symbol']}")
+                ctx.store.add_notification(user_id, 'mtf_change', f"MTF alignment changed: {chg['symbol']}", f"{chg['prev_alignment']} ({chg['prev_score']}) → {chg['curr_alignment']} ({chg['curr_score']})", link=f"/stock/{chg['symbol']}")
         return snap
 
     _last_snapshot_check = {'at': 0.0}
@@ -1214,12 +1214,12 @@ def register_runtime_handlers(app, ctx):
                                 ctx.store.set_pred_state(uid, sym, cur30)
                             continue
                         if old != new and (old in ('Bullish', 'Bearish') or new in ('Bullish', 'Bearish')):
-                            notify_user(uid, 'signal_flip', f'Signal flip: {sym} {old}  {new} (30d)', f'30d forecast signal changed on {sym}.', link=f'/stock/{sym}')
+                            notify_user(uid, 'signal_flip', f'Signal flip: {sym} {old} → {new} (30d)', f'30d forecast signal changed on {sym}.', link=f'/stock/{sym}')
                         ctx.store.set_signal_state(uid, sym, new)
                         if cur30 is not None:
                             prev_change = pred_state.get(sym)
                             if prev_change is not None and abs(cur30 - prev_change) >= 5:
-                                notify_user(uid, 'prediction_shift', f'{sym} 30d forecast shifted {prev_change:+.1f}%  {cur30:+.1f}%', f'30d predicted change moved by {cur30 - prev_change:+.1f} points on {sym}.', link=f'/stock/{sym}')
+                                notify_user(uid, 'prediction_shift', f'{sym} 30d forecast shifted {prev_change:+.1f}% → {cur30:+.1f}%', f'30d predicted change moved by {cur30 - prev_change:+.1f} points on {sym}.', link=f'/stock/{sym}')
                             ctx.store.set_pred_state(uid, sym, cur30)
             except Exception:
                 pass
@@ -1767,7 +1767,7 @@ def register_runtime_handlers(app, ctx):
         nxt = _safe_next(request.form.get('next') or request.args.get('next'))
         throttle_key = (request.remote_addr or '?', username.lower())
         if login_throttle.locked(throttle_key):
-            return (render_template('login.html', error='Too many failed attempts - try again in a minute.', username=username, next=nxt), 429)
+            return (render_template('login.html', error='Too many failed attempts — try again in a minute.', username=username, next=nxt), 429)
         user = ctx.store.get_user_by_name(username)
         if not user or not verify_password(password, user['password_hash']):
             login_throttle.record_failure(throttle_key)
@@ -1801,7 +1801,7 @@ def register_runtime_handlers(app, ctx):
         username = (request.form.get('username') or '').strip()
         password = request.form.get('password') or ''
         if not re.fullmatch('[A-Za-z0-9_]{3,32}', username):
-            return (render_template('register.html', error='Username must be 3-32 letters, digits or underscores'), 400)
+            return (render_template('register.html', error='Username must be 3–32 letters, digits or underscores'), 400)
         if len(password) < 8:
             return (render_template('register.html', error='Password must be at least 8 characters'), 400)
         if ctx.store.get_user_by_name(username):
@@ -2210,7 +2210,7 @@ def register_runtime_handlers(app, ctx):
             usd_pred = by_currency.get('USD', {}).get('predicted_value', 0.0)
             inr_pred = by_currency.get('INR', {}).get('predicted_value', 0.0)
             combined = {'INR': round(inr_pred + usd_pred * rate, 2), 'USD': round(usd_pred + inr_pred / rate, 2)}
-        return {'horizon_days': horizon, 'holdings': holdings, 'by_currency': by_currency, 'fx_rate_usdinr': rate, 'combined_predicted': combined, 'disclaimer': 'Statistical forecast - not financial advice.'}
+        return {'horizon_days': horizon, 'holdings': holdings, 'by_currency': by_currency, 'fx_rate_usdinr': rate, 'combined_predicted': combined, 'disclaimer': 'Statistical forecast — not financial advice.'}
 
     def api_portfolio_forecast():
         try:
@@ -2287,8 +2287,8 @@ def register_runtime_handlers(app, ctx):
         return jsonify(paper_portfolio_risk(ctx.market, ctx.store, user_id=current_user_id(), confidence=conf, concentration_threshold=thresh))
 
     def api_tax_buckets():
-        """Unrealised gains split �365d vs >365d holding period, per currency.
-            Holding-period buckets are indicative only - not tax advice."""
+        """Unrealised gains split ≤365d vs >365d holding period, per currency.
+            Holding-period buckets are indicative only — not tax advice."""
         today = datetime.now().date()
         rows, groups = ([], {})
         for h, quote in portfolio_rows():
@@ -2297,7 +2297,7 @@ def register_runtime_handlers(app, ctx):
                 days = (today - datetime.strptime(bought, '%Y-%m-%d').date()).days if bought else None
             except ValueError:
                 days = None
-            bucket = 'long (>365d)' if days is not None and days > 365 else 'short (�365d)'
+            bucket = 'long (>365d)' if days is not None and days > 365 else 'short (≤365d)'
             value = round(quote['price'] * h['qty'], 2)
             cost = round(h['avg_buy_price'] * h['qty'], 2)
             gain = round(value - cost, 2)
@@ -2307,7 +2307,7 @@ def register_runtime_handlers(app, ctx):
             g['value'] = round(g['value'] + value, 2)
             g['gain'] = round(g['gain'] + gain, 2)
             g['holdings'] += 1
-        return jsonify(by_currency=groups, holdings=rows, disclaimer='Holding-period buckets are indicative only - not tax advice.')
+        return jsonify(by_currency=groups, holdings=rows, disclaimer='Holding-period buckets are indicative only — not tax advice.')
 
     def api_portfolio_rebalance_backtest():
         freq = (request.args.get('freq') or 'monthly').lower()
@@ -3163,7 +3163,7 @@ def register_runtime_handlers(app, ctx):
         return _screener_response(_screener_payload)
 
     def accuracy_result():
-        """(payload, error_response) - shared by the JSON and CSV endpoints."""
+        """(payload, error_response) — shared by the JSON and CSV endpoints."""
         market_filter = request.args.get('market', 'ALL').upper()
         source = request.args.get('source', 'any').lower()
         if market_filter not in {'ALL', 'US', 'IN'}:
@@ -3648,7 +3648,7 @@ def register_runtime_handlers(app, ctx):
         return ((fast, slow, fee), None)
 
     def _run_backtest(sym_upper, get, dated=None, dated_ohlc=None):
-        """(result, error_response) - shared by GET backtest and save."""
+        """(result, error_response) — shared by GET backtest and save."""
         strategy = (get('strategy') or 'sma').lower()
         if strategy not in {'sma', 'rsi', 'macd', 'bollinger', 'custom'}:
             return (None, (jsonify(error='strategy must be sma, rsi, macd, bollinger or custom'), 400))
@@ -5437,4 +5437,3 @@ def register_runtime_handlers(app, ctx):
         ENDPOINTS.append(('API v1', '/'.join(methods), v1_rule, f'Alias of {legacy}'))
 
     return app
-
