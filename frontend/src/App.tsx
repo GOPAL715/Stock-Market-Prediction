@@ -1,24 +1,28 @@
 import { useCallback, useEffect, useState } from "react";
 import CandlestickChart, { type Candle } from "./components/CandlestickChart";
-import type { FeedStatus, NiftyHorizon, NiftySection } from "./types";
+import { Badge } from "./components/ui/badge";
+import { Button } from "./components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "./components/ui/card";
+import { getBackendHealth, type BackendHealth } from "./lib/api";
+import type { NiftyHorizon, NiftySection } from "./types";
 
 const SECTIONS: { id: NiftySection; label: string }[] = [
-  { id: "dashboard", label: "NIFTY Dashboard" },
+  { id: "dashboard", label: "Overview" },
   { id: "predictions", label: "Predictions" },
-  { id: "monitoring", label: "Live Monitoring" },
-  { id: "intelligence", label: "Market Intelligence" },
-  { id: "accuracy", label: "Accuracy Reports" },
-  { id: "strategy", label: "Strategy Lab" },
+  { id: "monitoring", label: "Monitoring" },
+  { id: "intelligence", label: "Market context" },
+  { id: "accuracy", label: "Accuracy" },
+  { id: "strategy", label: "Strategy lab" },
 ];
 
 const HORIZONS: { id: NiftyHorizon; label: string }[] = [
-  { id: "15m", label: "15m" },
-  { id: "30m", label: "30m" },
-  { id: "60m", label: "60m" },
-  { id: "close", label: "Until Close" },
+  { id: "15m", label: "15 min" },
+  { id: "30m", label: "30 min" },
+  { id: "60m", label: "60 min" },
+  { id: "close", label: "Until close" },
 ];
 
-// Clearly labelled sample candles for chart layout preview when live Upstox is not connected.
+// Preview-only values. Never treat these as observations from a market feed.
 const SAMPLE_CANDLES: Candle[] = [
   { time: "09:15", open: 25790, high: 25820, low: 25775, close: 25810 },
   { time: "09:30", open: 25810, high: 25835, low: 25795, close: 25802 },
@@ -34,203 +38,124 @@ const SAMPLE_CANDLES: Candle[] = [
   { time: "12:00", open: 25904, high: 25924, low: 25888, close: 25918 },
 ];
 
+function marketMode(health: BackendHealth | null): string {
+  if (!health) return "Unknown";
+  if (health.mode.toLowerCase() === "simulated") return "Simulated";
+  if (health.real_symbols > 0) return "Real sources configured";
+  return "No real symbols";
+}
+
 export default function App() {
   const [section, setSection] = useState<NiftySection>("dashboard");
   const [horizon, setHorizon] = useState<NiftyHorizon>("30m");
-  const [feedStatus, setFeedStatus] = useState<FeedStatus>("DISCONNECTED");
+  const [health, setHealth] = useState<BackendHealth | null>(null);
+  const [apiState, setApiState] = useState<"checking" | "healthy" | "unavailable">("checking");
+  const [apiError, setApiError] = useState("");
   const [lastChecked, setLastChecked] = useState<string>("Not checked yet");
-  const [backendMsg, setBackendMsg] = useState<string>(
-    "Checking Flask backend at http://127.0.0.1:5000..."
-  );
 
   const checkBackend = useCallback(async () => {
     try {
-      const resp = await fetch("/api/health", { cache: "no-store" });
-      if (resp.ok) {
-        setFeedStatus("LIVE");
-        setBackendMsg("Connected to Flask API (/api/health OK). Upstox live ticks are configured in Broker settings.");
-      } else {
-        setFeedStatus("STALE");
-        setBackendMsg(`Flask API responded with HTTP ${resp.status}.`);
-      }
-    } catch {
-      setFeedStatus("DISCONNECTED");
-      setBackendMsg(
-        "Flask backend not reachable at http://127.0.0.1:5000. Start it with: $env:STOCK_MARKET_MODE=\"simulated\"; .\\.venv\\Scripts\\python.exe app.py"
-      );
+      const result = await getBackendHealth();
+      setHealth(result);
+      setApiState("healthy");
+      setApiError("");
+    } catch (error) {
+      setHealth(null);
+      setApiState("unavailable");
+      setApiError(error instanceof Error ? error.message : "Flask API is unreachable");
     }
     setLastChecked(new Date().toLocaleTimeString());
   }, []);
 
   useEffect(() => {
     void checkBackend();
-    const id = window.setInterval(() => {
-      void checkBackend();
-    }, 15000);
-    return () => window.clearInterval(id);
+    const interval = window.setInterval(() => void checkBackend(), 15_000);
+    return () => window.clearInterval(interval);
   }, [checkBackend]);
 
-  const badgeClass =
-    feedStatus === "LIVE"
-      ? "tv-badge live"
-      : feedStatus === "STALE"
-      ? "tv-badge stale"
-      : "tv-badge disconnected";
+  const apiVariant = apiState === "healthy" ? "success" : apiState === "checking" ? "secondary" : "warning";
 
   return (
-    <>
-      <header className="tv-topbar">
-        <span className="tv-symbol">NIFTY 50 • NSE</span>
-        <span className={badgeClass}>{feedStatus}</span>
-        <span className="tv-muted">Pre-Market Outlook (8:45–9:15 AM IST)</span>
-        <nav className="tv-nav" aria-label="NIFTY sections">
-          {SECTIONS.map((s) => (
-            <button
-              key={s.id}
-              type="button"
-              className={`tv-btn ${section === s.id ? "active" : ""}`}
-              onClick={() => setSection(s.id)}
+    <div className="app-shell">
+      <header className="app-header">
+        <a className="brand" href="#dashboard" onClick={() => setSection("dashboard")}>
+          <span className="brand-mark" aria-hidden="true">N</span>
+          <span><strong>NIFTY</strong><small>Intelligence</small></span>
+        </a>
+        <Badge variant={apiVariant} aria-live="polite">API {apiState}</Badge>
+        <nav className="app-nav" aria-label="Workspace sections">
+          {SECTIONS.map((item) => (
+            <Button
+              key={item.id}
+              variant={section === item.id ? "secondary" : "ghost"}
+              aria-current={section === item.id ? "page" : undefined}
+              onClick={() => setSection(item.id)}
             >
-              {s.label}
-            </button>
+              {item.label}
+            </Button>
           ))}
         </nav>
       </header>
 
-      <div className="tv-shell">
-        <aside className="tv-rail" aria-label="Chart tools">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <title>Crosshair</title>
-            <path d="M12 2v20M2 12h20" />
-          </svg>
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <title>Trendline</title>
-            <path d="M4 20L20 4" />
-          </svg>
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <title>Candles</title>
-            <path d="M9 4v16M15 6v12" />
-          </svg>
-        </aside>
+      <main className="app-main">
+        {section === "dashboard" ? (
+          <>
+            <div className="page-heading">
+              <div>
+                <p className="eyebrow">INDIA MARKET WORKSPACE</p>
+                <h1>NIFTY 50</h1>
+                <p className="muted">Market context and analysis in one place.</p>
+              </div>
+              <Button variant="outline" onClick={() => void checkBackend()}>Refresh API status</Button>
+            </div>
 
-        <main className="tv-main">
-          {section === "dashboard" && (
-            <>
-              <section className="tv-card">
-                <div className="tv-card-head">
-                  <h2>NIFTY Dashboard</h2>
-                  <button type="button" className="tv-btn" onClick={() => void checkBackend()}>
-                    Refresh Status
-                  </button>
-                </div>
-                <p className="tv-muted">{backendMsg}</p>
-                <div className="tv-grid">
-                  <div className="tv-stat">
-                    <div className="tv-stat-label">Backend API</div>
-                    <div className="tv-stat-value">{feedStatus}</div>
-                  </div>
-                  <div className="tv-stat">
-                    <div className="tv-stat-label">Active Horizon</div>
-                    <div className="tv-stat-value">{horizon}</div>
-                  </div>
-                  <div className="tv-stat">
-                    <div className="tv-stat-label">Last Checked</div>
-                    <div className="tv-stat-value">{lastChecked}</div>
-                  </div>
-                  <div className="tv-stat">
-                    <div className="tv-stat-label">Mode</div>
-                    <div className="tv-stat-value">Read-only / Paper</div>
-                  </div>
-                </div>
-              </section>
+            <div className="status-grid">
+              <Card>
+                <CardHeader><CardTitle>Backend API</CardTitle></CardHeader>
+                <CardContent><Badge variant={apiVariant}>{apiState}</Badge><p>{apiError || "Flask health endpoint responded."}</p></CardContent>
+              </Card>
+              <Card>
+                <CardHeader><CardTitle>Market mode</CardTitle></CardHeader>
+                <CardContent><strong>{marketMode(health)}</strong><p>API health does not prove a live quote is fresh.</p></CardContent>
+              </Card>
+              <Card>
+                <CardHeader><CardTitle>Real-source symbols</CardTitle></CardHeader>
+                <CardContent><strong>{health?.real_symbols ?? "-"}</strong><p>Count reported by Flask.</p></CardContent>
+              </Card>
+              <Card>
+                <CardHeader><CardTitle>Quote freshness</CardTitle></CardHeader>
+                <CardContent><Badge variant="warning">Not reported</Badge><p>Per-symbol source timestamps are not part of this health response.</p></CardContent>
+              </Card>
+            </div>
 
-              <section className="tv-card">
-                <div className="tv-horizons">
-                  {HORIZONS.map((h) => (
-                    <button
-                      key={h.id}
-                      type="button"
-                      className={`tv-btn ${horizon === h.id ? "active" : ""}`}
-                      onClick={() => setHorizon(h.id)}
-                    >
-                      {h.label}
-                    </button>
+            <Card className="chart-card">
+              <CardHeader className="chart-card-header">
+                <div><CardTitle>Price chart</CardTitle><p className="muted">Candlestick preview</p></div>
+                <div className="horizon-list" aria-label="Chart horizon">
+                  {HORIZONS.map((item) => (
+                    <Button
+                      key={item.id}
+                      variant={horizon === item.id ? "secondary" : "ghost"}
+                      aria-pressed={horizon === item.id}
+                      onClick={() => setHorizon(item.id)}
+                    >{item.label}</Button>
                   ))}
                 </div>
-                <CandlestickChart
-                  candles={SAMPLE_CANDLES}
-                  symbol="NIFTY 50"
-                  horizon={horizon}
-                  isDemoData
-                />
-              </section>
-            </>
-          )}
-
-          {section === "predictions" && (
-            <section className="tv-card">
-              <h2>Predictions</h2>
-              <div className="tv-horizons">
-                {HORIZONS.map((h) => (
-                  <button
-                    key={h.id}
-                    type="button"
-                    className={`tv-btn ${horizon === h.id ? "active" : ""}`}
-                    onClick={() => setHorizon(h.id)}
-                  >
-                    {h.label}
-                  </button>
-                ))}
-              </div>
-              <p className="tv-muted">
-                Selected horizon: <strong>{horizon}</strong>. Backend status:{" "}
-                <strong>{feedStatus}</strong>. Live intraday forecasts require an authenticated
-                Upstox feed.
-              </p>
-            </section>
-          )}
-
-          {section === "monitoring" && (
-            <section className="tv-card">
-              <h2>Live Monitoring</h2>
-              <p className="tv-muted">
-                Active snapshots and invalidation events will appear here without mutating original
-                forecasts.
-              </p>
-            </section>
-          )}
-
-          {section === "intelligence" && (
-            <section className="tv-card">
-              <h2>Market Intelligence</h2>
-              <p className="tv-muted">
-                EMA, RSI, ATR, OI, PCR, India VIX, and breadth context aligned by symbol, expiry,
-                and timeframe.
-              </p>
-            </section>
-          )}
-
-          {section === "accuracy" && (
-            <section className="tv-card">
-              <h2>Accuracy Reports</h2>
-              <p className="tv-muted">
-                Reconciled ledger (directional, sideways, pending, no-signal, unevaluable), MFE/MAE,
-                and failure tags.
-              </p>
-            </section>
-          )}
-
-          {section === "strategy" && (
-            <section className="tv-card">
-              <h2>Strategy Lab</h2>
-              <p className="tv-muted">
-                Out-of-sample walk-forward validation, A/B experiments, and cost-aware paper trade
-                replay.
-              </p>
-            </section>
-          )}
-        </main>
-      </div>
-    </>
+              </CardHeader>
+              <CardContent>
+                <CandlestickChart candles={SAMPLE_CANDLES} symbol="NIFTY 50" horizon={horizon} isDemoData />
+              </CardContent>
+            </Card>
+            <p className="last-checked">API last checked: {lastChecked}</p>
+          </>
+        ) : (
+          <Card>
+            <CardHeader><CardTitle>{SECTIONS.find((item) => item.id === section)?.label}</CardTitle></CardHeader>
+            <CardContent><p className="muted">This workspace section is not connected to the Flask API yet.</p></CardContent>
+          </Card>
+        )}
+      </main>
+    </div>
   );
 }
+
