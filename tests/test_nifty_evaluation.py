@@ -7,6 +7,7 @@ from db import Store
 from nifty_evaluation import (
     evaluate_prediction_outcome,
     get_accuracy_ledger,
+    get_daily_digest,
     log_monitoring_event,
 )
 from nifty_feed import NIFTY_SPOT_INSTRUMENT
@@ -108,6 +109,9 @@ class TestNiftyEvaluation(unittest.TestCase):
                 + ledger["unevaluable"],
                 ledger["total_requests"],
             )
+            digest = get_daily_digest(db_path, "2026-12-25")
+            self.assertEqual(digest["total_requests"], 2)
+            self.assertEqual(digest["correct_directional"], 1)
 
 
 if __name__ == "__main__":

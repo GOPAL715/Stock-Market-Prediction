@@ -179,3 +179,36 @@ def get_accuracy_ledger(db_path: str) -> dict:
         "unevaluable": unevaluable,
         "directional_accuracy_pct": dir_accuracy,
     }
+
+
+def get_daily_digest(db_path: str, ist_date: str) -> dict:
+    """Return reconciled post-market digest for a given IST date (YYYY-MM-DD)."""
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    try:
+        rows = conn.execute(
+            """
+            SELECT s.classification, o.outcome_status, o.mfe_pts, o.mae_pts
+            FROM nifty_prediction_snapshots s
+            LEFT JOIN nifty_prediction_outcomes o ON o.snapshot_id = s.id
+            WHERE s.origin_ts LIKE ?
+            """,
+            (f"{ist_date}%",),
+        ).fetchall()
+    finally:
+        conn.close()
+
+    total = len(rows)
+    correct_dir = sum(1 for r in rows if r["outcome_status"] == "CORRECT_DIRECTIONAL")
+    incorrect_dir = sum(1 for r in rows if r["outcome_status"] == "INCORRECT_DIRECTIONAL")
+    mfes = [r["mfe_pts"] for r in rows if r["mfe_pts"] is not None]
+    maes = [r["mae_pts"] for r in rows if r["mae_pts"] is not None]
+
+    return {
+        "ist_date": ist_date,
+        "total_requests": total,
+        "correct_directional": correct_dir,
+        "incorrect_directional": incorrect_dir,
+        "avg_mfe_pts": round(sum(mfes) / len(mfes), 2) if mfes else 0.0,
+        "avg_mae_pts": round(sum(maes) / len(maes), 2) if maes else 0.0,
+    }
