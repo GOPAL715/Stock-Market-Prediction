@@ -2,9 +2,11 @@
 
 A local-first market dashboard for US and Indian stocks, plus crypto, forex,
 futures, indices and ETFs. Built with **Python 3.12 + Flask + SQLite** and a
-vanilla-JavaScript frontend (no build step). It runs fully offline in simulated
-mode, and in `auto` mode it uses delayed Yahoo Finance data with a simulated
-fallback per symbol.
+vanilla-JavaScript production frontend (no build step). An isolated React +
+TypeScript + Vite workspace is also available under `frontend/` for the
+incremental UI migration. The app runs fully offline in simulated mode, and in
+`auto` mode it uses delayed Yahoo Finance data with a simulated fallback per
+symbol.
 
 ## Highlights
 
@@ -47,25 +49,25 @@ This roadmap starts with a dependable Indian-market workflow for NIFTY, BANKNIFT
 
 | Order | Issue | Phase outcome | Main owners |
 |---:|---|---|---|
-| 1 | [#188 — Confirm product scope and audit current features](https://github.com/GOPAL715/Stock-Market-Prediction/issues/188) | Agreed v1 users/markets, feature matrix, and five priority gaps | Sarath: finance/product; GOPAL715: engineering audit; both approve |
-| 2 | [#189 — Make market data provenance and freshness trustworthy](https://github.com/GOPAL715/Stock-Market-Prediction/issues/189) | Source, timestamp, freshness, fallback, validation, and provider health | GOPAL715: implementation; Sarath: data validation |
-| 3 | [#190 — Upgrade the chart workspace](https://github.com/GOPAL715/Stock-Market-Prediction/issues/190) | Reliable history/timeframes, interactions, drawings, indicators, layouts, replay, export | GOPAL715: implementation; Sarath: workflow review |
-| 4 | [#191 — Connect Indian market context to charts](https://github.com/GOPAL715/Stock-Market-Prediction/issues/191) | Options, VIX, breadth, sectors, events, futures, and portfolio context | Sarath: interpretation; GOPAL715: integration |
-| 5 | [#192 — Unify indicators, strategies, and backtesting](https://github.com/GOPAL715/Stock-Market-Prediction/issues/192) | Shared strategy logic across chart, screener, alerts, and realistic backtests | GOPAL715: implementation; Sarath: rules/examples |
-| 6 | [#193 — Improve multi-condition alerts and watchlist scanning](https://github.com/GOPAL715/Stock-Market-Prediction/issues/193) | Explainable, freshness-aware alerts and reusable watchlist scans | GOPAL715: implementation; Sarath: product review |
-| 7 | [#194 — Complete workspace isolation and production readiness](https://github.com/GOPAL715/Stock-Market-Prediction/issues/194) | Verified tenant boundaries, permissions, backup/restore, and operational readiness | GOPAL715: engineering/security; Sarath: data-boundary review |
-| 8 | [#195 — Add safe chart and strategy sharing](https://github.com/GOPAL715/Stock-Market-Prediction/issues/195) | Revocable chart/script sharing and a moderated path to public community features | Both |
+| 1 | [#188 - Confirm product scope and audit current features](https://github.com/GOPAL715/Stock-Market-Prediction/issues/188) | Agreed v1 users/markets, feature matrix, and five priority gaps | Sarath: finance/product; GOPAL715: engineering audit; both approve |
+| 2 | [#189 - Make market data provenance and freshness trustworthy](https://github.com/GOPAL715/Stock-Market-Prediction/issues/189) | Source, timestamp, freshness, fallback, validation, and provider health | GOPAL715: implementation; Sarath: data validation |
+| 3 | [#190 - Upgrade the chart workspace](https://github.com/GOPAL715/Stock-Market-Prediction/issues/190) | Reliable history/timeframes, interactions, drawings, indicators, layouts, replay, export | GOPAL715: implementation; Sarath: workflow review |
+| 4 | [#191 - Connect Indian market context to charts](https://github.com/GOPAL715/Stock-Market-Prediction/issues/191) | Options, VIX, breadth, sectors, events, futures, and portfolio context | Sarath: interpretation; GOPAL715: integration |
+| 5 | [#192 - Unify indicators, strategies, and backtesting](https://github.com/GOPAL715/Stock-Market-Prediction/issues/192) | Shared strategy logic across chart, screener, alerts, and realistic backtests | GOPAL715: implementation; Sarath: rules/examples |
+| 6 | [#193 - Improve multi-condition alerts and watchlist scanning](https://github.com/GOPAL715/Stock-Market-Prediction/issues/193) | Explainable, freshness-aware alerts and reusable watchlist scans | GOPAL715: implementation; Sarath: product review |
+| 7 | [#194 - Complete workspace isolation and production readiness](https://github.com/GOPAL715/Stock-Market-Prediction/issues/194) | Verified tenant boundaries, permissions, backup/restore, and operational readiness | GOPAL715: engineering/security; Sarath: data-boundary review |
+| 8 | [#195 - Add safe chart and strategy sharing](https://github.com/GOPAL715/Stock-Market-Prediction/issues/195) | Revocable chart/script sharing and a moderated path to public community features | Both |
 
 ### Related NIFTY v1.0 implementation issues
 
-These existing issues remain focused implementation work. Link the relevant one in a PR; don’t duplicate its tasks in a new ticket.
+These existing issues remain focused implementation work. Link the relevant one in a PR; don't duplicate its tasks in a new ticket.
 
-- [#173 — Data reliability and Upstox intraday feed](https://github.com/GOPAL715/Stock-Market-Prediction/issues/173): supports Phase 2.
-- [#174 — Financial logic and regime engine](https://github.com/GOPAL715/Stock-Market-Prediction/issues/174): supports market-context and strategy work in Phases 4–5.
-- [#175 — Intraday prediction workflow and immutable snapshots](https://github.com/GOPAL715/Stock-Market-Prediction/issues/175) and [#176 — Live monitoring and outcome evaluation](https://github.com/GOPAL715/Stock-Market-Prediction/issues/176): support prediction and evaluation workflows in Phases 5–6.
-- [#177 — NIFTY dashboard UI](https://github.com/GOPAL715/Stock-Market-Prediction/issues/177): coordinates with the chart/context work in Phases 3–4.
-- [#178 — Historical validation (mandatory A/B gate)](https://github.com/GOPAL715/Stock-Market-Prediction/issues/178): applies to model/scoring changes in Phase 5.
-- [#179 — 20-day live paper audit](https://github.com/GOPAL715/Stock-Market-Prediction/issues/179): complete the live audit before publishing public performance claims.
+- [#173 - Data reliability and Upstox intraday feed](https://github.com/GOPAL715/Stock-Market-Prediction/issues/173): supports Phase 2.
+- [#174 - Financial logic and regime engine](https://github.com/GOPAL715/Stock-Market-Prediction/issues/174): supports market-context and strategy work in Phases 4-5.
+- [#175 - Intraday prediction workflow and immutable snapshots](https://github.com/GOPAL715/Stock-Market-Prediction/issues/175) and [#176 - Live monitoring and outcome evaluation](https://github.com/GOPAL715/Stock-Market-Prediction/issues/176): support prediction and evaluation workflows in Phases 5-6.
+- [#177 - NIFTY dashboard UI](https://github.com/GOPAL715/Stock-Market-Prediction/issues/177): coordinates with the chart/context work in Phases 3-4.
+- [#178 - Historical validation (mandatory A/B gate)](https://github.com/GOPAL715/Stock-Market-Prediction/issues/178): applies to model/scoring changes in Phase 5.
+- [#179 - 20-day live paper audit](https://github.com/GOPAL715/Stock-Market-Prediction/issues/179): complete the live audit before publishing public performance claims.
 
 ### How to execute the work
 
@@ -76,7 +78,7 @@ These existing issues remain focused implementation work. Link the relevant one 
 5. Add/update tests for the acceptance criteria. Inject fetchers/transports; tests must not call live market or broker APIs.
 6. Run the targeted tests, the fast CI gate, and python scripts/smoke.py. For JavaScript changes, verify the CI node --check step too.
 7. Open a PR with Closes #N, exact verification results, migration/risk notes, and reviewer request. The maintainer merges it; do not push directly to main.
-8. Don’t start dependent work until its prerequisite PR is merged. Model changes require an origins-matched A/B experiment and recorded SHIP verdict before production behavior changes.
+8. Don't start dependent work until its prerequisite PR is merged. Model changes require an origins-matched A/B experiment and recorded SHIP verdict before production behavior changes.
 9. Never place broker orders from tests or development changes. Preserve user data; database changes must be additive and idempotent.
 
 ## Quick start
@@ -377,11 +379,19 @@ feed.py           Real-time feed reconnect/backoff and stale detection
 web/              Blueprints: docs, account, brokers, portfolio, backtests,
                   billing, oauth, feed, runtime_handlers
 templates/        Server-rendered pages (27)
-static/js, css/   Frontend modules and styles (no bundler)
+static/js, css/   Existing Flask UI modules and styles (no bundler)
+frontend/         React + TypeScript + Vite migration workspace
 tests/            73 unittest modules
 scripts/          smoke.py, backup.py, A/B experiments, benchmarks
 Dockerfile / docker-compose.yml
 ```
+
+The React workspace runs separately from Flask during development and proxies
+`/api/*` to the existing backend. See [frontend/README.md](frontend/README.md)
+and [docs/FRONTEND-ARCHITECTURE.md](docs/FRONTEND-ARCHITECTURE.md) for the
+current boundaries and migration order. The React dashboard is an incremental
+surface; Flask routes, templates, and production serving remain authoritative
+until feature migration is complete.
 
 ## Contributing
 
@@ -393,3 +403,4 @@ focused PR; the maintainer merges and tags.
 > **Disclaimer:** market data may be delayed and the forecasting/backtesting
 > output is for education and research - not investment advice. Simulated
 > fallback prices are not real market data.
+
