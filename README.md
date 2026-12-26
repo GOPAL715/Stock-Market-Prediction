@@ -2,7 +2,7 @@
 
 A local-first market dashboard for US and Indian stocks, plus crypto, forex,
 futures, indices and ETFs. The service uses **Python 3.12 + Flask + SQLite**;
-the repo includes a React + TypeScript + Vite frontend alongside the existing
+the repo includes a React + TypeScript + Vite frontend alongside existing
 Flask-served pages during migration. It runs fully offline in simulated mode,
 and in `auto` mode it uses delayed Yahoo Finance data with a simulated fallback
 per symbol.
@@ -369,6 +369,13 @@ code should import from `backend` (for example, `from backend.market import
 MarketEngine`) and new route code should live in `backend/web/`. The root
 `web/` package exists only for compatibility.
 
+
+The React workspace runs separately from Flask during development and proxies
+`/api/*` to the existing backend. See [frontend/README.md](frontend/README.md)
+and [docs/FRONTEND-ARCHITECTURE.md](docs/FRONTEND-ARCHITECTURE.md) for the
+current boundaries and migration order. The React dashboard is an incremental
+surface; Flask routes, templates, and production serving remain authoritative
+until feature migration is complete.
 
 ## Contributing
 
