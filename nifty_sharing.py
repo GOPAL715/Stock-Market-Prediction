@@ -16,7 +16,7 @@ SENSITIVE_KEYS = frozenset(
 
 def create_safe_share_payload(payload: dict) -> dict:
     """Return a sanitized, read-only shareable copy of chart/strategy state."""
-    safe: dict[str, object] = {}
+    safe = {}
     for k, v in (payload or {}).items():
         if str(k).lower() in SENSITIVE_KEYS:
             continue
