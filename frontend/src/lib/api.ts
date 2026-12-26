@@ -15,6 +15,27 @@ export async function getBackendHealth(
   if (!response.ok) {
     throw new Error(`Flask API returned HTTP ${response.status}`);
   }
-  return (await response.json()) as BackendHealth;
+  const payload: unknown = await response.json();
+  if (!isBackendHealth(payload)) {
+    throw new Error("Flask API returned an invalid health response");
+  }
+  return payload;
+}
+
+function isBackendHealth(value: unknown): value is BackendHealth {
+  if (typeof value !== "object" || value === null) return false;
+  const payload = value as Record<string, unknown>;
+  return (
+    typeof payload.status === "string" &&
+    typeof payload.mode === "string" &&
+    isNonNegativeInteger(payload.symbols) &&
+    isNonNegativeInteger(payload.real_symbols) &&
+    isNonNegativeInteger(payload.simulated_symbols) &&
+    isNonNegativeInteger(payload.cached_symbols)
+  );
+}
+
+function isNonNegativeInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0;
 }
 
