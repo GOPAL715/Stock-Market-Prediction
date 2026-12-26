@@ -4,5 +4,8 @@ __pycache__/
 venv/
 .idea/
 *.db
+*.db-shm
+*.db-wal
+*.db-journal
 backups/
 .env
